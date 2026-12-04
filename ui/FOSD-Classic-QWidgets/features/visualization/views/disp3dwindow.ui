@@ -42,6 +42,7 @@
             <item>
               <widget class="QPushButton" name="pbtn_CaptureImuReference">
                 <property name="enabled"><bool>false</bool></property>
+                <property name="visible"><bool>false</bool></property>
                 <property name="text"><string>采集 IMU 参考帧</string></property>
                 <property name="toolTip"><string>薄膜静止时，将最新一轮完整的 8 路 IMU 姿态设为模型的初始状态。</string></property>
               </widget>

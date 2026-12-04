@@ -140,7 +140,10 @@ void FormBinding::applyFields(const QVariantMap &fields) {
             continue;
         }
         const bool enabledProperty = it.key().endsWith(".enabled");
-        const QString objectName = enabledProperty ? it.key().left(it.key().size() - 8) : it.key();
+        const bool visibleProperty = it.key().endsWith(".visible");
+        const QString objectName = enabledProperty || visibleProperty
+                                       ? it.key().left(it.key().lastIndexOf('.'))
+                                       : it.key();
         QObject *object = nullptr;
         for (auto *candidate : m_widget->findChildren<QObject *>(objectName))
             if (owns(candidate)) {
@@ -149,11 +152,8 @@ void FormBinding::applyFields(const QVariantMap &fields) {
             }
         if (!object)
             continue;
-        if (enabledProperty) {
-            if (auto *widget = qobject_cast<QWidget *>(object))
-                widget->setEnabled(it.value().toBool());
-            else if (auto *action = qobject_cast<QAction *>(object))
-                action->setEnabled(it.value().toBool());
+        if (enabledProperty || visibleProperty) {
+            object->setProperty(enabledProperty ? "enabled" : "visible", it.value().toBool());
             continue;
         }
         QSignalBlocker block(object);

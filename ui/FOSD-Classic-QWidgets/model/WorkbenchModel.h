@@ -165,6 +165,7 @@ class WorkbenchModel final : public QObject {
   private:
     bool startStorage(const QString &, QString *);
     void clearReconstructionResult();
+    bool tryCaptureImuReferenceForModel();
     bool canSolveImu() const { return m_imuReferenceReady && m_imuModelSupported; }
     std::unique_ptr<protocol::ProtocolControl> m_protocol;
     std::unique_ptr<Calculation::CalculationControl> m_calculation;
@@ -187,6 +188,7 @@ class WorkbenchModel final : public QObject {
          m_storagePending = false, m_modelPending = false, m_configurationPending = false;
     bool m_fbgConfigured = false, m_fbgSolving = true, m_imuConnected = false,
          m_imuReferenceReady = false, m_imuReferencePending = false, m_imuModelSupported = false;
+    bool m_captureImuOnModelLoad = false;
     Calculation::ReconstructionMethod m_method = Calculation::ReconstructionMethod::HyyIfe;
     QQueue<quint64> m_modelRequests;
     communication::ConnectionState m_states[3] = {communication::ConnectionState::Closed,

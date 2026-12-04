@@ -242,7 +242,7 @@ void WorkbenchModel::imuFrameReceived(const core::FrameSnapshotPtr &frame) {
         return;
     const bool first = !m_imuFrame;
     m_imuFrame = frame;
-    if (first)
+    if (!tryCaptureImuReferenceForModel() && first)
         emit stateChanged();
 }
 
@@ -290,6 +290,9 @@ void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
         return xyz.size() == 3 && imuSettings.containsXY(xyz[0], xyz[1]);
     });
     if (m_method == ReconstructionMethod::ImuBSpline) {
+        m_imuReferenceReady = false;
+        m_pendingImuFrame.reset();
+        m_captureImuOnModelLoad = m_imuModelSupported;
         m_solving = false;
         m_calculation->setRunning(false);
     }
@@ -313,6 +316,8 @@ void WorkbenchModel::modelAccepted(quint64 revision) {
     m_modelRevision = revision;
     m_modelPending = false;
     m_visualization->setExpectedModelRevision(revision);
+    if (tryCaptureImuReferenceForModel())
+        return;
     if (m_method == ReconstructionMethod::ImuBSpline) {
         m_solving = canSolveImu();
         m_calculation->setRunning(m_solving);
@@ -332,6 +337,8 @@ void WorkbenchModel::configurationAccepted(quint64 revision) {
         m_pendingImuFrame.reset();
         clearReconstructionResult();
         m_calculation->setRunning(m_solving);
+        if (tryCaptureImuReferenceForModel())
+            return;
         emit stateChanged();
         if (m_imuReferenceReady)
             notice(tr("IMU 参考帧已生效，等待后续重构数据"));
@@ -441,8 +448,10 @@ void WorkbenchModel::calculationError(const Calculation::CalculationError &error
         }
     }
     if (error.operation == "model" && !m_modelRequests.isEmpty()) {
-        if (m_modelRequests.dequeue() == m_modelGeneration)
+        if (m_modelRequests.dequeue() == m_modelGeneration) {
             m_modelPending = false;
+            m_captureImuOnModelLoad = false;
+        }
     }
     emit stateChanged();
     notice(tr("解算失败（%1）：%2").arg(error.operation, error.message));
@@ -538,6 +547,7 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
     m_calculation->setRunning(false);
     m_configurationRevision = m_calculation->selectReconstructionMethod(method);
     m_method = method;
+    m_captureImuOnModelLoad = false;
     const bool imu = m_method == ReconstructionMethod::ImuBSpline;
     const auto latest = (imu ? m_protocol->imuDataModel() : m_protocol->dataModel())->latest();
     if (!imu && latest && !m_activeIdentity.isEmpty() && wavelengthLayout(latest) != m_activeIdentity)
@@ -556,6 +566,7 @@ bool WorkbenchModel::captureImuReference(QString *error) {
             *error = tr("请选择 IMU B 样条，等待完整采集帧和当前配置提交完成");
         return false;
     }
+    m_captureImuOnModelLoad = false;
     m_imuReferencePending = m_configurationPending = true;
     m_pendingImuFrame = m_imuFrame;
     m_calculation->setRunning(false);
@@ -563,6 +574,10 @@ bool WorkbenchModel::captureImuReference(QString *error) {
     m_calculation->setImuReference(m_pendingImuFrame);
     emit stateChanged();
     return true;
+}
+
+bool WorkbenchModel::tryCaptureImuReferenceForModel() {
+    return m_captureImuOnModelLoad && !m_modelPending && captureImuReference();
 }
 
 bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
@@ -639,7 +654,9 @@ void WorkbenchModel::clearModel() {
     m_modelRevision = 0;
     m_modelPending = false;
     m_imuModelSupported = false;
+    m_captureImuOnModelLoad = false;
     if (m_method == ReconstructionMethod::ImuBSpline) {
+        m_pendingImuFrame.reset();
         m_solving = false;
         m_calculation->setRunning(false);
     }

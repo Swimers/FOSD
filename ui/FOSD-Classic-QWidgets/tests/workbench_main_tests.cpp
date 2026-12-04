@@ -91,6 +91,7 @@ private slots:
     auto *start = page->findChild<QAction *>("actionStart");
     QVERIFY(methods && capture && status && start);
     QCOMPARE(methods->currentIndex(), 0);
+    QVERIFY(capture->isHidden());
     QVERIFY(!capture->isEnabled());
 
     Calculation::CalculationConfiguration calibration;
@@ -116,6 +117,7 @@ private slots:
     };
     QVERIFY(select(1));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSpline);
+    QVERIFY(capture->isVisible());
     QVERIFY(!capture->isEnabled() && !model.result());
     QCOMPARE(status->text(), QString::fromUtf8("请在 IMU 采集页启动采集"));
     model.calculation().resultReady(fbg);
@@ -152,6 +154,7 @@ private slots:
 
     QVERIFY(select(0));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
+    QVERIFY(capture->isHidden());
     QVERIFY(!model.result());
     model.calculation().resultReady(imu);
     QVERIFY(!model.result());
@@ -160,6 +163,7 @@ private slots:
     QCOMPARE(model.result()->algorithmId, QStringLiteral("HYY.IFE"));
 
     QVERIFY(select(1));
+    QVERIFY(capture->isVisible());
     QVERIFY(model.state().imuReferenceReady);
     protocol.imuStateChanged(ConnectionState::Closed);
     QVERIFY(!model.state().imuReferenceReady && !model.result() && !capture->isEnabled());

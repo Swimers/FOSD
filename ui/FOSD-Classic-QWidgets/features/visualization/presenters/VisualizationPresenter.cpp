@@ -210,6 +210,7 @@ void VisualizationPresenter::refresh() {
             PanelId::Visualization,
             {{"cbox_ReconstructionMethod", QVariantMap{{"index", imu ? 1 : 0}}},
              {"cbox_ReconstructionMethod.enabled", !s.configurationPending},
+             {"pbtn_CaptureImuReference.visible", imu},
              {"pbtn_CaptureImuReference.enabled", imu && s.imuFrameAvailable && !s.configurationPending},
              {"label_ReconstructionStatus", status},
              {"actionStart.enabled", s.hasModel && !running &&
