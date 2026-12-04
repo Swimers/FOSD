@@ -127,8 +127,10 @@ void ConnectionPresenter::bindModel() {
 void ConnectionPresenter::refresh() {
     if (!m_model)
         return;
+    const auto s = m_model->state();
+    const bool fbg = s.reconstructionMethod == Calculation::ReconstructionMethod::HyyIfe;
     if (m_panel == PanelId::ChannelCalibration) {
-        presentOwn(m_panel, {{"pbtn_SenerSet.enabled", !m_model->state().configurationPending}});
+        presentOwn(m_panel, {{"pbtn_SenerSet.enabled", fbg && !s.configurationPending}});
         return;
     }
     if (m_panel != PanelId::Connection)
@@ -145,7 +147,6 @@ void ConnectionPresenter::refresh() {
             m_previousStates[i] = state;
         }
     }
-    const auto s = m_model->state();
     const bool pending = s.recording == application::RecordingState::Starting ||
                          s.recording == application::RecordingState::Stopping;
     present(PanelId::Connection,
@@ -157,8 +158,12 @@ void ConnectionPresenter::refresh() {
                                   : tr("关闭")},
              {"pbtn_SaveDynamic", s.recording != application::RecordingState::Stopped},
              {"pbtn_SaveDynamic.enabled", !pending},
-             {"pbtn_CalculationStart.enabled", !s.solving},
-             {"pbtn_CalculationStop.enabled", s.solving}});
+             {"pbtn_CalculationStart.enabled", fbg && !s.solving},
+             {"pbtn_CalculationStop.enabled", fbg && s.solving},
+             {"pbtn_WaveLengthReset.enabled", fbg && !s.configurationPending},
+             {"pbtn_ConfigRead.enabled", fbg && !s.configurationPending},
+             {"pbtn_ParaSet.enabled", fbg && !s.configurationPending},
+             {"pbtn_ParaRest.enabled", fbg && !s.configurationPending}});
 }
 
 bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap &fields,

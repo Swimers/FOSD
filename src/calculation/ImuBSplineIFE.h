@@ -18,6 +18,7 @@ public:
         double lambda = 0.0;
         // Rows at increasing y, with x increasing within each row (0x50 to 0x57).
         std::array<double, core::ImuCount> weights{{1, 1, 1, 1, 1, 1, 1, 1}};
+        bool containsXY(double xMm, double yMm) const;
     };
 
     ImuBSplineIFE();

@@ -17,6 +17,14 @@ constexpr int SystemSize = ControlCount + 1;
 constexpr int QuaternionSize = 4;
 static_assert(SamplesX * SamplesY == core::ImuCount, "The spline needs a 4x2 IMU grid");
 
+double sampleCoordinate(double positionMm, double firstSensorMm, double spacingMm) {
+    return (positionMm - firstSensorMm) / spacingMm + 0.5;
+}
+
+bool insideDomain(double u, double v) {
+    return u >= 0.0 && u <= SamplesX && v >= 0.0 && v <= SamplesY;
+}
+
 using Vector3 = std::array<double, 3>;
 using Row = std::array<double, ControlCount>;
 using SystemVector = std::array<double, SystemSize>;
@@ -264,6 +272,11 @@ ImuBSplineIFE::ImuBSplineIFE(const Settings &settings) : m_solver(new SurfaceSol
 
 ImuBSplineIFE::~ImuBSplineIFE() = default;
 
+bool ImuBSplineIFE::Settings::containsXY(double xMm, double yMm) const {
+    return insideDomain(sampleCoordinate(xMm, firstSensorXMm, spacingXMm),
+                        sampleCoordinate(yMm, firstSensorYMm, spacingYMm));
+}
+
 QString ImuBSplineIFE::IFEId() const { return QStringLiteral("IMU.BSpline"); }
 
 bool ImuBSplineIFE::setReferenceFrame(const core::ImuFrame &frame) {
@@ -290,9 +303,9 @@ NodeDofs ImuBSplineIFE::calculateDofs(const Strain &measurements) const {
 
 Displacement ImuBSplineIFE::calculateDisplacement(const Point3D &point, const NodeDofs &dofs) const {
     const auto &settings = m_solver->settings;
-    const double u = (point.x - settings.firstSensorXMm) / settings.spacingXMm + 0.5;
-    const double v = (point.y - settings.firstSensorYMm) / settings.spacingYMm + 0.5;
-    if (dofs.size() != ControlCount || !(u >= 0 && u <= SamplesX && v >= 0 && v <= SamplesY))
+    const double u = sampleCoordinate(point.x, settings.firstSensorXMm, settings.spacingXMm);
+    const double v = sampleCoordinate(point.y, settings.firstSensorYMm, settings.spacingYMm);
+    if (dofs.size() != ControlCount || !insideDomain(u, v))
         return {{0.0, 0.0, std::numeric_limits<double>::quiet_NaN()}};
 
     const int patchX = std::min(int(u / 2.0), PatchesX - 1);

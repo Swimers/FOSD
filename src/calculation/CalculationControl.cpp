@@ -57,6 +57,13 @@ void CalculationWorker::initialize() {
 
 void CalculationWorker::setRunning(bool enabled) { m_running = enabled; m_seenFrame.reset(); }
 
+quint64 CalculationWorker::selectReconstructionMethod(ReconstructionMethod method) {
+    m_method = method;
+    m_output->clear();
+    m_seenFrame.reset();
+    return ++m_configurationRevision;
+}
+
 void CalculationWorker::shutdown() {
     m_stopping = true;
     const auto timers = findChildren<QTimer *>();
@@ -80,8 +87,8 @@ void CalculationWorker::configure(const CalculationConfiguration &configuration)
     }
     QString persistError;
     if (!config::ParameterStore().write(configuration, true, &persistError)) { reportError("configuration", persistError); return; }
-    if (m_imuAlgorithm) {
-        m_imuAlgorithm.reset();
+    if (m_method != ReconstructionMethod::HyyIfe) {
+        m_method = ReconstructionMethod::HyyIfe;
         m_output->clear();
     }
     m_algorithm = std::move(algorithm);
@@ -101,9 +108,7 @@ void CalculationWorker::setImuReference(const core::FrameSnapshotPtr &snapshot) 
         return;
     }
     m_imuAlgorithm = std::move(algorithm);
-    m_output->clear();
-    m_seenFrame.reset();
-    emit configurationAccepted(++m_configurationRevision);
+    emit configurationAccepted(selectReconstructionMethod(ReconstructionMethod::ImuBSpline));
 }
 
 void CalculationWorker::setModel(const core::ModelData &model) {
@@ -118,8 +123,9 @@ void CalculationWorker::setModel(const core::ModelData &model) {
 }
 
 void CalculationWorker::pollLatest() {
-    const auto &input = m_imuAlgorithm ? m_imuInput : m_input;
-    if (m_stopping || !m_running || !input || (!m_imuAlgorithm && !m_algorithm))
+    const bool imu = m_method == ReconstructionMethod::ImuBSpline;
+    const auto &input = imu ? m_imuInput : m_input;
+    if (m_stopping || !m_running || !input || (imu ? !m_imuAlgorithm : !m_algorithm))
         return;
     const auto snapshot = input->latest();
     if (snapshot && snapshot != m_seenFrame)
@@ -136,7 +142,11 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     if (m_stopping)
         return;
     const quint64 revision = snapshot ? snapshot->revision : 0;
-    if (m_imuAlgorithm) {
+    if (m_method == ReconstructionMethod::ImuBSpline) {
+        if (!m_imuAlgorithm) {
+            reportError(QStringLiteral("solve"), QStringLiteral("Set an IMU reference first"), revision);
+            return;
+        }
         m_seenFrame = snapshot;
         const auto imu = snapshot ? std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data)
                                   : nullptr;
@@ -325,6 +335,14 @@ void CalculationControl::setConfiguration(const CalculationConfiguration &config
 
 void CalculationControl::setImuReference(const core::FrameSnapshotPtr &snapshot) {
     emit requestSetImuReference(snapshot);
+}
+
+quint64 CalculationControl::selectReconstructionMethod(ReconstructionMethod method) {
+    quint64 revision = 0;
+    QMetaObject::invokeMethod(m_worker, [this, method, &revision] {
+        revision = m_worker->selectReconstructionMethod(method);
+    }, Qt::BlockingQueuedConnection);
+    return revision;
 }
 
 void CalculationControl::setModel(const core::ModelData &model) {

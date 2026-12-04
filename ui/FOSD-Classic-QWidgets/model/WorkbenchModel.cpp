@@ -1,12 +1,28 @@
 #include "FOSD-Classic-QWidgets/model/WorkbenchModel.h"
 #include <QFileInfo>
+#include <algorithm>
 #include <cmath>
 namespace fosd {
 namespace application {
 using namespace communication;
+using Calculation::ReconstructionMethod;
+
+namespace {
+QString wavelengthLayout(const core::FrameSnapshotPtr &frame) {
+    const auto wavelength = frame ? std::dynamic_pointer_cast<const core::WavelengthFrame>(frame->data)
+                                  : nullptr;
+    QString layout;
+    if (wavelength)
+        for (const auto &record : wavelength->records)
+            layout += QString("/%1:%2").arg(record.channel).arg(record.sensor);
+    return layout;
+}
+} // namespace
+
 WorkbenchModel::WorkbenchModel(QObject *parent)
     : QObject(parent), m_protocol(new protocol::ProtocolControl),
-      m_calculation(new Calculation::CalculationControl(m_protocol->dataModel())),
+      m_calculation(new Calculation::CalculationControl(m_protocol->dataModel(), nullptr, {}, {},
+                                                        m_protocol->imuDataModel())),
       m_visualization(new visualization::VisualizationControl) {
     auto &c = m_protocol->communication();
     connect(&c, &communication::ConnectControl::stateChanged, this,
@@ -36,6 +52,17 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
             });
     connect(m_protocol.get(), &protocol::ProtocolControl::frameParsed, this,
             &WorkbenchModel::frameReceived);
+    connect(m_protocol.get(), &protocol::ProtocolControl::imuFrameReady, this,
+            &WorkbenchModel::imuFrameReceived);
+    connect(m_protocol.get(), &protocol::ProtocolControl::imuStateChanged, this,
+            &WorkbenchModel::imuTransportState);
+    connect(m_protocol.get(), &protocol::ProtocolControl::imuErrorOccurred, this,
+            [this](const protocol::ProtocolError &) {
+                if (m_imuFrame) {
+                    m_imuFrame.reset();
+                    emit stateChanged();
+                }
+            });
     connect(m_protocol.get(), &protocol::ProtocolControl::frameParsed, &m_calculation->storage(),
             &storage::StorageControl::writeWavelengthFrame);
     connect(m_protocol.get(), &protocol::ProtocolControl::imuFrameReady, &m_calculation->storage(),
@@ -111,6 +138,12 @@ WorkbenchState WorkbenchModel::state() const {
     s.solving = m_solving;
     s.configurationPending = m_configurationPending;
     s.modelPending = m_modelPending;
+    s.reconstructionMethod = m_method;
+    s.fbgConfigured = m_fbgConfigured;
+    s.imuConnected = m_imuConnected;
+    s.imuFrameAvailable = bool(m_imuFrame);
+    s.imuReferenceReady = m_imuReferenceReady;
+    s.imuModelSupported = m_imuModelSupported;
     s.display = m_running ? DisplayState::Running
                           : m_displayPaused ? DisplayState::Paused : DisplayState::Stopped;
     s.recording = m_storagePending
@@ -138,15 +171,13 @@ void WorkbenchModel::transportState(communication::Channel c, communication::Con
 void WorkbenchModel::frameReceived(const core::FrameSnapshotPtr &frame) {
     m_frame = frame;
     emit frameObserved(frame);
-    
-    auto wavelengths = frame ? std::dynamic_pointer_cast<const core::WavelengthFrame>(frame->data) : nullptr;
-    QString layout;
-    if (wavelengths)
-        for (const auto &r : wavelengths->records)
-            layout += QString("/%1:%2").arg(r.channel).arg(r.sensor);
+    if (m_method != ReconstructionMethod::HyyIfe)
+        return;
+
+    const auto layout = wavelengthLayout(frame);
     if (!m_activeIdentity.isEmpty() && layout != m_activeIdentity && !m_baselineClock.isValid()) {
         m_calculation->setRunning(false);
-        m_solving = false;
+        m_solving = m_fbgSolving = false;
         m_visualization->setResultRepository(nullptr);
         emit stateChanged();
         notice(tr("传感器布局改变，请重新置零并启动解算"));
@@ -206,8 +237,34 @@ void WorkbenchModel::frameReceived(const core::FrameSnapshotPtr &frame) {
     }
 }
 
+void WorkbenchModel::imuFrameReceived(const core::FrameSnapshotPtr &frame) {
+    if (!m_imuConnected || !frame || !std::dynamic_pointer_cast<const core::ImuFrame>(frame->data))
+        return;
+    const bool first = !m_imuFrame;
+    m_imuFrame = frame;
+    if (first)
+        emit stateChanged();
+}
+
+void WorkbenchModel::imuTransportState(ConnectionState state) {
+    m_imuConnected = state == ConnectionState::Connected;
+    if (!m_imuConnected) {
+        const bool hadReference = m_imuReferenceReady;
+        m_imuFrame.reset();
+        m_pendingImuFrame.reset();
+        m_imuReferenceReady = false;
+        if (m_method == ReconstructionMethod::ImuBSpline && (m_solving || hadReference)) {
+            m_solving = false;
+            m_calculation->setRunning(false);
+            clearReconstructionResult();
+        }
+    }
+    emit stateChanged();
+}
+
 void WorkbenchModel::hardwareReady(const core::CalibratedDataPtr &data) {
-    if (m_solving && !m_configurationPending && data && data->sourceFrame &&
+    if (m_method == ReconstructionMethod::HyyIfe && m_solving && !m_configurationPending &&
+        data && data->sourceFrame &&
         data->sourceFrame->revision > m_runStartFrameRevision &&
         data->configurationRevision == m_configurationRevision)
         m_hardware = data;
@@ -218,6 +275,9 @@ void WorkbenchModel::resultReady(const core::CalculationResultPtr &result) {
         result->sourceFrame->revision > m_runStartFrameRevision &&
         result->modelRevision == m_modelRevision &&
         result->configurationRevision == m_configurationRevision) {
+        const bool imu = bool(std::dynamic_pointer_cast<const core::ImuFrame>(result->sourceFrame->data));
+        if (imu != (m_method == ReconstructionMethod::ImuBSpline))
+            return;
         m_result = result;
         if (m_running)
             m_visualization->setResultRepository(m_calculation->dataModel());
@@ -225,6 +285,14 @@ void WorkbenchModel::resultReady(const core::CalculationResultPtr &result) {
 }
 
 void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
+    const Calculation::ImuBSplineIFE::Settings imuSettings;
+    m_imuModelSupported = std::all_of(model->cbegin(), model->cend(), [&](const QVector<double> &xyz) {
+        return xyz.size() == 3 && imuSettings.containsXY(xyz[0], xyz[1]);
+    });
+    if (m_method == ReconstructionMethod::ImuBSpline) {
+        m_solving = false;
+        m_calculation->setRunning(false);
+    }
     m_running = false;
     m_displayPaused = false;
     m_result.reset();
@@ -245,10 +313,31 @@ void WorkbenchModel::modelAccepted(quint64 revision) {
     m_modelRevision = revision;
     m_modelPending = false;
     m_visualization->setExpectedModelRevision(revision);
+    if (m_method == ReconstructionMethod::ImuBSpline) {
+        m_solving = canSolveImu();
+        m_calculation->setRunning(m_solving);
+    }
     emit stateChanged();
 }
 
 void WorkbenchModel::configurationAccepted(quint64 revision) {
+    if (m_imuReferencePending) {
+        m_imuReferencePending = false;
+        m_configurationPending = false;
+        m_configurationRevision = revision;
+        m_imuReferenceReady = m_imuConnected && bool(m_pendingImuFrame);
+        m_solving = canSolveImu();
+        if (m_imuReferenceReady)
+            m_runStartFrameRevision = m_pendingImuFrame->revision;
+        m_pendingImuFrame.reset();
+        clearReconstructionResult();
+        m_calculation->setRunning(m_solving);
+        emit stateChanged();
+        if (m_imuReferenceReady)
+            notice(tr("IMU 参考帧已生效，等待后续重构数据"));
+        return;
+    }
+    m_fbgConfigured = true;
     m_configuration = m_pendingConfiguration;
     QString savedError;
     if (!m_pendingIdentity.isEmpty()) {
@@ -270,6 +359,11 @@ void WorkbenchModel::configurationAccepted(quint64 revision) {
 
 bool WorkbenchModel::applyCalibration(const Calculation::CalculationConfiguration &configuration,
                                       QString *error) {
+    if (m_method != ReconstructionMethod::HyyIfe) {
+        if (error)
+            *error = tr("请切换到 FBG · IFE 后设置波长标定");
+        return false;
+    }
     if (m_configurationPending) {
         if (error)
             *error = tr("上一项解算配置仍在提交中");
@@ -293,6 +387,11 @@ bool WorkbenchModel::applyCalibration(const Calculation::CalculationConfiguratio
 }
 
 bool WorkbenchModel::baseline(QString *error) {
+    if (m_method != ReconstructionMethod::HyyIfe) {
+        if (error)
+            *error = tr("请切换到 FBG · IFE 后进行波长置零");
+        return false;
+    }
     if (m_baselineClock.isValid() || m_configurationPending) {
         if (error)
             *error = tr("请等待当前置零或配置提交完成");
@@ -334,6 +433,12 @@ void WorkbenchModel::calculationError(const Calculation::CalculationError &error
     if (error.operation == "configuration") {
         m_configurationPending = false;
         m_pendingIdentity.clear();
+        if (m_imuReferencePending) {
+            m_imuReferencePending = false;
+            m_pendingImuFrame.reset();
+            m_solving = canSolveImu();
+            m_calculation->setRunning(m_solving);
+        }
     }
     if (error.operation == "model" && !m_modelRequests.isEmpty()) {
         if (m_modelRequests.dequeue() == m_modelGeneration)
@@ -420,15 +525,59 @@ bool WorkbenchModel::loadCalibration(QString *error) {
     Calculation::CalculationConfiguration c;
     return m_parameters.read(&c, true, error) && applyCalibration(c, error);
 }
-bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
-    if (enabled && (m_configurationPending || !m_configurationRevision)) {
+
+bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QString *error) {
+    if (method == m_method)
+        return true;
+    if (m_configurationPending) {
         if (error)
-            *error = tr("请先完成置零或读取有效配置");
+            *error = tr("请等待当前解算配置提交完成");
+        return false;
+    }
+    m_baselineClock.invalidate();
+    m_calculation->setRunning(false);
+    m_configurationRevision = m_calculation->selectReconstructionMethod(method);
+    m_method = method;
+    const bool imu = m_method == ReconstructionMethod::ImuBSpline;
+    const auto latest = (imu ? m_protocol->imuDataModel() : m_protocol->dataModel())->latest();
+    if (!imu && latest && !m_activeIdentity.isEmpty() && wavelengthLayout(latest) != m_activeIdentity)
+        m_fbgSolving = false;
+    m_runStartFrameRevision = latest ? latest->revision : 0;
+    m_solving = imu ? canSolveImu() : m_fbgSolving;
+    clearReconstructionResult();
+    m_calculation->setRunning(m_solving);
+    emit stateChanged();
+    return true;
+}
+
+bool WorkbenchModel::captureImuReference(QString *error) {
+    if (m_method != ReconstructionMethod::ImuBSpline || m_configurationPending || !m_imuFrame) {
+        if (error)
+            *error = tr("请选择 IMU B 样条，等待完整采集帧和当前配置提交完成");
+        return false;
+    }
+    m_imuReferencePending = m_configurationPending = true;
+    m_pendingImuFrame = m_imuFrame;
+    m_calculation->setRunning(false);
+    m_visualization->setResultRepository(nullptr);
+    m_calculation->setImuReference(m_pendingImuFrame);
+    emit stateChanged();
+    return true;
+}
+
+bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
+    const bool imu = m_method == ReconstructionMethod::ImuBSpline;
+    if (enabled && (m_configurationPending || !(imu ? canSolveImu() : m_fbgConfigured))) {
+        if (error)
+            *error = imu ? tr("请先导入 IMU 重构域内的模型并采集参考帧")
+                         : tr("请先完成置零或读取有效配置");
         return false;
     }
     m_solving = enabled;
+    if (!imu)
+        m_fbgSolving = enabled;
     if (enabled) {
-        const auto latest = m_protocol->dataModel()->latest();
+        const auto latest = (imu ? m_protocol->imuDataModel() : m_protocol->dataModel())->latest();
         m_runStartFrameRevision = latest ? latest->revision : 0;
     }
     m_calculation->setRunning(enabled);
@@ -445,6 +594,12 @@ bool WorkbenchModel::setDisplayState(DisplayState state, QString *error) {
             *error = tr("请先载入模型");
         return false;
     }
+    if (state == DisplayState::Running && m_method == ReconstructionMethod::ImuBSpline &&
+        (!canSolveImu() || m_configurationPending)) {
+        if (error)
+            *error = tr("请先导入 IMU 重构域内的模型并采集参考帧");
+        return false;
+    }
     m_running = state == DisplayState::Running;
     m_displayPaused = state == DisplayState::Paused;
     m_visualization->setResultRepository(m_running && !m_modelPending && !m_configurationPending &&
@@ -453,6 +608,13 @@ bool WorkbenchModel::setDisplayState(DisplayState state, QString *error) {
                                              : nullptr);
     emit stateChanged();
     return true;
+}
+
+void WorkbenchModel::clearReconstructionResult() {
+    m_result.reset();
+    m_visualization->setResultRepository(nullptr);
+    m_visualization->resetDeformation();
+    emit dataChanged();
 }
 bool WorkbenchModel::setRecording(bool enabled, const QString &path, QString *error) {
     if (m_storagePending) {
@@ -476,6 +638,11 @@ void WorkbenchModel::clearModel() {
     m_result.reset();
     m_modelRevision = 0;
     m_modelPending = false;
+    m_imuModelSupported = false;
+    if (m_method == ReconstructionMethod::ImuBSpline) {
+        m_solving = false;
+        m_calculation->setRunning(false);
+    }
     m_running = false;
     m_displayPaused = false;
     ++m_modelGeneration;

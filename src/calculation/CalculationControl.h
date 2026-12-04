@@ -20,6 +20,7 @@ struct CalculationError {
     quint64 sourceRevision = 0;
 };
 using IFEFactory = std::function<std::unique_ptr<IFrameIFE>()>;
+enum class ReconstructionMethod { HyyIfe, ImuBSpline };
 
 namespace detail {
 class CalculationWorker final : public QObject {
@@ -28,6 +29,7 @@ public:
     CalculationWorker(core::FrameRepositoryPtr input,
                       std::shared_ptr<core::CalculationRepository> output, IFEFactory factory,
                       core::FrameRepositoryPtr imuInput);
+    quint64 selectReconstructionMethod(ReconstructionMethod method);
 public slots:
     void initialize();
     void shutdown();
@@ -56,6 +58,7 @@ private:
     IFEFactory m_factory;
     std::unique_ptr<IFrameIFE> m_algorithm;
     std::unique_ptr<ImuBSplineIFE> m_imuAlgorithm;
+    ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;
     StrainCalibration *m_calibration = nullptr;
     core::ModelDataPtr m_model;
     core::FrameSnapshotPtr m_seenFrame;
@@ -81,6 +84,8 @@ public:
     // Select IMU solving with a complete reference round. A successful FBG
     // setConfiguration() selects FBG again. Both emit configurationAccepted.
     void setImuReference(const core::FrameSnapshotPtr &snapshot);
+    // Switch inputs and clear the previous result without reapplying calibration.
+    quint64 selectReconstructionMethod(ReconstructionMethod method);
     void setRunning(bool enabled);
     void setModel(const core::ModelData &model);
     void clearModel();

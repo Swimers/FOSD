@@ -39,6 +39,7 @@
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QtEndian>
+#include <cmath>
 #include <cstring>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -63,6 +64,109 @@ class WorkbenchMainTests:public QObject {
     Q_OBJECT
 
 private slots:
+ void switchReconstructionMethod() {
+    using namespace fosd;
+    using Calculation::ReconstructionMethod;
+    using communication::ConnectionState;
+    using ui::classic::PanelId;
+    ParameterTestIsolation settings;
+    settings.reset();
+    QTemporaryDir dir;
+    const auto path = dir.filePath(QStringLiteral("film.stl"));
+    QFile stl(path);
+    QVERIFY(stl.open(QIODevice::WriteOnly));
+    stl.write("solid film\nfacet normal 0 0 1\nouter loop\nvertex 250 310 0\n"
+              "vertex 450 310 0\nvertex 250 410 0\nendloop\nendfacet\nendsolid film\n");
+    stl.close();
+
+    ClassicWorkbench w;
+    w.show();
+    w.selectPage(1);
+    auto &model = w.model();
+    auto &protocol = model.protocol();
+    auto *page = w.panelWidget(PanelId::Visualization);
+    auto *methods = page->findChild<QComboBox *>("cbox_ReconstructionMethod");
+    auto *capture = page->findChild<QPushButton *>("pbtn_CaptureImuReference");
+    auto *status = page->findChild<QLabel *>("label_ReconstructionStatus");
+    auto *start = page->findChild<QAction *>("actionStart");
+    QVERIFY(methods && capture && status && start);
+    QCOMPARE(methods->currentIndex(), 0);
+    QVERIFY(!capture->isEnabled());
+
+    Calculation::CalculationConfiguration calibration;
+    calibration.strainCalibration.A = 1.0;
+    calibration.strainCalibration.originalWavelength.assign(12, 1550.0);
+    for (int channel = 0; channel < 12; ++channel) {
+        calibration.channelCalibration.channelIndices.push_back(channel);
+        calibration.channelCalibration.calibrationFactors.push_back(1.0);
+    }
+    QVERIFY(model.applyCalibration(calibration));
+    QVERIFY(model.loadModel(path));
+    QTRY_VERIFY(model.state().fbgConfigured && !model.state().modelPending);
+    QVERIFY(model.state().imuModelSupported);
+    start->trigger();
+    protocol.parseFrame(communication::Channel::Tcp, jcs(0.02f));
+    QTRY_VERIFY(model.result());
+    const auto fbg = model.result();
+    QCOMPARE(fbg->algorithmId, QStringLiteral("HYY.IFE"));
+
+    auto select = [methods](int index) {
+        methods->setCurrentIndex(index);
+        return QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, index));
+    };
+    QVERIFY(select(1));
+    QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSpline);
+    QVERIFY(!capture->isEnabled() && !model.result());
+    QCOMPARE(status->text(), QString::fromUtf8("请在 IMU 采集页启动采集"));
+    model.calculation().resultReady(fbg);
+    QVERIFY(!model.result());
+    protocol.imuStateChanged(ConnectionState::Connected);
+    QVERIFY(!capture->isEnabled());
+
+    const auto imuRound = [](quint64 revision, double slope) {
+        auto frame = std::make_shared<core::ImuFrame>();
+        frame->sequence = revision;
+        const double angle = -std::atan(slope) / 2.0;
+        for (int i = 0; i < core::ImuCount; ++i) {
+            frame->samples[i].address = quint8(core::ImuFirstAddress + i);
+            frame->samples[i].quaternionWxyz = {{std::cos(angle), 0, std::sin(angle), 0}};
+        }
+        core::FrameSnapshot snapshot;
+        snapshot.protocolId = QStringLiteral("wit-modbus-rtu");
+        snapshot.revision = revision;
+        snapshot.data = frame;
+        return std::make_shared<const core::FrameSnapshot>(snapshot);
+    };
+    protocol.imuFrameReady(imuRound(1, 0.0));
+    QVERIFY(capture->isEnabled());
+    capture->click();
+    QTRY_VERIFY(model.state().imuReferenceReady);
+    QCOMPARE(status->text(), QString::fromUtf8("IMU 参考帧已设置"));
+    const auto target = imuRound(2, 0.1);
+    protocol.imuFrameReady(target);
+    model.calculation().submitFrame(target);
+    QTRY_VERIFY(model.result());
+    const auto imu = model.result();
+    QCOMPARE(imu->algorithmId, QStringLiteral("IMU.BSpline"));
+    QTRY_VERIFY(qAbs(model.visualization().selectPoint(0).displacementMm[2] - 20.0) < 1e-9);
+
+    QVERIFY(select(0));
+    QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
+    QVERIFY(!model.result());
+    model.calculation().resultReady(imu);
+    QVERIFY(!model.result());
+    protocol.parseFrame(communication::Channel::Tcp, jcs(0.04f));
+    QTRY_VERIFY(model.result());
+    QCOMPARE(model.result()->algorithmId, QStringLiteral("HYY.IFE"));
+
+    QVERIFY(select(1));
+    QVERIFY(model.state().imuReferenceReady);
+    protocol.imuStateChanged(ConnectionState::Closed);
+    QVERIFY(!model.state().imuReferenceReady && !model.result() && !capture->isEnabled());
+    protocol.imuStateChanged(ConnectionState::Connected);
+    QVERIFY(!capture->isEnabled());
+ }
+
  void imuNavigationAndStatus() {
     using fosd::communication::ConnectionState;
     using fosd::ui::classic::PanelId;
@@ -75,7 +179,7 @@ private slots:
     auto *plot = workbench.findChild<QPushButton *>("pbtn_3DPlot");
     auto *table = workbench.findChild<QTableWidget *>("table_ImuStatus");
     QVERIFY(pages && imu && legacy && plot && table);
-    QCOMPARE(legacy->text(), QStringLiteral("解调仪采集"));
+    QCOMPARE(legacy->text(), QString::fromUtf8("解调仪采集"));
     imu->click();
     QCOMPARE(pages->currentWidget()->objectName(), QStringLiteral("page_ImuAcquisition"));
     QVERIFY(imu->isChecked() && !legacy->isChecked());
@@ -88,23 +192,23 @@ private slots:
     sample.quaternionWxyz = {{1, 0, 0, 1}};
     sample.receivedAtUtc = QDateTime::currentDateTimeUtc();
     protocol.imuSampleReady(sample);
-    QCOMPARE(table->item(1, 1)->text(), QStringLiteral("在线"));
+    QCOMPARE(table->item(1, 1)->text(), QString::fromUtf8("在线"));
     QCOMPARE(table->item(1, 4)->text(), QStringLiteral("90.00"));
-    QCOMPARE(table->item(0, 1)->text(), QStringLiteral("等待读取"));
+    QCOMPARE(table->item(0, 1)->text(), QString::fromUtf8("等待读取"));
 
     fosd::protocol::ProtocolError error;
     error.imuAddress = 0x50;
     error.message = QStringLiteral("timeout");
     protocol.imuErrorOccurred(error);
-    QCOMPARE(table->item(0, 1)->text(), QStringLiteral("无有效响应"));
+    QCOMPARE(table->item(0, 1)->text(), QString::fromUtf8("无有效响应"));
     QCOMPARE(table->item(1, 4)->text(), QStringLiteral("90.00"));
     plot->click();
     QCOMPARE(pages->currentWidget(), workbench.panelWidget(PanelId::Visualization));
     legacy->click();
     QCOMPARE(pages->currentWidget(), workbench.panelWidget(PanelId::Connection));
     protocol.imuStateChanged(ConnectionState::Closed);
-    QCOMPARE(table->item(1, 1)->text(), QStringLiteral("未采集"));
-    QCOMPARE(table->item(1, 4)->text(), QStringLiteral("—"));
+    QCOMPARE(table->item(1, 1)->text(), QString::fromUtf8("未采集"));
+    QCOMPARE(table->item(1, 4)->text(), QString::fromUtf8("—"));
  }
 
  void imuRecordingControls() {
@@ -207,7 +311,7 @@ private slots:
     QTRY_VERIFY(frames.count() >= 10);
     QCOMPARE(errors.count(), 0);
     for (int row = 0; row < 8; ++row) {
-        QCOMPARE(table->item(row, 1)->text(), QStringLiteral("在线"));
+        QCOMPARE(table->item(row, 1)->text(), QString::fromUtf8("在线"));
         for (int col = 2; col <= 4; ++col) {
             bool numeric = false;
             table->item(row, col)->text().toDouble(&numeric);
@@ -217,7 +321,7 @@ private slots:
     stop->click();
     QTRY_VERIFY(start->isEnabled());
     for (int row = 0; row < 8; ++row)
-        QCOMPARE(table->item(row, 1)->text(), QStringLiteral("未采集"));
+        QCOMPARE(table->item(row, 1)->text(), QString::fromUtf8("未采集"));
  }
 
  void emptyModelViewportGuard() {

@@ -204,7 +204,7 @@ void ImuAcquisitionView::clearRow(int row, const QString &status, const QString 
     m_table->item(row, Status)->setText(status);
     m_table->item(row, Status)->setToolTip(detail);
     for (int column = Roll; column <= ReceivedAt; ++column)
-        m_table->item(row, column)->setText(QStringLiteral("—"));
+        m_table->item(row, column)->setText(QString(QChar(0x2014)));
 }
 
 void ImuAcquisitionView::showSample(quint8 address, const std::array<double, 4> &quaternion,

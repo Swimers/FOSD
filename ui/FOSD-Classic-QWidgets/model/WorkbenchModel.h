@@ -12,6 +12,9 @@ enum class DisplayState { Stopped, Running, Paused };
 enum class RecordingState { Stopped, Starting, Recording, Stopping };
 struct WorkbenchState {
     bool hasModel = false, solving = true, configurationPending = false, modelPending = false;
+    bool fbgConfigured = false, imuConnected = false, imuFrameAvailable = false, imuReferenceReady = false;
+    bool imuModelSupported = false;
+    Calculation::ReconstructionMethod reconstructionMethod = Calculation::ReconstructionMethod::HyyIfe;
     DisplayState display = DisplayState::Stopped;
     RecordingState recording = RecordingState::Stopped;
     QString recordingPath, recordingError;
@@ -46,6 +49,8 @@ class WorkbenchModel final : public QObject {
     bool loadCalibration(QString *error = nullptr);
     bool baseline(QString *error = nullptr);
     bool setCalculationRunning(bool enabled, QString *error = nullptr);
+    bool setReconstructionMethod(Calculation::ReconstructionMethod method, QString *error = nullptr);
+    bool captureImuReference(QString *error = nullptr);
     bool setDisplayState(DisplayState state, QString *error = nullptr);
     bool setRecording(bool enabled, const QString &path, QString *error = nullptr);
     bool sendSerialCommand(const QString &, QString *error = nullptr);
@@ -144,6 +149,8 @@ class WorkbenchModel final : public QObject {
     void notice(const QString &message);
   private slots:
     void frameReceived(const fosd::core::FrameSnapshotPtr &);
+    void imuFrameReceived(const fosd::core::FrameSnapshotPtr &);
+    void imuTransportState(fosd::communication::ConnectionState);
     void hardwareReady(const fosd::core::CalibratedDataPtr &);
     void resultReady(const fosd::core::CalculationResultPtr &);
     void modelLoaded(const fosd::core::ModelDataPtr &);
@@ -157,11 +164,14 @@ class WorkbenchModel final : public QObject {
 
   private:
     bool startStorage(const QString &, QString *);
+    void clearReconstructionResult();
+    bool canSolveImu() const { return m_imuReferenceReady && m_imuModelSupported; }
     std::unique_ptr<protocol::ProtocolControl> m_protocol;
     std::unique_ptr<Calculation::CalculationControl> m_calculation;
     std::unique_ptr<visualization::VisualizationControl> m_visualization;
     Calculation::CalculationConfiguration m_configuration, m_pendingConfiguration;
     core::FrameSnapshotPtr m_frame;
+    core::FrameSnapshotPtr m_imuFrame, m_pendingImuFrame;
     core::CalibratedDataPtr m_hardware;
     core::CalculationResultPtr m_result;
     config::ParameterStore m_parameters;
@@ -175,6 +185,9 @@ class WorkbenchModel final : public QObject {
             m_configurationRevision = 0, m_modelGeneration = 0;
     bool m_solving = true, m_running = false, m_displayPaused = false, m_recording = false,
          m_storagePending = false, m_modelPending = false, m_configurationPending = false;
+    bool m_fbgConfigured = false, m_fbgSolving = true, m_imuConnected = false,
+         m_imuReferenceReady = false, m_imuReferencePending = false, m_imuModelSupported = false;
+    Calculation::ReconstructionMethod m_method = Calculation::ReconstructionMethod::HyyIfe;
     QQueue<quint64> m_modelRequests;
     communication::ConnectionState m_states[3] = {communication::ConnectionState::Closed,
                                                   communication::ConnectionState::Closed,

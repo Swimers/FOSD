@@ -47,6 +47,24 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
     const auto &f = fields;
     auto &view = *m_model;
     if (m_panel == PanelId::Visualization) {
+        if (a == "cbox_ReconstructionMethod") {
+            using Calculation::ReconstructionMethod;
+            const int selected = index(f, a);
+            if (selected == 0 || selected == 1) {
+                const auto method = selected == 0 ? ReconstructionMethod::HyyIfe
+                                                  : ReconstructionMethod::ImuBSpline;
+                success = view.setReconstructionMethod(method, &message);
+                if (success)
+                    message = selected == 0 ? tr("已选择 FBG · IFE") : tr("已选择 IMU · B 样条");
+            } else {
+                success = false;
+                message = tr("请选择有效的解算方法");
+            }
+            refresh();
+            return success;
+        }
+        if (a == "pbtn_CaptureImuReference")
+            return view.captureImuReference(&message);
         if (a != "actionStart" && a != "actionPause" && a != "actionStop" && a != "actionReset")
             return false;
         if (a == "actionReset") {
@@ -174,9 +192,29 @@ void VisualizationPresenter::refresh() {
     auto s = m_model->state();
     if (m_panel == PanelId::Visualization) {
         const bool running = s.display == application::DisplayState::Running;
+        const bool imu = s.reconstructionMethod == Calculation::ReconstructionMethod::ImuBSpline;
+        QString status;
+        if (s.configurationPending)
+            status = tr("正在应用解算配置…");
+        else if (imu && !s.imuConnected)
+            status = tr("请在 IMU 采集页启动采集");
+        else if (imu && !s.imuFrameAvailable)
+            status = tr("等待完整的 8 路 IMU 帧");
+        else if (imu && s.hasModel && !s.imuModelSupported)
+            status = tr("模型超出 IMU 重构域（X 50–850，Y 110–510 mm）");
+        else if (imu)
+            status = s.imuReferenceReady ? tr("IMU 参考帧已设置") : tr("请采集 IMU 参考帧");
+        else
+            status = s.fbgConfigured ? tr("FBG 标定已设置") : tr("等待 FBG 标定");
         present(
             PanelId::Visualization,
-            {{"actionStart.enabled", s.hasModel && !running},
+            {{"cbox_ReconstructionMethod", QVariantMap{{"index", imu ? 1 : 0}}},
+             {"cbox_ReconstructionMethod.enabled", !s.configurationPending},
+             {"pbtn_CaptureImuReference.enabled", imu && s.imuFrameAvailable && !s.configurationPending},
+             {"label_ReconstructionStatus", status},
+             {"actionStart.enabled", s.hasModel && !running &&
+                                         (!imu || (s.imuModelSupported && s.imuReferenceReady &&
+                                                   !s.modelPending && !s.configurationPending))},
              {"actionPause.enabled", s.hasModel && running},
              {"actionStop.enabled", s.hasModel && s.display != application::DisplayState::Stopped},
              {"actionReset.enabled", s.hasModel}});

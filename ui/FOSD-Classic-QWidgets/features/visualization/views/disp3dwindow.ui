@@ -21,6 +21,45 @@
         <property name="bottomMargin"><number>0</number></property>
         <property name="spacing"><number>0</number></property>
         <item row="0" column="0">
+          <layout class="QHBoxLayout" name="layout_ReconstructionControls">
+            <property name="leftMargin"><number>8</number></property>
+            <property name="topMargin"><number>5</number></property>
+            <property name="rightMargin"><number>8</number></property>
+            <property name="bottomMargin"><number>5</number></property>
+            <property name="spacing"><number>8</number></property>
+            <item>
+              <widget class="QLabel" name="label_ReconstructionMethod">
+                <property name="text"><string>解算方法</string></property>
+                <property name="buddy"><cstring>cbox_ReconstructionMethod</cstring></property>
+              </widget>
+            </item>
+            <item>
+              <widget class="QComboBox" name="cbox_ReconstructionMethod">
+                <item><property name="text"><string>FBG · IFE</string></property></item>
+                <item><property name="text"><string>IMU · B 样条</string></property></item>
+              </widget>
+            </item>
+            <item>
+              <widget class="QPushButton" name="pbtn_CaptureImuReference">
+                <property name="enabled"><bool>false</bool></property>
+                <property name="text"><string>采集 IMU 参考帧</string></property>
+                <property name="toolTip"><string>薄膜静止时，将最新一轮完整的 8 路 IMU 姿态设为模型的初始状态。</string></property>
+              </widget>
+            </item>
+            <item>
+              <widget class="QLabel" name="label_ReconstructionStatus">
+                <property name="wordWrap"><bool>true</bool></property>
+              </widget>
+            </item>
+            <item>
+              <spacer name="spacer_ReconstructionControls">
+                <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+              </spacer>
+            </item>
+          </layout>
+        </item>
+        <item row="1" column="0">
           <widget class="RenderHostWidget" name="vtk_openGL">
             <property name="sizePolicy">
               <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
@@ -36,7 +75,7 @@
             </property>
           </widget>
         </item>
-        <item row="0" column="0">
+        <item row="1" column="0">
           <widget class="QWidget" name="widget_ModelPlaceholder">
             <property name="focusPolicy"><enum>Qt::StrongFocus</enum></property>
             <layout class="QGridLayout" name="layout_ModelPlaceholder" rowstretch="1,0,1" columnstretch="1,0,1">
