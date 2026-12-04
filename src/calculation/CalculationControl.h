@@ -1,6 +1,7 @@
 #pragma once
 #include "config/CoreParameters.h"
 #include "IFrameIFE.h"
+#include "ImuBSplineIFE.h"
 #include "StrainCalibration.h"
 #include "core/Datamodel/CalculationRepository.h"
 #include "core/Datamodel/FrameRepository.h"
@@ -25,12 +26,14 @@ class CalculationWorker final : public QObject {
     Q_OBJECT
 public:
     CalculationWorker(core::FrameRepositoryPtr input,
-                      std::shared_ptr<core::CalculationRepository> output, IFEFactory factory);
+                      std::shared_ptr<core::CalculationRepository> output, IFEFactory factory,
+                      core::FrameRepositoryPtr imuInput);
 public slots:
     void initialize();
     void shutdown();
     void setRunning(bool enabled);
     void configure(const fosd::Calculation::CalculationConfiguration &configuration);
+    void setImuReference(const fosd::core::FrameSnapshotPtr &snapshot);
     void setModel(const fosd::core::ModelData &model);
     void clearModel();
     void processFrame(const fosd::core::FrameSnapshotPtr &snapshot);
@@ -44,11 +47,15 @@ signals:
     void configurationAccepted(quint64 revision);
 
 private:
+    void publishResult(const core::FrameSnapshotPtr &snapshot, const IFrameIFE &algorithm,
+                       const NodeDofs &dofs, const Strain &strains = {});
     void reportError(const QString &operation, const QString &message, quint64 revision = 0);
     core::FrameRepositoryPtr m_input;
+    core::FrameRepositoryPtr m_imuInput;
     std::shared_ptr<core::CalculationRepository> m_output;
     IFEFactory m_factory;
     std::unique_ptr<IFrameIFE> m_algorithm;
+    std::unique_ptr<ImuBSplineIFE> m_imuAlgorithm;
     StrainCalibration *m_calibration = nullptr;
     core::ModelDataPtr m_model;
     core::FrameSnapshotPtr m_seenFrame;
@@ -67,9 +74,13 @@ public:
     // frames may be skipped. Create/destroy the facade on the caller thread.
     CalculationControl(core::FrameRepositoryPtr input, QObject *parent = nullptr,
                        IFEFactory factory = IFEFactory(),
-                       storage::WriterFactory writerFactory = storage::WriterFactory());
+                       storage::WriterFactory writerFactory = storage::WriterFactory(),
+                       core::FrameRepositoryPtr imuInput = {});
     ~CalculationControl() override;
     void setConfiguration(const CalculationConfiguration &configuration);
+    // Select IMU solving with a complete reference round. A successful FBG
+    // setConfiguration() selects FBG again. Both emit configurationAccepted.
+    void setImuReference(const core::FrameSnapshotPtr &snapshot);
     void setRunning(bool enabled);
     void setModel(const core::ModelData &model);
     void clearModel();
@@ -94,6 +105,7 @@ signals:
     void modelAccepted(quint64 revision);
     void configurationAccepted(quint64 revision);
     void requestConfigure(const fosd::Calculation::CalculationConfiguration &configuration);
+    void requestSetImuReference(const fosd::core::FrameSnapshotPtr &snapshot);
     void requestSetModel(const fosd::core::ModelData &model);
     void requestClearModel();
     void requestRunning(bool enabled);

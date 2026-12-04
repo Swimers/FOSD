@@ -33,8 +33,9 @@ bool validateModel(const core::ModelData &model, QString *error) {
 namespace detail {
 CalculationWorker::CalculationWorker(core::FrameRepositoryPtr input,
                                      std::shared_ptr<core::CalculationRepository> output,
-                                     IFEFactory factory)
-    : m_input(std::move(input)), m_output(std::move(output)), m_factory(std::move(factory)) {
+                                     IFEFactory factory, core::FrameRepositoryPtr imuInput)
+    : m_input(std::move(input)), m_imuInput(std::move(imuInput)), m_output(std::move(output)),
+      m_factory(std::move(factory)) {
 }
 
 void CalculationWorker::initialize() {
@@ -45,7 +46,7 @@ void CalculationWorker::initialize() {
     // Do not start solving automatically: the application owns acquisition and
     // baseline activation. Saved typed parameters remain available via ParameterStore.
 
-    if (m_input) {
+    if (m_input || m_imuInput) {
         // Read the latest immutable snapshot directly, without a UI signal relay.
         QTimer *timer = new QTimer(this);
         timer->setInterval(10);
@@ -79,9 +80,28 @@ void CalculationWorker::configure(const CalculationConfiguration &configuration)
     }
     QString persistError;
     if (!config::ParameterStore().write(configuration, true, &persistError)) { reportError("configuration", persistError); return; }
+    if (m_imuAlgorithm) {
+        m_imuAlgorithm.reset();
+        m_output->clear();
+    }
     m_algorithm = std::move(algorithm);
     m_calibration->setCalibrationStrainData(configuration.strainCalibration);
     m_calibration->setCalibrationChannelData(configuration.channelCalibration);
+    m_seenFrame.reset();
+    emit configurationAccepted(++m_configurationRevision);
+}
+
+void CalculationWorker::setImuReference(const core::FrameSnapshotPtr &snapshot) {
+    const auto frame = snapshot ? std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data)
+                                : nullptr;
+    std::unique_ptr<ImuBSplineIFE> algorithm(new ImuBSplineIFE);
+    if (!frame || !algorithm->setReferenceFrame(*frame)) {
+        reportError(QStringLiteral("configuration"), QStringLiteral("Invalid IMU reference surface"),
+                    snapshot ? snapshot->revision : 0);
+        return;
+    }
+    m_imuAlgorithm = std::move(algorithm);
+    m_output->clear();
     m_seenFrame.reset();
     emit configurationAccepted(++m_configurationRevision);
 }
@@ -98,9 +118,10 @@ void CalculationWorker::setModel(const core::ModelData &model) {
 }
 
 void CalculationWorker::pollLatest() {
-    if (m_stopping || !m_running || !m_algorithm)
+    const auto &input = m_imuAlgorithm ? m_imuInput : m_input;
+    if (m_stopping || !m_running || !input || (!m_imuAlgorithm && !m_algorithm))
         return;
-    const auto snapshot = m_input->latest();
+    const auto snapshot = input->latest();
     if (snapshot && snapshot != m_seenFrame)
         processFrame(snapshot);
 }
@@ -115,6 +136,26 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     if (m_stopping)
         return;
     const quint64 revision = snapshot ? snapshot->revision : 0;
+    if (m_imuAlgorithm) {
+        m_seenFrame = snapshot;
+        const auto imu = snapshot ? std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data)
+                                  : nullptr;
+        if (!imu) {
+            reportError(QStringLiteral("frame"), QStringLiteral("Expected a complete IMU snapshot"),
+                        revision);
+            return;
+        }
+        if (!m_model)
+            return;
+        const auto dofs = m_imuAlgorithm->calculateFrameDofs(*imu);
+        if (dofs.empty()) {
+            reportError(QStringLiteral("solve"), QStringLiteral("Could not solve the IMU surface"),
+                        revision);
+            return;
+        }
+        publishResult(snapshot, *m_imuAlgorithm, dofs);
+        return;
+    }
     if (!m_algorithm) {
         reportError(QStringLiteral("solve"), QStringLiteral("Set a valid configuration first"),
                     revision);
@@ -157,10 +198,15 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     // Hardware calibration does not require an imported geometric model.
     if (!m_model)
         return;
-    const NodeDofs dofs = m_algorithm->calculateDofs(strains);
+    publishResult(snapshot, *m_algorithm, m_algorithm->calculateDofs(strains), strains);
+}
+
+void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
+                                      const IFrameIFE &algorithm, const NodeDofs &dofs,
+                                      const Strain &strains) {
     core::CalculationResult result;
     result.sourceFrame = snapshot;
-    result.algorithmId = m_algorithm->IFEId();
+    result.algorithmId = algorithm.IFEId();
     result.modelRevision = m_modelRevision;
     result.configurationRevision = m_configurationRevision;
     result.strains = QVector<double>::fromStdVector(strains);
@@ -172,14 +218,15 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         position.x = xyz[0];
         position.y = xyz[1];
         position.z = xyz[2];
-        const Displacement displacement = m_algorithm->calculateDisplacement(position, dofs);
+        const Displacement displacement = algorithm.calculateDisplacement(position, dofs);
         QVector<double> delta(3), deformed(3);
         for (int axis = 0; axis < 3; ++axis) {
             delta[axis] = displacement[size_t(axis)] * 1000.0;
             deformed[axis] = xyz[axis] + delta[axis];
             if (!std::isfinite(delta[axis]) || !std::isfinite(deformed[axis])) {
                 reportError(QStringLiteral("interpolation"),
-                            QStringLiteral("Nonfinite model result"), revision);
+                            QStringLiteral("Nonfinite model result at point %1").arg(point.key()),
+                            snapshot->revision);
                 return;
             }
         }
@@ -206,10 +253,12 @@ CalculationControl::CalculationControl(QObject *parent)
 }
 
 CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *parent,
-                                       IFEFactory factory, storage::WriterFactory writerFactory)
+                                       IFEFactory factory, storage::WriterFactory writerFactory,
+                                       core::FrameRepositoryPtr imuInput)
     : QObject(parent), m_output(std::make_shared<core::CalculationRepository>()),
       m_worker(new detail::CalculationWorker(
-          std::move(input), m_output, factory ? std::move(factory) : IFEFactory(createHYY))) {
+          std::move(input), m_output, factory ? std::move(factory) : IFEFactory(createHYY),
+          std::move(imuInput))) {
     qRegisterMetaType<CalculationConfiguration>("fosd::Calculation::CalculationConfiguration");
     qRegisterMetaType<CalculationError>("fosd::Calculation::CalculationError");
     qRegisterMetaType<core::PointMap>("fosd::core::PointMap");
@@ -225,6 +274,8 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
 
     connect(this, &CalculationControl::requestConfigure, m_worker,
             &detail::CalculationWorker::configure, Qt::QueuedConnection);
+    connect(this, &CalculationControl::requestSetImuReference, m_worker,
+            &detail::CalculationWorker::setImuReference, Qt::QueuedConnection);
     connect(this, &CalculationControl::requestSetModel, m_worker,
             &detail::CalculationWorker::setModel, Qt::QueuedConnection);
     connect(this, &CalculationControl::requestClearModel, m_worker,
@@ -272,6 +323,10 @@ void CalculationControl::setConfiguration(const CalculationConfiguration &config
     emit requestConfigure(configuration);
 }
 
+void CalculationControl::setImuReference(const core::FrameSnapshotPtr &snapshot) {
+    emit requestSetImuReference(snapshot);
+}
+
 void CalculationControl::setModel(const core::ModelData &model) {
     emit requestSetModel(model);
 }
@@ -285,7 +340,8 @@ void CalculationControl::clearModel() {
 }
 
 void CalculationControl::submitFrame(const core::FrameSnapshotPtr &snapshot) {
-    m_storage->writeWavelengthFrame(snapshot);
+    if (!snapshot || !std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data))
+        m_storage->writeWavelengthFrame(snapshot);
     emit requestFrame(snapshot);
 }
 } // namespace Calculation

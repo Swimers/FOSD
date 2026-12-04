@@ -26,7 +26,9 @@ public:
 
     // Intermediate data is opaque to callers. Matrix setup and numerical
     // details belong to each algorithm, not the orchestration interface.
-    virtual NodeDofs calculateDofs(const Strain &strain) const = 0;
+    // Each algorithm documents the measurement layout. HYYIFE takes calibrated strain.
+    virtual NodeDofs calculateDofs(const Strain &measurements) const = 0;
+    // Model coordinates are in millimetres. Returned displacements are in metres.
     virtual Displacement calculateDisplacement(const Point3D &point,
                                                const NodeDofs &nodeDofs) const = 0;
 };

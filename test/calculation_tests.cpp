@@ -8,6 +8,7 @@
 #include <QUdpSocket>
 #include <QtEndian>
 #include <QtTest>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -57,6 +58,40 @@ core::FrameSnapshotPtr frame(float firstValue = 1001.0f, quint64 revision = 1) {
     snapshot.protocolId = QStringLiteral("mp.wavelength");
     snapshot.revision = revision;
     snapshot.data = std::make_shared<const core::WavelengthFrame>(std::move(values));
+    return std::make_shared<const core::FrameSnapshot>(std::move(snapshot));
+}
+
+struct QuadraticHeight {
+    double x, y, xx, xy, yy;
+
+    double at(double u, double v) const {
+        return x * u + y * v + xx * u * u + xy * u * v + yy * v * v;
+    }
+};
+
+std::array<double, 4> quaternionFromSlopes(double dzdx, double dzdy) {
+    const double nz = 1.0 / std::sqrt(1.0 + dzdx * dzdx + dzdy * dzdy);
+    const double w = std::sqrt((1.0 + nz) / 2.0);
+    return {{w, dzdy * nz / (2.0 * w), -dzdx * nz / (2.0 * w), 0.0}};
+}
+
+core::ImuFrame imuSurface(const QuadraticHeight &height) {
+    core::ImuFrame frame;
+    for (int i = 0; i < core::ImuCount; ++i) {
+        const double x = 0.1 + 0.2 * (i % 4), y = 0.1 + 0.2 * (i / 4);
+        auto &sample = frame.samples[i];
+        sample.address = quint8(core::ImuFirstAddress + i);
+        sample.quaternionWxyz = quaternionFromSlopes(height.x + 2.0 * height.xx * x + height.xy * y,
+                                                      height.y + height.xy * x + 2.0 * height.yy * y);
+    }
+    return frame;
+}
+
+core::FrameSnapshotPtr imuSnapshot(const core::ImuFrame &frame, quint64 revision) {
+    core::FrameSnapshot snapshot;
+    snapshot.protocolId = QStringLiteral("wit-modbus-rtu");
+    snapshot.revision = revision;
+    snapshot.data = std::make_shared<const core::ImuFrame>(frame);
     return std::make_shared<const core::FrameSnapshot>(std::move(snapshot));
 }
 
@@ -178,9 +213,127 @@ private slots:
     void workerTraversesWholeModel();
     void failuresPreservePreviousResult();
     void defaultHyyPipeline();
+    void imuSplineDisplacement();
+    void imuSplineSteepNormalAndFairing();
+    void imuControlPublishesDisplacementsAndKeepsBaselineOnFailure();
     void udpToResultWithoutMainDispatch();
     void concurrentReadersAndShutdown();
 };
+
+void CalculationTests::imuSplineDisplacement() {
+    const QuadraticHeight reference{0.2, -0.1, 0.45, 0.25, 0.15};
+    const QuadraticHeight current{-0.1, 0.4, 0.2, -0.15, -0.1};
+    const auto baseline = imuSurface(reference);
+    auto target = imuSurface(current);
+    Strain packed;
+    for (auto &sample : target.samples) {
+        for (double &q : sample.quaternionWxyz)
+            q *= -2.0; // Same orientation, with a different sign and norm.
+        packed.insert(packed.end(), sample.quaternionWxyz.begin(), sample.quaternionWxyz.end());
+    }
+    std::reverse(target.samples.begin(), target.samples.end());
+
+    ImuBSplineIFE imu;
+    IFrameIFE &algorithm = imu;
+    QVERIFY(algorithm.calculateDofs(packed).empty());
+    QVERIFY(imu.setReferenceFrame(baseline));
+    const auto dofs = algorithm.calculateDofs(packed);
+    QCOMPARE(dofs.size(), size_t(12));
+    QVERIFY(imu.calculateFrameDofs(target) == dofs);
+    for (double x : {0.0, 0.273, 0.4, 0.617, 0.8}) {
+        for (double y : {0.0, 0.134, 0.4}) {
+            Point3D point;
+            point.x = 50.0 + x * 1000.0;
+            point.y = 110.0 + y * 1000.0;
+            point.z = 79.0;
+            const auto delta = algorithm.calculateDisplacement(point, dofs);
+            QCOMPARE(delta[0], 0.0);
+            QCOMPARE(delta[1], 0.0);
+            QVERIFY(std::abs(delta[2] - (current.at(x, y) - reference.at(x, y))) < 1e-12);
+        }
+    }
+
+    auto invalid = baseline;
+    invalid.samples[0] = invalid.samples[1];
+    QVERIFY(!imu.setReferenceFrame(invalid));
+    QVERIFY(imu.calculateFrameDofs(baseline) == NodeDofs(12, 0.0));
+    invalid = baseline;
+    invalid.samples[0].quaternionWxyz = {{0, 0, 0, 0}};
+    QVERIFY(imu.calculateFrameDofs(invalid).empty());
+    Point3D outside;
+    outside.x = 49.0;
+    outside.y = 110.0;
+    QVERIFY(std::isnan(algorithm.calculateDisplacement(outside, dofs)[2]));
+}
+
+void CalculationTests::imuSplineSteepNormalAndFairing() {
+    const auto flat = imuSurface({0, 0, 0, 0, 0});
+    const QuadraticHeight steep{1.5, 0, 4.0, 7.0, 0};
+    Point3D point;
+    point.x = 700.0;
+    point.y = 400.0;
+
+    ImuBSplineIFE imu;
+    QVERIFY(imu.setReferenceFrame(flat));
+    // Only the last sensor has nz below 0.10. The remaining slopes and the
+    // reduced equation still identify the same noiseless quadratic surface.
+    const auto steepDofs = imu.calculateFrameDofs(imuSurface(steep));
+    QVERIFY(std::abs(imu.calculateDisplacement(point, steepDofs)[2] - steep.at(0.65, 0.29)) < 1e-12);
+    QVERIFY(imu.calculateFrameDofs(imuSurface({20.0, 20.0, 0, 0, 0})).empty());
+
+    ImuBSplineIFE::Settings settings;
+    settings.lambda = 0.25;
+    settings.weights[0] = 0.0;
+    ImuBSplineIFE smoothed(settings);
+    QVERIFY(smoothed.setReferenceFrame(flat));
+    const QuadraticHeight plane{0.25, -0.12, 0, 0, 0};
+    auto target = imuSurface(plane);
+    target.samples[0].quaternionWxyz = {{0, 0, 0, 0}};
+    const auto planeDofs = smoothed.calculateFrameDofs(target);
+    QVERIFY(std::abs(smoothed.calculateDisplacement(point, planeDofs)[2] - plane.at(0.65, 0.29)) < 1e-12);
+}
+
+void CalculationTests::imuControlPublishesDisplacementsAndKeepsBaselineOnFailure() {
+    CalculationControl control;
+    QSignalSpy configured(&control, &CalculationControl::configurationAccepted);
+    QSignalSpy results(&control, &CalculationControl::resultReady);
+    QSignalSpy errors(&control, &CalculationControl::errorOccurred);
+    QSignalSpy calibrated(&control, &CalculationControl::calibratedReady);
+
+    core::ModelData mesh;
+    mesh.insert(7, {250.0, 310.0, 20.0});
+    mesh.insert(12, {450.0, 110.0, 40.0});
+    const auto baseline = imuSnapshot(imuSurface({0.10, 0, 0, 0, 0}), 1);
+    const auto target = imuSnapshot(imuSurface({0.22, -0.04, 0, 0, 0}), 2);
+    control.setModel(mesh);
+    control.setImuReference(baseline);
+    control.submitFrame(target);
+    QTRY_COMPARE(results.size(), 1);
+    QCOMPARE(configured.size(), 1);
+    auto published = control.dataModel()->latest();
+    QVERIFY(published->sourceFrame == target);
+    QCOMPARE(published->algorithmId, QStringLiteral("IMU.BSpline"));
+    QCOMPARE(published->displacementMap[7][0], 0.0);
+    QCOMPARE(published->displacementMap[7][1], 0.0);
+    QVERIFY(std::abs(published->displacementMap[7][2] - 16.0) < 1e-9);
+    QVERIFY(std::abs(published->deformedModel[7][2] - 36.0) < 1e-9);
+    QCOMPARE(calibrated.size(), 0);
+
+    const auto invalid = imuSnapshot(core::ImuFrame{}, 3);
+    control.setImuReference(invalid);
+    control.submitFrame(invalid);
+    QTRY_COMPARE(errors.size(), 2);
+    QVERIFY(control.dataModel()->latest() == published);
+    control.submitFrame(baseline);
+    QTRY_COMPARE(results.size(), 2);
+    QCOMPARE(control.dataModel()->latest()->displacementMap[7][2], 0.0);
+
+    control.setConfiguration(settings());
+    control.submitFrame(frame());
+    QTRY_COMPARE(results.size(), 3);
+    QCOMPARE(configured.size(), 2);
+    QCOMPARE(control.dataModel()->latest()->algorithmId, QStringLiteral("HYY.IFE"));
+}
 
 void CalculationTests::calibrationFormulaAndSelection() {
     QObject owner;

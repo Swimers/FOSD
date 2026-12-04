@@ -1,0 +1,46 @@
+#pragma once
+
+#include "IFrameIFE.h"
+#include "core/Datamodel/ImuFrame.h"
+#include <memory>
+
+namespace fosd {
+namespace Calculation {
+
+class ImuBSplineIFE final : public IFrameIFE {
+public:
+    struct Settings {
+        double firstSensorXMm = 150.0;
+        double firstSensorYMm = 210.0;
+        double spacingXMm = 200.0;
+        double spacingYMm = 200.0;
+        double minimumAbsNz = 0.10;
+        double lambda = 0.0;
+        // Rows at increasing y, with x increasing within each row (0x50 to 0x57).
+        std::array<double, core::ImuCount> weights{{1, 1, 1, 1, 1, 1, 1, 1}};
+    };
+
+    ImuBSplineIFE();
+    explicit ImuBSplineIFE(const Settings &settings);
+    ~ImuBSplineIFE() override;
+
+    // Reference and target use the same layout and body-to-world convention.
+    // A rejected reference leaves the previous reference usable.
+    bool setReferenceFrame(const core::ImuFrame &frame);
+    NodeDofs calculateFrameDofs(const core::ImuFrame &frame) const;
+
+    QString IFEId() const override;
+    // Packed [w,x,y,z] quaternions in ascending address order. Empty on failure.
+    NodeDofs calculateDofs(const Strain &measurements) const override;
+    // Returns (0,0,z_current-z_reference) in metres. Invalid queries return nonfinite z.
+    Displacement calculateDisplacement(const Point3D &point,
+                                       const NodeDofs &nodeDofs) const override;
+
+private:
+    struct SurfaceSolver;
+    std::unique_ptr<const SurfaceSolver> m_solver;
+    NodeDofs m_reference;
+};
+
+} // namespace Calculation
+} // namespace fosd
