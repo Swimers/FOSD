@@ -25,3 +25,5 @@ struct ImuFrame final : FrameData {
 
 } // namespace core
 } // namespace fosd
+
+Q_DECLARE_METATYPE(fosd::core::ImuQuaternionSample)

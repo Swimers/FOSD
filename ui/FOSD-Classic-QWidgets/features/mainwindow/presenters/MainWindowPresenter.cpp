@@ -10,7 +10,7 @@ MainWindowPresenter::MainWindowPresenter(PanelId panel, IView *view, IWorkbenchV
 
 bool MainWindowPresenter::localAction(const QString &action, const QVariantMap &fields) {
     if (m_host) {
-        const QStringList navigation{"pbtn_JieTiaoYi", "pbtn_3DPlot"};
+        const QStringList navigation{"pbtn_JieTiaoYi", "pbtn_3DPlot", "pbtn_Imu"};
         if (navigation.contains(action)) {
             m_host->selectPage(navigation.indexOf(action));
             return true;

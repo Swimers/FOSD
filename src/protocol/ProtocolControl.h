@@ -18,6 +18,7 @@ struct ProtocolError {
     communication::Endpoint peer;
     QString protocolId;
     QString message;
+    quint8 imuAddress = 0;
 };
 
 using ParserFactory = std::function<FrameParsers()>;
@@ -39,12 +40,13 @@ signals:
     void frameParsed(const fosd::core::FrameSnapshotPtr &snapshot);
     void errorOccurred(const fosd::protocol::ProtocolError &error);
     void imuFrameReady(const fosd::core::FrameSnapshotPtr &snapshot);
+    void imuSampleReady(const fosd::core::ImuQuaternionSample &sample);
     void imuStateChanged(fosd::communication::ConnectionState state);
     void imuErrorOccurred(const fosd::protocol::ProtocolError &error);
 
 private:
     void publishImuFrame(const core::ImuFrame &frame);
-    void reportImuError(const QString &message);
+    void reportImuError(const QString &message, quint8 address = 0);
 
     ParserFactory m_factory;
     FrameParsers m_parsers;
@@ -90,6 +92,7 @@ signals:
     void frameParsed(const fosd::core::FrameSnapshotPtr &snapshot);
     void errorOccurred(const fosd::protocol::ProtocolError &error);
     void imuFrameReady(const fosd::core::FrameSnapshotPtr &snapshot);
+    void imuSampleReady(const fosd::core::ImuQuaternionSample &sample);
     void imuStateChanged(fosd::communication::ConnectionState state);
     void imuErrorOccurred(const fosd::protocol::ProtocolError &error);
     void requestParse(fosd::communication::Channel channel, const QByteArray &packet,

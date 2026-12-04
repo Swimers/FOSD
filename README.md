@@ -25,7 +25,7 @@ FOSD（Fiber Optic Sensing Demodulator）用于接收光纤解调仪的波长数
 | 应用 | configure 预设 | 说明 |
 | --- | --- | --- |
 | `FOSD-Classic-QWidgets` | `fosd-widgets` | 完整业务主界面，开发和联调优先使用此入口 |
-| `FOSD` | `windows-msvc2017` | 保留的 FOSD-Win 入口，未装配完整 Classic 业务链路 |
+| `FOSD` | `windows-msvc2017` | 兼容原可执行文件名称，与 Classic 版本共用业务入口 |
 | `communication-assistant-QML` | `communication-assistant-QML` | 独立 QML 通信助手 |
 | `CommunicationAssistantWidgets` | `communication-assistant-widgets` | 独立 QWidgets 通信助手 |
 

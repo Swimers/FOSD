@@ -1,20 +1,9 @@
-add_executable(FOSD
-    WIN32
-    main.cpp
-    FOSD.cpp
-    FOSD.h
-)
-
-target_link_libraries(FOSD
-    PRIVATE
-        Qt5::Widgets
-        fosd_classic_widgets
-        fosd_classic_presenters
-        fosd_communication
-        fosd_protocol
-        fosd_calculation
-        fosd_visualization
-)
-
-# Qt5::Widgets already implies Qt5::Core / Qt5::Gui.
-target_compile_features(FOSD PRIVATE cxx_std_11)
+# Keep the FOSD executable name while sharing the Classic startup and workbench.
+add_executable(FOSD WIN32 ../FOSD-Classic-QWidgets/main.cpp)
+target_link_libraries(FOSD PRIVATE fosd_classic_application)
+if(WIN32)
+    fosd_deploy_vtk_runtime(FOSD)
+    set_target_properties(FOSD PROPERTIES
+        VS_DEBUGGER_ENVIRONMENT
+            "PATH=${FOSD_VISUALIZATION_VTK_RUNTIME_DIR};${FOSD_QT_ROOT}/bin;%PATH%")
+endif()

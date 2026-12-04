@@ -62,6 +62,7 @@ void ImuPoller::receive(const QByteArray &bytes) {
             sample.address = address;
             sample.receivedAtUtc = QDateTime::currentDateTimeUtc();
             ++m_validSamples;
+            emit sampleReady(sample);
         } else {
             error = tr("Quaternion registers are all zero");
         }

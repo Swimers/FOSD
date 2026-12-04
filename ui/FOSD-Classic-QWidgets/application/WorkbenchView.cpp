@@ -17,6 +17,7 @@
 #include "FOSD-Classic-QWidgets/features/connection/views/connectwindow.h"
 #include "FOSD-Classic-QWidgets/features/connection/views/channlCalibration.h"
 #include "FOSD-Classic-QWidgets/features/data/views/dispdata.h"
+#include "FOSD-Classic-QWidgets/features/imu/views/ImuAcquisitionView.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/disp3dwindow.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dinfodockpanel.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dmodeldockpanel.h"
@@ -35,6 +36,7 @@ namespace fosd {
 namespace ui {
 namespace classic {
 namespace {
+const char *const navigationButtons[] = {"pbtn_JieTiaoYi", "pbtn_3DPlot", "pbtn_Imu"};
 // PanelId → 具体 View 的映射。组装知识只属于组装根，原 common/ViewFactory 已并入此处。
 QWidget *createPanelView(PanelId panel, QWidget *parent) {
     switch (panel) {
@@ -88,8 +90,10 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
         m_pages->addWidget(page);
     }
 
+    m_imuView = new ImuAcquisitionView(m_pages);
+    m_pages->addWidget(m_imuView);
     auto *navigation = new QButtonGroup(this);
-    for (const auto &name : {"pbtn_JieTiaoYi", "pbtn_3DPlot"}) {
+    for (const auto &name : navigationButtons) {
         auto *button = findChild<QPushButton *>(name);
         button->setCheckable(true);
         navigation->addButton(button);
@@ -194,11 +198,7 @@ void WorkbenchView::selectPage(int index) {
     if (index < 0 || index >= m_pages->count())
         return;
     m_pages->setCurrentIndex(index);
-    const QStringList names{"pbtn_JieTiaoYi", "pbtn_3DPlot"};
-    for (int button = 0; button < names.size(); ++button) {
-        auto *widget = findChild<QPushButton *>(names[button]);
-        widget->setChecked(button == index);
-    }
+    findChild<QPushButton *>(navigationButtons[index])->setChecked(true);
 }
 
 void WorkbenchView::showPanel(PanelId panel) {
@@ -262,12 +262,14 @@ void WorkbenchView::applyTheme(bool dark) {
     for (auto it = toolbarIcons.constBegin(); it != toolbarIcons.constEnd(); ++it)
         panelWidget(PanelId::Visualization)->findChild<QAction *>(it.key())->setIcon(
             QIcon(QString(":/fosd-ui/icons/%1-%2.svg").arg(it.value(), mode)));
-    for (const auto &name : {QStringLiteral("pbtn_JieTiaoYi"), QStringLiteral("pbtn_3DPlot")}) {
-        const QString symbol = name == "pbtn_JieTiaoYi" ? QStringLiteral("wave") : QStringLiteral("cube");
+    const QString navIcons[] = {QStringLiteral("wave"), QStringLiteral("cube"), QStringLiteral("scene")};
+    for (int i = 0; i < m_pages->count(); ++i) {
+        const auto &symbol = navIcons[i];
         QIcon icon;
         icon.addFile(QString(":/fosd-ui/icons/%1-%2.svg").arg(symbol, mode), QSize(), QIcon::Normal, QIcon::Off);
-        icon.addFile(QString(":/fosd-ui/icons/%1-active.svg").arg(symbol), QSize(), QIcon::Normal, QIcon::On);
-        findChild<QPushButton *>(name)->setIcon(icon);
+        const QString activeMode = symbol == "scene" ? QStringLiteral("dark") : QStringLiteral("active");
+        icon.addFile(QString(":/fosd-ui/icons/%1-%2.svg").arg(symbol, activeMode), QSize(), QIcon::Normal, QIcon::On);
+        findChild<QPushButton *>(navigationButtons[i])->setIcon(icon);
     }
     QFile style(dark ? ":/fosd-ui/styles/dark.qss" : ":/fosd-ui/styles/light.qss");
     if (style.open(QIODevice::ReadOnly))

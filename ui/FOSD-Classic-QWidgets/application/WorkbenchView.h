@@ -8,6 +8,7 @@ namespace fosd {
 namespace ui {
 namespace classic {
 class RenderHostWidget;
+class ImuAcquisitionView;
 // Composition/layout only. Every form has its own view binding and presenter.
 class WorkbenchView : public MainWindowView, public IWorkbenchView {
     Q_OBJECT
@@ -17,6 +18,7 @@ public:
     IView *panelView(PanelId panel) const override;
     QWidget *panelWidget(PanelId panel) const;
     RenderHostWidget *renderHost() const;
+    ImuAcquisitionView *imuAcquisitionView() const { return m_imuView; }
     void selectPage(int index) override;
     void showPanel(PanelId panel) override;
     void closePanel(PanelId panel) override;
@@ -30,6 +32,7 @@ private:
     QMap<int, QWidget *> m_panels;
     QMap<int, QDockWidget *> m_docks;
     QStackedWidget *m_pages = nullptr;
+    ImuAcquisitionView *m_imuView = nullptr;
 };
 
 } // namespace classic

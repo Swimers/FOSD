@@ -100,7 +100,10 @@ void ImuAcquisitionTests::invalidRoundIsDroppedAndNextRoundRecovers() {
     ImuPoller poller;
     int requests = 0;
     int publishedAt = 0;
+    QVector<quint8> samples;
     QSignalSpy errors(&poller, &ImuPoller::pollError);
+    connect(&poller, &ImuPoller::sampleReady, this,
+            [&](const core::ImuQuaternionSample &sample) { samples.append(sample.address); });
     connect(&poller, &ImuPoller::requestReady, this, [&](const QByteArray &request) {
         const quint8 address = quint8(request.at(0));
         ++requests;
@@ -128,6 +131,8 @@ void ImuAcquisitionTests::invalidRoundIsDroppedAndNextRoundRecovers() {
     QCOMPARE(errors.at(0).at(0).value<quint8>(), quint8(0x50));
     QCOMPARE(errors.at(1).at(0).value<quint8>(), quint8(0x54));
     QCOMPARE(errors.at(2).at(0).value<quint8>(), quint8(0x57));
+    QCOMPARE(samples.mid(0, 5), (QVector<quint8>{0x51, 0x52, 0x53, 0x55, 0x56}));
+    QCOMPARE(samples.size(), 5 + core::ImuCount);
 }
 
 void ImuAcquisitionTests::failedImuStartDoesNotAffectLegacyFrames() {

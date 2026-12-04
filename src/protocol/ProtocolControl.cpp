@@ -52,8 +52,9 @@ void ProtocolWorker::initialize() {
     connect(m_imuPoller, &ImuPoller::requestReady, this,
             [this](const QByteArray &request) { m_imuSerial->send(request); });
     connect(m_imuPoller, &ImuPoller::frameReady, this, &ProtocolWorker::publishImuFrame);
+    connect(m_imuPoller, &ImuPoller::sampleReady, this, &ProtocolWorker::imuSampleReady);
     connect(m_imuPoller, &ImuPoller::pollError, this, [this](quint8 address, const QString &message) {
-        reportImuError(tr("IMU 0x%1: %2").arg(address, 2, 16, QLatin1Char('0')).arg(message));
+        reportImuError(tr("IMU 0x%1: %2").arg(address, 2, 16, QLatin1Char('0')).arg(message), address);
     });
 }
 
@@ -127,10 +128,11 @@ void ProtocolWorker::publishImuFrame(const core::ImuFrame &frame) {
     emit imuFrameReady(m_imuRepository->publish(std::move(snapshot)));
 }
 
-void ProtocolWorker::reportImuError(const QString &message) {
+void ProtocolWorker::reportImuError(const QString &message, quint8 address) {
     ProtocolError error;
     error.protocolId = ImuProtocolId;
     error.message = message;
+    error.imuAddress = address;
     emit imuErrorOccurred(error);
 }
 
@@ -146,6 +148,7 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
     qRegisterMetaType<communication::Channel>("fosd::communication::Channel");
     qRegisterMetaType<communication::Endpoint>("fosd::communication::Endpoint");
     qRegisterMetaType<core::FrameSnapshotPtr>("fosd::core::FrameSnapshotPtr");
+    qRegisterMetaType<core::ImuQuaternionSample>("fosd::core::ImuQuaternionSample");
     qRegisterMetaType<ProtocolError>("fosd::protocol::ProtocolError");
 
     m_worker->moveToThread(&m_thread);
@@ -164,6 +167,7 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
     connect(this, &ProtocolControl::requestStopImuAcquisition, m_worker,
             &detail::ProtocolWorker::stopImuAcquisition, Qt::QueuedConnection);
     connect(m_worker, &detail::ProtocolWorker::imuFrameReady, this, &ProtocolControl::imuFrameReady);
+    connect(m_worker, &detail::ProtocolWorker::imuSampleReady, this, &ProtocolControl::imuSampleReady);
     connect(m_worker, &detail::ProtocolWorker::imuStateChanged, this, &ProtocolControl::imuStateChanged);
     connect(m_worker, &detail::ProtocolWorker::imuErrorOccurred, this, &ProtocolControl::imuErrorOccurred);
     // Register parser initialization first, then communication initialization.

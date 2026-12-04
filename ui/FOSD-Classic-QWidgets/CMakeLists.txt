@@ -40,6 +40,7 @@ add_library(fosd_classic_widgets STATIC
     common/FormBinding.h common/FormBinding.cpp
     common/CoordinateText.h common/UiResources.h common/UiResources.cpp resources/classic.qrc
     application/WorkbenchView.h application/WorkbenchView.cpp
+    features/imu/views/ImuAcquisitionView.h features/imu/views/ImuAcquisitionView.cpp
     features/connection/views/ConnectionRenderers.h features/connection/views/ConnectionRenderers.cpp
     features/connection/views/connectwindow.h features/connection/views/connectwindow.cpp features/connection/views/connectwindow.ui
     features/connection/views/channlCalibration.h features/connection/views/channlCalibration.cpp features/connection/views/channlCalibration.ui
@@ -53,8 +54,9 @@ add_library(fosd_classic_widgets STATIC
     features/mainwindow/views/oldmainwindow.h features/mainwindow/views/oldmainwindow.cpp features/mainwindow/views/oldmainwindow.ui
 )
 target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls Qt5::Widgets)
+target_link_libraries(fosd_classic_widgets PRIVATE fosd_core Qt5::SerialPort)
 
-if(FOSD_BUILD_WORKBENCH_APP)
+if(FOSD_BUILD_MAIN_APP OR FOSD_BUILD_WORKBENCH_APP)
     add_subdirectory(application)
 endif()
 if(FOSD_BUILD_TESTS OR FOSD_WORKBENCH_BUILD_TESTS)

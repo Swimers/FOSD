@@ -33,7 +33,7 @@ QPushButton:disabled, QToolButton:disabled {
     background-color: #253043; color: #8392a8; border-color: #3a4a61;
 }
 QPushButton:focus, QToolButton:focus { border-color: #357cca; }
-QPushButton#pbtn_JieTiaoYi, QPushButton#pbtn_3DPlot {
+QPushButton#pbtn_JieTiaoYi, QPushButton#pbtn_3DPlot, QPushButton#pbtn_Imu {
     text-align: left; padding: 8px 12px; min-width: 98px; font-weight: 600;
 }
 QPushButton#pbtn_Minimize, QPushButton#pbtn_Full, QPushButton#pbtn_Maximize {

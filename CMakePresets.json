@@ -9,7 +9,7 @@
     {
       "name": "windows-msvc2017",
       "displayName": "FOSD 主程序 (MSVC 2017 x64)",
-      "description": "主程序及全链路测试；Classic 主界面和通信助手使用各自预设。Debug/Release 共用 build/。",
+      "description": "以 FOSD.exe 启动完整 Classic 界面及业务链路。Debug/Release 共用 build/。",
       "generator": "Visual Studio 15 2017",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build",

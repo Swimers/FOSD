@@ -36,6 +36,8 @@
 #include <QScreen>
 #include <QWindow>
 #include <QDockWidget>
+#include <QStackedWidget>
+#include <QTableWidget>
 #include <QtEndian>
 #include <cstring>
 #ifdef Q_OS_WIN
@@ -61,6 +63,87 @@ class WorkbenchMainTests:public QObject {
     Q_OBJECT
 
 private slots:
+ void imuNavigationAndStatus() {
+    using fosd::communication::ConnectionState;
+    using fosd::ui::classic::PanelId;
+    ParameterTestIsolation settings;
+    settings.reset();
+    ClassicWorkbench workbench;
+    auto *pages = workbench.findChild<QStackedWidget *>("stackedWidget");
+    auto *imu = workbench.findChild<QPushButton *>("pbtn_Imu");
+    auto *legacy = workbench.findChild<QPushButton *>("pbtn_JieTiaoYi");
+    auto *plot = workbench.findChild<QPushButton *>("pbtn_3DPlot");
+    auto *table = workbench.findChild<QTableWidget *>("table_ImuStatus");
+    QVERIFY(pages && imu && legacy && plot && table);
+    QCOMPARE(legacy->text(), QStringLiteral("解调仪采集"));
+    imu->click();
+    QCOMPARE(pages->currentWidget()->objectName(), QStringLiteral("page_ImuAcquisition"));
+    QVERIFY(imu->isChecked() && !legacy->isChecked());
+    QCOMPARE(table->rowCount(), 8);
+
+    auto &protocol = workbench.model().protocol();
+    protocol.imuStateChanged(ConnectionState::Connected);
+    fosd::core::ImuQuaternionSample sample;
+    sample.address = 0x51;
+    sample.quaternionWxyz = {{1, 0, 0, 1}};
+    sample.receivedAtUtc = QDateTime::currentDateTimeUtc();
+    protocol.imuSampleReady(sample);
+    QCOMPARE(table->item(1, 1)->text(), QStringLiteral("在线"));
+    QCOMPARE(table->item(1, 4)->text(), QStringLiteral("90.00"));
+    QCOMPARE(table->item(0, 1)->text(), QStringLiteral("等待读取"));
+
+    fosd::protocol::ProtocolError error;
+    error.imuAddress = 0x50;
+    error.message = QStringLiteral("timeout");
+    protocol.imuErrorOccurred(error);
+    QCOMPARE(table->item(0, 1)->text(), QStringLiteral("无有效响应"));
+    QCOMPARE(table->item(1, 4)->text(), QStringLiteral("90.00"));
+    plot->click();
+    QCOMPARE(pages->currentWidget(), workbench.panelWidget(PanelId::Visualization));
+    legacy->click();
+    QCOMPARE(pages->currentWidget(), workbench.panelWidget(PanelId::Connection));
+    protocol.imuStateChanged(ConnectionState::Closed);
+    QCOMPARE(table->item(1, 1)->text(), QStringLiteral("未采集"));
+    QCOMPARE(table->item(1, 4)->text(), QStringLiteral("—"));
+ }
+
+ void imuHardwareMonitor() {
+    const QString portName = qEnvironmentVariable("FOSD_TEST_IMU_HARDWARE_PORT");
+    if (portName.isEmpty())
+        QSKIP("Set FOSD_TEST_IMU_HARDWARE_PORT to a dedicated eight-device IMU hub");
+    ParameterTestIsolation settings;
+    settings.reset();
+    ClassicWorkbench workbench;
+    auto *port = workbench.findChild<QComboBox *>("combo_ImuPort");
+    auto *baud = workbench.findChild<QComboBox *>("combo_ImuBaud");
+    auto *table = workbench.findChild<QTableWidget *>("table_ImuStatus");
+    auto *start = workbench.findChild<QPushButton *>("pbtn_ImuStart");
+    auto *stop = workbench.findChild<QPushButton *>("pbtn_ImuStop");
+    QVERIFY(port && baud && table && start && stop);
+    QVERIFY(port->findData(portName) >= 0);
+    port->setCurrentIndex(port->findData(portName));
+    baud->setCurrentIndex(baud->findData(115200));
+    workbench.findChild<QPushButton *>("pbtn_Imu")->click();
+    auto &protocol = workbench.model().protocol();
+    QSignalSpy frames(&protocol, &fosd::protocol::ProtocolControl::imuFrameReady);
+    QSignalSpy errors(&protocol, &fosd::protocol::ProtocolControl::imuErrorOccurred);
+    start->click();
+    QTRY_VERIFY(frames.count() >= 10);
+    QCOMPARE(errors.count(), 0);
+    for (int row = 0; row < 8; ++row) {
+        QCOMPARE(table->item(row, 1)->text(), QStringLiteral("在线"));
+        for (int col = 2; col <= 4; ++col) {
+            bool numeric = false;
+            table->item(row, col)->text().toDouble(&numeric);
+            QVERIFY(numeric);
+        }
+    }
+    stop->click();
+    QTRY_VERIFY(start->isEnabled());
+    for (int row = 0; row < 8; ++row)
+        QCOMPARE(table->item(row, 1)->text(), QStringLiteral("未采集"));
+ }
+
  void emptyModelViewportGuard() {
   using namespace fosd::ui::classic;
   ParameterTestIsolation isolated; isolated.reset();

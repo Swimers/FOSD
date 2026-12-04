@@ -19,6 +19,7 @@ public:
 
 signals:
     void requestReady(const QByteArray &bytes);
+    void sampleReady(const fosd::core::ImuQuaternionSample &sample);
     void frameReady(const fosd::core::ImuFrame &frame);
     void pollError(quint8 address, const QString &message);
 
