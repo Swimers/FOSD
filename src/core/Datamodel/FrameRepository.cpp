@@ -14,5 +14,10 @@ FrameSnapshotPtr FrameRepository::publish(FrameSnapshot snapshot) {
     return m_latest;
 }
 
+void FrameRepository::clear() {
+    QWriteLocker locker(&m_lock);
+    m_latest.reset();
+}
+
 } // namespace core
 } // namespace fosd

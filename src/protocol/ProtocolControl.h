@@ -2,6 +2,7 @@
 #include "IFrameParser.h"
 #include "communication/ConnectControl.h"
 #include "core/Datamodel/FrameRepository.h"
+#include "core/Datamodel/ImuFrame.h"
 #include <QObject>
 #include <QThread>
 #include <functional>
@@ -22,22 +23,38 @@ struct ProtocolError {
 using ParserFactory = std::function<FrameParsers()>;
 
 namespace detail {
+class ImuPoller;
 class ProtocolWorker final : public QObject {
     Q_OBJECT
 public:
-    ProtocolWorker(ParserFactory factory, std::shared_ptr<core::FrameRepository> repository);
+    ProtocolWorker(ParserFactory factory, std::shared_ptr<core::FrameRepository> repository,
+                   std::shared_ptr<core::FrameRepository> imuRepository);
 public slots:
     void initialize();
     void parseFrame(fosd::communication::Channel channel, const QByteArray &packet,
                     const fosd::communication::Endpoint &peer);
+    void startImuAcquisition(const QString &portName, int baudRate, int replyTimeoutMs);
+    void stopImuAcquisition();
 signals:
     void frameParsed(const fosd::core::FrameSnapshotPtr &snapshot);
     void errorOccurred(const fosd::protocol::ProtocolError &error);
+    void imuFrameReady(const fosd::core::FrameSnapshotPtr &snapshot);
+    void imuStateChanged(fosd::communication::ConnectionState state);
+    void imuErrorOccurred(const fosd::protocol::ProtocolError &error);
 
 private:
+    void publishImuFrame(const core::ImuFrame &frame);
+    void reportImuError(const QString &message);
+
     ParserFactory m_factory;
     FrameParsers m_parsers;
     std::shared_ptr<core::FrameRepository> m_repository;
+    std::shared_ptr<core::FrameRepository> m_imuRepository;
+    communication::Serialport *m_imuSerial = nullptr;
+    ImuPoller *m_imuPoller = nullptr;
+    QString m_imuPortName;
+    int m_imuBaudRate = 0;
+    int m_imuReplyTimeoutMs = 0;
 };
 } // namespace detail
 
@@ -55,20 +72,35 @@ public:
     core::FrameRepositoryPtr dataModel() const {
         return m_repository;
     }
+    core::FrameRepositoryPtr imuDataModel() const {
+        return m_imuRepository;
+    }
     communication::ConnectControl &communication() const {
         return *m_communication;
     }
 
     void parseFrame(communication::Channel channel, const QByteArray &packet,
                     const communication::Endpoint &peer = communication::Endpoint());
+    // Dedicated hub port, 8N1. Start/stop are asynchronous and leave the
+    // regular ConnectControl serial channel and its decoder alone.
+    void startImuAcquisition(const QString &portName, int baudRate = 9600,
+                             int replyTimeoutMs = 100);
+    void stopImuAcquisition();
 signals:
     void frameParsed(const fosd::core::FrameSnapshotPtr &snapshot);
     void errorOccurred(const fosd::protocol::ProtocolError &error);
+    void imuFrameReady(const fosd::core::FrameSnapshotPtr &snapshot);
+    void imuStateChanged(fosd::communication::ConnectionState state);
+    void imuErrorOccurred(const fosd::protocol::ProtocolError &error);
     void requestParse(fosd::communication::Channel channel, const QByteArray &packet,
                       const fosd::communication::Endpoint &peer);
 
 private:
+    Q_SIGNAL void requestStartImuAcquisition(const QString &portName, int baudRate, int replyTimeoutMs);
+    Q_SIGNAL void requestStopImuAcquisition();
+
     std::shared_ptr<core::FrameRepository> m_repository;
+    std::shared_ptr<core::FrameRepository> m_imuRepository;
     QThread m_thread;
     detail::ProtocolWorker *m_worker = nullptr;
 

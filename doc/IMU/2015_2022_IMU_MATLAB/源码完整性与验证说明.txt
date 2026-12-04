@@ -1,0 +1,36 @@
+2015 / 2022 真实IMU MATLAB详细程序 - 文件与验证记录
+=====================================================
+
+核验：2015原程序为原样复制（字节完全一致）。
+原始文件 SHA-256：fba8ea8b45a6c70f1b587afc8ceef28f0f0bc042000ec150040603f7ba487afe
+打包文件 SHA-256：fba8ea8b45a6c70f1b587afc8ceef28f0f0bc042000ec150040603f7ba487afe
+原始2015程序：533行。
+整个交付包 MATLAB 源码总行数：1934行，16个 .m 文件。
+
+关键限制：
+1. 用户原2015主程序调用的外部B样条核心源码未上传。本包单独补写论文方程实现，
+   不宣称其与用户本机原核心代码数值细节逐行一致。
+2. 2022程序保持Lagrange、不可伸长材料边和切向内积约束，使用IMU法向测量适配；
+   原2022光源测角方程另立独立模块，不将IMU四元数假称为光学测角数据。
+3. data_0.csv用作固定初始参考；尚未收到后续变形CSV，无法验证真实形变的结果。
+4. 当前没有MATLAB/Octave原生运行环境；完成源码校对及独立Python数值公式检查，
+   不等于证明每一个MATLAB模块已在用户MATLAB版本运行通过。
+5. 没有独立三维形状真值时，法向残差/材料长度残差不能称为三维重构真值RMSE。
+
+文件列表：
+  bspline2015_evaluate.m  | 47行
+  imu2022_config.m  | 72行
+  imu2022_constraint_model.m  | 105行
+  imu2022_diagnostics.m  | 78行
+  imu2022_lagrange_matrix.m  | 52行
+  imu2022_lm_solver.m  | 114行
+  imu2022_original_angle_constraints.m  | 82行
+  imu2022_plots.m  | 104行
+  imu2022_quat_to_rotm.m  | 12行
+  imu2022_read_csv.m  | 81行
+  imu2022_reference.m  | 60行
+  imu2022_residual_jacobian.m  | 132行
+  imu2022_selftest.m  | 82行
+  imu_film_real_data_reconstruction.m  | 533行
+  reconstruct_bspline_paper_from_normals.m  | 159行
+  run_2015_2022_full.m  | 221行

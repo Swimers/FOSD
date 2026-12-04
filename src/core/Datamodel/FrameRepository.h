@@ -18,6 +18,7 @@ private:
     friend class fosd::protocol::detail::ProtocolWorker;
 
     FrameSnapshotPtr publish(FrameSnapshot snapshot);
+    void clear();
 
     mutable QReadWriteLock m_lock;
     FrameSnapshotPtr m_latest;

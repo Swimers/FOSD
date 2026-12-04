@@ -9,6 +9,10 @@ add_library(fosd_protocol STATIC
     JCSChannelParser.cpp
     ProtocolControl.h
     ProtocolControl.cpp
+    ImuPoller.h
+    ImuPoller.cpp
+    ModbusRtu.h
+    ModbusRtu.cpp
 )
 
 # Consumers include these headers as "protocol/ProtocolControl.h", so the

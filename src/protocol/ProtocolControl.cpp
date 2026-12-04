@@ -1,11 +1,15 @@
 #include "ProtocolControl.h"
+#include "ImuPoller.h"
 #include "communication/ConnectControl.h"
+#include "communication/Serialport.h"
 #include <QDateTime>
 #include <utility>
 
 namespace fosd {
 namespace protocol {
 namespace {
+const QString ImuProtocolId = QStringLiteral("wit-modbus-rtu");
+
 core::TransportKind transportKind(communication::Channel channel) {
     switch (channel) {
         case communication::Channel::Udp:
@@ -20,13 +24,37 @@ core::TransportKind transportKind(communication::Channel channel) {
 } // namespace
 namespace detail {
 ProtocolWorker::ProtocolWorker(ParserFactory factory,
-                               std::shared_ptr<core::FrameRepository> repository)
-    : m_factory(std::move(factory)), m_repository(std::move(repository)) {
+                               std::shared_ptr<core::FrameRepository> repository,
+                               std::shared_ptr<core::FrameRepository> imuRepository)
+    : m_factory(std::move(factory)), m_repository(std::move(repository)),
+      m_imuRepository(std::move(imuRepository)) {
 }
 
 void ProtocolWorker::initialize() {
     m_parsers = m_factory();
     m_factory = ParserFactory();
+
+    m_imuSerial = new communication::Serialport(this);
+    m_imuPoller = new ImuPoller(this);
+    connect(m_imuSerial, &communication::Serialport::bytesReceived, m_imuPoller, &ImuPoller::receive);
+    connect(m_imuSerial, &communication::Serialport::stateChanged, this,
+            [this](communication::ConnectionState state) {
+                if (state == communication::ConnectionState::Connected) {
+                    m_imuPoller->start(m_imuBaudRate, m_imuReplyTimeoutMs);
+                } else if (state == communication::ConnectionState::Closed) {
+                    m_imuPoller->stop();
+                    m_imuRepository->clear();
+                }
+                emit imuStateChanged(state);
+            });
+    connect(m_imuSerial, &communication::Serialport::errorOccurred, this,
+            [this](const communication::CommunicationError &error) { reportImuError(error.message); });
+    connect(m_imuPoller, &ImuPoller::requestReady, this,
+            [this](const QByteArray &request) { m_imuSerial->send(request); });
+    connect(m_imuPoller, &ImuPoller::frameReady, this, &ProtocolWorker::publishImuFrame);
+    connect(m_imuPoller, &ImuPoller::pollError, this, [this](quint8 address, const QString &message) {
+        reportImuError(tr("IMU 0x%1: %2").arg(address, 2, 16, QLatin1Char('0')).arg(message));
+    });
 }
 
 void ProtocolWorker::parseFrame(communication::Channel channel, const QByteArray &packet,
@@ -65,13 +93,56 @@ void ProtocolWorker::parseFrame(communication::Channel channel, const QByteArray
     emit errorOccurred(error);
 }
 
+void ProtocolWorker::startImuAcquisition(const QString &portName, int baudRate, int replyTimeoutMs) {
+    const QString port = portName.trimmed();
+    if (port.isEmpty() || baudRate <= 0 || replyTimeoutMs <= 0) {
+        reportImuError(tr("IMU acquisition requires a port, positive baud rate and positive reply timeout"));
+        return;
+    }
+
+    stopImuAcquisition();
+    m_imuPortName = port;
+    m_imuBaudRate = baudRate;
+    m_imuReplyTimeoutMs = replyTimeoutMs;
+
+    communication::SerialConfig config;
+    config.portName = port;
+    config.baudRate = baudRate;
+    m_imuSerial->open(config);
+}
+
+void ProtocolWorker::stopImuAcquisition() {
+    m_imuPoller->stop();
+    m_imuSerial->close();
+    m_imuRepository->clear();
+}
+
+void ProtocolWorker::publishImuFrame(const core::ImuFrame &frame) {
+    core::FrameSnapshot snapshot;
+    snapshot.protocolId = ImuProtocolId;
+    snapshot.source.transport = core::TransportKind::Serial;
+    snapshot.source.address = m_imuPortName;
+    snapshot.receivedAtUtc = frame.samples.back().receivedAtUtc;
+    snapshot.data = std::make_shared<const core::ImuFrame>(frame);
+    emit imuFrameReady(m_imuRepository->publish(std::move(snapshot)));
+}
+
+void ProtocolWorker::reportImuError(const QString &message) {
+    ProtocolError error;
+    error.protocolId = ImuProtocolId;
+    error.message = message;
+    emit imuErrorOccurred(error);
+}
+
 } // namespace detail
 
 ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
                                  communication::DecoderFactory decoderFactory)
     : QObject(parent), m_repository(std::make_shared<core::FrameRepository>()),
+      m_imuRepository(std::make_shared<core::FrameRepository>()),
       m_worker(new detail::ProtocolWorker(
-          factory ? std::move(factory) : ParserFactory(createFrameParsers), m_repository)) {
+          factory ? std::move(factory) : ParserFactory(createFrameParsers), m_repository,
+          m_imuRepository)) {
     qRegisterMetaType<communication::Channel>("fosd::communication::Channel");
     qRegisterMetaType<communication::Endpoint>("fosd::communication::Endpoint");
     qRegisterMetaType<core::FrameSnapshotPtr>("fosd::core::FrameSnapshotPtr");
@@ -88,6 +159,13 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
     connect(m_worker, &detail::ProtocolWorker::frameParsed, this, &ProtocolControl::frameParsed);
     connect(m_worker, &detail::ProtocolWorker::errorOccurred, this,
             &ProtocolControl::errorOccurred);
+    connect(this, &ProtocolControl::requestStartImuAcquisition, m_worker,
+            &detail::ProtocolWorker::startImuAcquisition, Qt::QueuedConnection);
+    connect(this, &ProtocolControl::requestStopImuAcquisition, m_worker,
+            &detail::ProtocolWorker::stopImuAcquisition, Qt::QueuedConnection);
+    connect(m_worker, &detail::ProtocolWorker::imuFrameReady, this, &ProtocolControl::imuFrameReady);
+    connect(m_worker, &detail::ProtocolWorker::imuStateChanged, this, &ProtocolControl::imuStateChanged);
+    connect(m_worker, &detail::ProtocolWorker::imuErrorOccurred, this, &ProtocolControl::imuErrorOccurred);
     // Register parser initialization first, then communication initialization.
     // All started slots complete before the thread processes I/O events.
     m_communication.reset(
@@ -101,6 +179,7 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
 
 ProtocolControl::~ProtocolControl() {
     // Stop transports on their thread before stopping parsing and deleting workers.
+    QMetaObject::invokeMethod(m_worker, "stopImuAcquisition", Qt::BlockingQueuedConnection);
     m_communication->shutdown();
     m_thread.quit();
     m_thread.wait();
@@ -110,6 +189,14 @@ ProtocolControl::~ProtocolControl() {
 void ProtocolControl::parseFrame(communication::Channel channel, const QByteArray &packet,
                                  const communication::Endpoint &peer) {
     emit requestParse(channel, packet, peer);
+}
+
+void ProtocolControl::startImuAcquisition(const QString &portName, int baudRate, int replyTimeoutMs) {
+    emit requestStartImuAcquisition(portName, baudRate, replyTimeoutMs);
+}
+
+void ProtocolControl::stopImuAcquisition() {
+    emit requestStopImuAcquisition();
 }
 } // namespace protocol
 } // namespace fosd
