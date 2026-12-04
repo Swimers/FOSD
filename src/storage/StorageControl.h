@@ -20,6 +20,7 @@ public slots:
     void stop();
     void flush();
     void writeWavelengthFrame(const fosd::core::FrameSnapshotPtr &frame);
+    void writeImuFrame(const fosd::core::FrameSnapshotPtr &frame);
     void writeCalibratedData(const fosd::core::CalibratedDataPtr &data);
     void writeResult(const fosd::core::CalculationResultPtr &result);
 signals:
@@ -52,6 +53,7 @@ public slots:
     void stop();
     void flush();
     void writeWavelengthFrame(const fosd::core::FrameSnapshotPtr &frame);
+    void writeImuFrame(const fosd::core::FrameSnapshotPtr &frame);
 signals:
     void started(const QString &sessionId);
     void stopped();
@@ -62,6 +64,7 @@ signals:
     void requestStop();
     void requestFlush();
     void requestWavelength(const fosd::core::FrameSnapshotPtr &frame);
+    void requestImu(const fosd::core::FrameSnapshotPtr &frame);
 
 private:
     friend class fosd::Calculation::CalculationControl;

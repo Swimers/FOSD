@@ -49,8 +49,15 @@ enum Column {
     XMm,
     YMm,
     ZMm,
+    ImuSequence,
+    SampleReceivedAtUtc,
+    QuaternionW,
+    QuaternionX,
+    QuaternionY,
+    QuaternionZ,
     ColumnCount
 };
+constexpr int LegacyStorageColumnCount = ImuSequence;
 struct StorageColumn {
     QString name;
     QString sqlType;

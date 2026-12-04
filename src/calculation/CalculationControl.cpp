@@ -340,7 +340,9 @@ void CalculationControl::clearModel() {
 }
 
 void CalculationControl::submitFrame(const core::FrameSnapshotPtr &snapshot) {
-    if (!snapshot || !std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data))
+    if (snapshot && std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data))
+        m_storage->writeImuFrame(snapshot);
+    else
         m_storage->writeWavelengthFrame(snapshot);
     emit requestFrame(snapshot);
 }

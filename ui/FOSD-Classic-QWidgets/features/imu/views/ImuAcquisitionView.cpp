@@ -4,6 +4,7 @@
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSerialPortInfo>
 #include <QTableWidget>
@@ -36,6 +37,8 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
       m_refresh(new QPushButton(tr("刷新串口"), this)),
       m_start(new QPushButton(tr("开始采集"), this)),
       m_stop(new QPushButton(tr("停止采集"), this)), m_status(new QLabel(this)),
+      m_recordingButton(new QPushButton(this)), m_recordingPath(new QLineEdit(this)),
+      m_recordingStatus(new QLabel(this)),
       m_table(new QTableWidget(core::ImuCount, ColumnCount, this)) {
     setObjectName(QStringLiteral("page_ImuAcquisition"));
     setProperty("fosdPanelRoot", true);
@@ -43,6 +46,9 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     m_baud->setObjectName(QStringLiteral("combo_ImuBaud"));
     m_start->setObjectName(QStringLiteral("pbtn_ImuStart"));
     m_stop->setObjectName(QStringLiteral("pbtn_ImuStop"));
+    m_recordingButton->setObjectName(QStringLiteral("pbtn_ImuSave"));
+    m_recordingPath->setObjectName(QStringLiteral("line_ImuSavePath"));
+    m_recordingStatus->setObjectName(QStringLiteral("label_ImuSaveStatus"));
     m_table->setObjectName(QStringLiteral("table_ImuStatus"));
     m_status->setWordWrap(true);
     for (int rate : {9600, 19200, 38400, 57600, 115200, 230400})
@@ -63,6 +69,22 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     connectionLayout->addLayout(controls);
     connectionLayout->addWidget(m_status);
     layout->addWidget(connection);
+
+    auto *recording = new QGroupBox(tr("数据保存"), this);
+    auto *recordingLayout = new QVBoxLayout(recording);
+    auto *recordingControls = new QHBoxLayout;
+    auto *pathLabel = new QLabel(tr("输出文件"), recording);
+    pathLabel->setBuddy(m_recordingPath);
+    m_recordingPath->setReadOnly(true);
+    m_recordingPath->setPlaceholderText(tr("开始保存时选择 CSV 或 SQLite 文件"));
+    m_recordingStatus->setTextFormat(Qt::PlainText);
+    m_recordingStatus->setWordWrap(true);
+    recordingControls->addWidget(pathLabel);
+    recordingControls->addWidget(m_recordingPath, 1);
+    recordingControls->addWidget(m_recordingButton);
+    recordingLayout->addLayout(recordingControls);
+    recordingLayout->addWidget(m_recordingStatus);
+    layout->addWidget(recording);
 
     auto *sensors = new QGroupBox(tr("设备状态与姿态"), this);
     auto *sensorLayout = new QVBoxLayout(sensors);
@@ -100,8 +122,34 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
         updateControls();
         emit stopRequested();
     });
+    connect(m_recordingButton, &QPushButton::clicked, this,
+            [this] { emit recordingRequested(!m_recording); });
+    setRecordingState(false, false, {}, {});
     m_status->setText(tr("未采集"));
     refreshPorts();
+}
+
+void ImuAcquisitionView::setRecordingState(bool recording, bool pending, const QString &path,
+                                          const QString &error) {
+    m_recording = recording;
+    m_recordingButton->setText(recording ? tr("停止保存") : tr("开始保存"));
+    m_recordingButton->setEnabled(!pending);
+    if (m_recordingPath->text() != path) {
+        m_recordingPath->setText(path);
+        m_recordingPath->setToolTip(path);
+    }
+    if (!error.isEmpty())
+        showRecordingError(error);
+    else if (pending)
+        m_recordingStatus->setText(recording ? tr("正在停止保存…") : tr("正在打开保存文件…"));
+    else if (recording)
+        m_recordingStatus->setText(tr("保存中"));
+    else
+        m_recordingStatus->setText(path.isEmpty() ? tr("未保存") : tr("已停止保存"));
+}
+
+void ImuAcquisitionView::showRecordingError(const QString &message) {
+    m_recordingStatus->setText(message);
 }
 
 void ImuAcquisitionView::refreshPorts() {

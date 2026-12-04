@@ -3,6 +3,7 @@
 #include "storage/SQLiteWriter.h"
 #include "storage/StorageRecords.h"
 #include "calculation/CalculationControl.h"
+#include "core/Datamodel/ImuFrame.h"
 #include "protocol/ProtocolControl.h"
 #include "protocol/MPWavelengthParser.h"
 #include <QFile>
@@ -42,6 +43,25 @@ core::FrameSnapshotPtr frame(quint64 revision = 1) {
     snapshot.source.address = QStringLiteral("127.0.0.1");
     snapshot.source.port = 4567;
     snapshot.data = std::make_shared<const core::WavelengthFrame>(std::move(data));
+    return std::make_shared<const core::FrameSnapshot>(std::move(snapshot));
+}
+
+core::FrameSnapshotPtr imuFrame(quint64 revision, quint64 sequence) {
+    core::ImuFrame data;
+    data.sequence = sequence;
+    const auto received = QDateTime::fromString("2026-10-17T01:02:03.456Z", Qt::ISODateWithMs);
+    for (int i = 0; i < core::ImuCount; ++i) {
+        auto &sample = data.samples[i];
+        sample.address = quint8(core::ImuFirstAddress + i);
+        sample.receivedAtUtc = received.addMSecs(i * 5);
+        sample.quaternionWxyz = {{0.875, -0.125, i / 64.0, 0.25}};
+    }
+    core::FrameSnapshot snapshot;
+    snapshot.revision = revision;
+    snapshot.protocolId = QStringLiteral("wit-modbus-rtu");
+    snapshot.receivedAtUtc = data.samples.back().receivedAtUtc;
+    snapshot.source.address = QStringLiteral("COM12");
+    snapshot.data = std::make_shared<const core::ImuFrame>(std::move(data));
     return std::make_shared<const core::FrameSnapshot>(std::move(snapshot));
 }
 
@@ -264,6 +284,8 @@ private slots:
     void csvAppendEscapingAndSchema();
     void sqliteTransactionsAndSchema();
     void serializersRejectInvalidPayloads();
+    void imuStorageWithLegacyFile_data();
+    void imuStorageWithLegacyFile();
     void calculationToStorage_data();
     void calculationToStorage();
     void hardwareWithoutModel();
@@ -315,6 +337,14 @@ void StorageTests::csvAppendEscapingAndSchema() {
     const auto partial = readFile(incomplete.fileName());
     QVERIFY(!writer.open(incomplete.fileName(), &error));
     QCOMPARE(readFile(incomplete.fileName()), partial);
+    QFile malformedLegacy(dir.filePath("invalid-legacy.csv"));
+    QVERIFY(malformedLegacy.open(QIODevice::WriteOnly));
+    const QByteArray malformed = storageColumnNames().mid(0, LegacyStorageColumnCount).join(',').toUtf8()
+                                + "\n\"unclosed\n";
+    QCOMPARE(malformedLegacy.write(malformed), qint64(malformed.size()));
+    malformedLegacy.close();
+    QVERIFY(!writer.open(malformedLegacy.fileName(), &error));
+    QCOMPARE(readFile(malformedLegacy.fileName()), malformed);
 }
 
 void StorageTests::sqliteTransactionsAndSchema() {
@@ -408,6 +438,105 @@ void StorageTests::serializersRejectInvalidPayloads() {
     QCOMPARE(rows[0][WavelengthValue], QStringLiteral("NaN"));
     QCOMPARE(rows[1][WavelengthValue], QStringLiteral("Inf"));
     QCOMPARE(rows[2][WavelengthValue], QStringLiteral("-Inf"));
+
+    auto imuSource = *imuFrame(8, 9);
+    auto imu = *std::static_pointer_cast<const core::ImuFrame>(imuSource.data);
+    imu.samples.back().quaternionWxyz[0] = std::numeric_limits<double>::quiet_NaN();
+    imuSource.data = std::make_shared<const core::ImuFrame>(imu);
+    QVERIFY(!imuQuaternionRecords("session", std::make_shared<const core::FrameSnapshot>(imuSource),
+                                 &batch, &error));
+    imu.samples.back().quaternionWxyz[0] = 0.875;
+    imu.samples.back().address = core::ImuFirstAddress;
+    imuSource.data = std::make_shared<const core::ImuFrame>(imu);
+    QVERIFY(!imuQuaternionRecords("session", std::make_shared<const core::FrameSnapshot>(imuSource),
+                                 &batch, &error));
+}
+
+void StorageTests::imuStorageWithLegacyFile_data() {
+    QTest::addColumn<int>("format");
+    QTest::newRow("csv") << int(StorageFormat::Csv);
+    QTest::newRow("sqlite") << int(StorageFormat::SQLite);
+}
+
+void StorageTests::imuStorageWithLegacyFile() {
+    QFETCH(int, format);
+    const auto backend = StorageFormat(format);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(backend == StorageFormat::Csv ? "imu.csv" : "imu.sqlite");
+    const QString legacyProtocol = QStringLiteral("legacy,\"quoted\"\ncontinued");
+    if (backend == StorageFormat::Csv) {
+        QFile legacy(path);
+        QVERIFY(legacy.open(QIODevice::WriteOnly));
+        QStringList fields;
+        for (int i = 0; i < LegacyStorageColumnCount; ++i)
+            fields.append(QString());
+        fields[DataTypeName] = QStringLiteral("wavelength");
+        fields[ProtocolId] = QStringLiteral("\"legacy,\"\"quoted\"\"\ncontinued\"");
+        const QByteArray content = storageColumnNames().mid(0, LegacyStorageColumnCount).join(',').toUtf8() + '\n' +
+                                   fields.join(',').toUtf8() + '\n';
+        QCOMPARE(legacy.write(content), qint64(content.size()));
+    } else {
+        Database legacy(path);
+        QStringList columns{QStringLiteral("record_id INTEGER PRIMARY KEY AUTOINCREMENT")};
+        for (int i = 0; i < LegacyStorageColumnCount; ++i)
+            columns.append(storageSchema()[i].name + ' ' + storageSchema()[i].sqlType);
+        QVERIFY(legacy.exec("CREATE TABLE fosd_records (" + columns.join(',') + ')'));
+        QSqlQuery query(legacy.db);
+        QVERIFY(query.prepare("INSERT INTO fosd_records(data_type,protocol_id) VALUES ('wavelength',?)"));
+        query.addBindValue(legacyProtocol);
+        QVERIFY(query.exec());
+    }
+
+    CalculationControl calculation;
+    auto &storage = calculation.storage();
+    QSignalSpy started(&storage, &StorageControl::started);
+    QSignalSpy stopped(&storage, &StorageControl::stopped);
+    QSignalSpy written(&storage, &StorageControl::batchWritten);
+    QSignalSpy errors(&storage, &StorageControl::errorOccurred);
+    StorageConfiguration config;
+    config.format = backend;
+    config.path = path;
+    config.dataTypes = DataType::ImuQuaternion | DataType::Wavelength;
+    storage.start(config);
+    QTRY_COMPARE(started.count(), 1);
+
+    const auto maxSequence = std::numeric_limits<quint64>::max();
+    storage.writeWavelengthFrame(frame(7));
+    storage.writeImuFrame(imuFrame(7, maxSequence - 1));
+    calculation.submitFrame(imuFrame(8, maxSequence));
+    storage.stop();
+    QTRY_COMPARE(stopped.count(), 1);
+    QCOMPARE(errors.count(), 0);
+    QCOMPARE(written.count(), 3);
+    QCOMPARE(written[1][0].value<DataType>(), DataType::ImuQuaternion);
+    QCOMPARE(written[1][2].toInt(), core::ImuCount);
+    QCOMPARE(written[2][2].toInt(), core::ImuCount);
+
+    const auto rows = savedRows(path, backend);
+    QCOMPARE(rows.size(), 4 + 2 * core::ImuCount);
+    QCOMPARE(rows[0][ProtocolId], legacyProtocol);
+    QVERIFY(rows[0][QuaternionW].isEmpty());
+    QCOMPARE(rows[1][WavelengthValue].toDouble(), 1002.0);
+    for (int round = 0; round < 2; ++round) {
+        for (int i = 0; i < core::ImuCount; ++i) {
+            const auto &row = rows[4 + round * core::ImuCount + i];
+            QCOMPARE(row[DataTypeName], QStringLiteral("imu_quaternion"));
+            QCOMPARE(row[Stage], QStringLiteral("raw"));
+            QCOMPARE(row[ProtocolId], QStringLiteral("wit-modbus-rtu"));
+            QCOMPARE(row[PeerAddress], QStringLiteral("COM12"));
+            QCOMPARE(row[SourceRevision].toInt(), 7 + round);
+            QCOMPARE(row[ImuSequence], QString::number(maxSequence - 1 + round));
+            QCOMPARE(row[SampleIndex].toInt(), i);
+            QCOMPARE(row[Sensor].toInt(), core::ImuFirstAddress + i);
+            QCOMPARE(row[ReceivedAtUtc], QStringLiteral("2026-10-17T01:02:03.491Z"));
+            QCOMPARE(row[SampleReceivedAtUtc], QStringLiteral("2026-10-17T01:02:03.%1Z").arg(456 + i * 5));
+            QCOMPARE(row[QuaternionW].toDouble(), 0.875);
+            QCOMPARE(row[QuaternionX].toDouble(), -0.125);
+            QCOMPARE(row[QuaternionY].toDouble(), i / 64.0);
+            QCOMPARE(row[QuaternionZ].toDouble(), 0.25);
+        }
+    }
 }
 
 void StorageTests::calculationToStorage_data() {

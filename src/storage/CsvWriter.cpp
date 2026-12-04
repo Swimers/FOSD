@@ -1,4 +1,5 @@
 #include "CsvWriter.h"
+#include <QSaveFile>
 #include <limits>
 
 namespace fosd {
@@ -20,6 +21,64 @@ QString csvField(const QVariant &value) {
     return text;
 }
 } // namespace
+
+bool CsvWriter::upgradeLegacySchema(const QByteArray &header, QString *error) {
+    QSaveFile upgraded(m_file.fileName());
+    if (!upgraded.open(QIODevice::WriteOnly) || upgraded.write(header) != header.size()) {
+        if (error)
+            *error = upgraded.errorString();
+        return false;
+    }
+
+    const QByteArray extraColumns(ColumnCount - LegacyStorageColumnCount, ',');
+    bool quoted = false;
+    int fields = 1;
+    while (!m_file.atEnd()) {
+        QByteArray line = m_file.readLine();
+        for (char byte : line) {
+            if (byte == '"')
+                quoted = !quoted;
+            else if (byte == ',' && !quoted)
+                ++fields;
+        }
+        if (!line.endsWith('\n') || (!quoted && fields != LegacyStorageColumnCount)) {
+            if (error)
+                *error = QStringLiteral("Existing CSV has an incomplete or invalid legacy record");
+            return false;
+        }
+        if (!quoted) {
+            line.chop(1);
+            line += extraColumns + '\n';
+            fields = 1;
+        }
+        if (upgraded.write(line) != line.size()) {
+            if (error)
+                *error = upgraded.errorString();
+            return false;
+        }
+    }
+    if (quoted || m_file.error() != QFile::NoError) {
+        if (error)
+            *error = quoted ? QStringLiteral("Existing CSV ends in a quoted field")
+                            : m_file.errorString();
+        return false;
+    }
+
+    // Close the source handle before replacing it, including on Windows.
+    m_file.close();
+    if (!upgraded.commit()) {
+        if (error)
+            *error = upgraded.errorString();
+        return false;
+    }
+    if (!m_file.open(QIODevice::ReadWrite)) {
+        if (error)
+            *error = m_file.errorString();
+        return false;
+    }
+    return true;
+}
+
 bool CsvWriter::open(const QString &path, QString *error) {
     close();
     if (error)
@@ -32,7 +91,8 @@ bool CsvWriter::open(const QString &path, QString *error) {
             *error = m_file.errorString();
         return false;
     }
-    const QByteArray header = storageColumnNames().join(',').toUtf8() + '\n';
+    const auto columns = storageColumnNames();
+    const QByteArray header = columns.join(',').toUtf8() + '\n';
     if (m_file.size() == 0) {
         if (m_file.write(header) != header.size() || !m_file.flush()) {
             if (error)
@@ -41,11 +101,20 @@ bool CsvWriter::open(const QString &path, QString *error) {
             close();
             return false;
         }
-    } else if (m_file.readLine() != header) {
-        if (error)
-            *error = QStringLiteral("Existing CSV header does not match the storage schema");
-        close();
-        return false;
+    } else {
+        const QByteArray existingHeader = m_file.readLine();
+        const QByteArray legacyHeader = columns.mid(0, LegacyStorageColumnCount).join(',').toUtf8() + '\n';
+        if (existingHeader == legacyHeader) {
+            if (!upgradeLegacySchema(header, error)) {
+                close();
+                return false;
+            }
+        } else if (existingHeader != header) {
+            if (error)
+                *error = QStringLiteral("Existing CSV header does not match the storage schema");
+            close();
+            return false;
+        }
     }
     if (!m_file.seek(m_file.size() - 1) || m_file.read(1) != "\n") {
         if (error)

@@ -14,6 +14,7 @@ struct WorkbenchState {
     bool hasModel = false, solving = true, configurationPending = false, modelPending = false;
     DisplayState display = DisplayState::Stopped;
     RecordingState recording = RecordingState::Stopped;
+    QString recordingPath, recordingError;
 };
 
 // GUI-thread business coordinator. No widget identifiers or presentation maps.
@@ -167,6 +168,7 @@ class WorkbenchModel final : public QObject {
     int m_baselineCount = 0, m_baselineTarget = 20, m_baselineTimeout = 10000;
     QVector<double> m_baselineSum;
     QString m_baselineIdentity, m_activeIdentity, m_pendingIdentity, m_lastNotice;
+    QString m_recordingPath, m_recordingError;
     QElapsedTimer m_baselineClock;
     QTimer m_baselineTimer;
     quint64 m_baselineRevision = 0, m_runStartFrameRevision = 0, m_modelRevision = 0,

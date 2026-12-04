@@ -6,6 +6,7 @@
 class QComboBox;
 class QDateTime;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QTableWidget;
 
@@ -21,10 +22,13 @@ public:
     void showError(quint8 address, const QString &message);
     void showSample(quint8 address, const std::array<double, 4> &quaternion,
                     const QDateTime &receivedAtUtc);
+    void setRecordingState(bool recording, bool pending, const QString &path, const QString &error);
+    void showRecordingError(const QString &message);
 
 signals:
     void startRequested(const QString &port, int baudRate);
     void stopRequested();
+    void recordingRequested(bool enabled);
 
 private:
     enum class State { Stopped, Opening, Collecting, Stopping };
@@ -40,8 +44,12 @@ private:
     QPushButton *m_start;
     QPushButton *m_stop;
     QLabel *m_status;
+    QPushButton *m_recordingButton;
+    QLineEdit *m_recordingPath;
+    QLabel *m_recordingStatus;
     QTableWidget *m_table;
     State m_state = State::Stopped;
+    bool m_recording = false;
     QString m_portError;
 };
 

@@ -1,4 +1,6 @@
 #include "StorageRecords.h"
+#include "core/Datamodel/ImuFrame.h"
+#include <algorithm>
 #include <cmath>
 
 namespace fosd {
@@ -34,6 +36,9 @@ StorageRecord baseRecord(const QString &session, const QString &type, const QStr
     const auto wavelength = std::dynamic_pointer_cast<const core::WavelengthFrame>(frame->data);
     if (wavelength)
         v[DeviceSequence] = wavelength->sequence;
+    const auto imu = std::dynamic_pointer_cast<const core::ImuFrame>(frame->data);
+    if (imu)
+        v[ImuSequence] = QString::number(imu->sequence);
     return record;
 }
 
@@ -83,6 +88,39 @@ bool wavelengthRecords(const QString &session, const core::FrameSnapshotPtr &fra
         record.values[WavelengthValue] = wavelengthValue(sample.wavelength);
         batch->records.append(record);
     }
+    return true;
+}
+
+bool imuQuaternionRecords(const QString &session, const core::FrameSnapshotPtr &frame,
+                          StorageBatch *batch, QString *error) {
+    if (error)
+        error->clear();
+    const auto imu = frame ? std::dynamic_pointer_cast<const core::ImuFrame>(frame->data) : nullptr;
+    if (!imu || !frame->receivedAtUtc.isValid())
+        return fail(error, QStringLiteral("Expected a timestamped IMU polling round"));
+
+    StorageBatch round;
+    round.type = DataType::ImuQuaternion;
+    round.sourceRevision = frame->revision;
+    round.records.reserve(core::ImuCount);
+    for (int i = 0; i < core::ImuCount; ++i) {
+        const auto &sample = imu->samples[i];
+        const auto &q = sample.quaternionWxyz;
+        if (sample.address != core::ImuFirstAddress + i || !sample.receivedAtUtc.isValid() ||
+            !std::all_of(q.begin(), q.end(), [](double value) { return std::isfinite(value); }) ||
+            std::all_of(q.begin(), q.end(), [](double value) { return value == 0.0; }))
+            return fail(error, QStringLiteral("Invalid IMU sample at poll index %1").arg(i));
+
+        auto record = baseRecord(session, QStringLiteral("imu_quaternion"), QStringLiteral("raw"),
+                                 frame);
+        record.values[SampleIndex] = i;
+        record.values[Sensor] = int(sample.address);
+        record.values[SampleReceivedAtUtc] = sample.receivedAtUtc.toUTC().toString(Qt::ISODateWithMs);
+        for (int axis = 0; axis < 4; ++axis)
+            record.values[QuaternionW + axis] = q[axis];
+        round.records.append(std::move(record));
+    }
+    *batch = std::move(round);
     return true;
 }
 

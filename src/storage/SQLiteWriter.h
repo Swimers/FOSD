@@ -22,6 +22,7 @@ public:
 
 private:
     bool initializeSchema(QString *error);
+    bool upgradeLegacySchema(QString *error);
     QSqlDatabase m_database;
     QString m_connectionName;
 };

@@ -56,15 +56,48 @@ bool SQLiteWriter::initializeSchema(QString *error) {
     expectedTypes.append(QStringLiteral("INTEGER"));
     for (const auto &column : storageSchema())
         expectedTypes.append(column.sqlType);
-    if (actual != expected || types != expectedTypes || !primaryKeyMatches) {
+    const int legacySize = LegacyStorageColumnCount + 1; // Includes record_id.
+    const bool legacySchema = actual == expected.mid(0, legacySize) &&
+                              types == expectedTypes.mid(0, legacySize);
+    const bool currentSchema = actual == expected && types == expectedTypes;
+    if (!primaryKeyMatches || (!legacySchema && !currentSchema)) {
         if (error)
             *error = QStringLiteral("Existing SQLite table does not match the storage schema");
         return false;
     }
+    query.finish();
+    if (legacySchema && !upgradeLegacySchema(error))
+        return false;
     if (!query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS fosd_records_source ON "
                                    "fosd_records(session_id,source_revision,data_type)"))) {
         if (error)
             *error = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool SQLiteWriter::upgradeLegacySchema(QString *error) {
+    if (!m_database.transaction()) {
+        if (error)
+            *error = m_database.lastError().text();
+        return false;
+    }
+    QSqlQuery query(m_database);
+    const auto &schema = storageSchema();
+    for (int i = LegacyStorageColumnCount; i < schema.size(); ++i) {
+        if (!query.exec(QStringLiteral("ALTER TABLE fosd_records ADD COLUMN %1 %2")
+                            .arg(schema[i].name, schema[i].sqlType))) {
+            if (error)
+                *error = query.lastError().text();
+            m_database.rollback();
+            return false;
+        }
+    }
+    if (!m_database.commit()) {
+        if (error)
+            *error = m_database.lastError().text();
+        m_database.rollback();
         return false;
     }
     return true;

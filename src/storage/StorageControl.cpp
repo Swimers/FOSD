@@ -10,9 +10,7 @@ namespace storage {
 namespace {
 bool validateConfiguration(const StorageConfiguration &config, QString *error) {
     const int flags = int(config.dataTypes);
-    const int supported = int(DataType::Wavelength) | int(DataType::CalibratedHardware) |
-                          int(DataType::PointDisplacement);
-    if (config.path.trimmed().isEmpty() || !flags || (flags & ~supported) ||
+    if (config.path.trimmed().isEmpty() || !flags || (flags & ~SupportedDataTypeMask) ||
         (config.format != StorageFormat::Csv && config.format != StorageFormat::SQLite)) {
         *error =
             QStringLiteral("A file path, supported format and nonempty data types are required");
@@ -110,6 +108,18 @@ void StorageWorker::writeWavelengthFrame(const core::FrameSnapshotPtr &frame) {
     writeBatch(batch);
 }
 
+void StorageWorker::writeImuFrame(const core::FrameSnapshotPtr &frame) {
+    if (!m_writer || !m_configuration.dataTypes.testFlag(DataType::ImuQuaternion))
+        return;
+    StorageBatch batch;
+    QString error;
+    if (!imuQuaternionRecords(m_session, frame, &batch, &error)) {
+        failWrite(error, frame ? frame->revision : 0);
+        return;
+    }
+    writeBatch(batch);
+}
+
 void StorageWorker::writeCalibratedData(const core::CalibratedDataPtr &data) {
     if (!m_writer || !m_configuration.dataTypes.testFlag(DataType::CalibratedHardware))
         return;
@@ -190,6 +200,8 @@ StorageControl::StorageControl(QThread &host, WriterFactory factory, QObject *pa
             Qt::QueuedConnection);
     connect(this, &StorageControl::requestWavelength, m_worker.data(),
             &detail::StorageWorker::writeWavelengthFrame, Qt::QueuedConnection);
+    connect(this, &StorageControl::requestImu, m_worker.data(),
+            &detail::StorageWorker::writeImuFrame, Qt::QueuedConnection);
 
     connect(m_worker.data(), &detail::StorageWorker::started, this, &StorageControl::started);
     connect(m_worker.data(), &detail::StorageWorker::stopped, this, &StorageControl::stopped);
@@ -226,6 +238,10 @@ void StorageControl::flush() {
 
 void StorageControl::writeWavelengthFrame(const core::FrameSnapshotPtr &frame) {
     emit requestWavelength(frame);
+}
+
+void StorageControl::writeImuFrame(const core::FrameSnapshotPtr &frame) {
+    emit requestImu(frame);
 }
 
 } // namespace storage

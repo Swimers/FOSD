@@ -31,7 +31,13 @@ const QVector<StorageColumn> &storageSchema() {
                                                   {"dz_mm", "REAL"},
                                                   {"x_mm", "REAL"},
                                                   {"y_mm", "REAL"},
-                                                  {"z_mm", "REAL"}};
+                                                  {"z_mm", "REAL"},
+                                                  {"imu_sequence", "TEXT"},
+                                                  {"sample_received_at_utc", "TEXT"},
+                                                  {"qw", "REAL"},
+                                                  {"qx", "REAL"},
+                                                  {"qy", "REAL"},
+                                                  {"qz", "REAL"}};
     return schema;
 }
 

@@ -38,6 +38,8 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
             &WorkbenchModel::frameReceived);
     connect(m_protocol.get(), &protocol::ProtocolControl::frameParsed, &m_calculation->storage(),
             &storage::StorageControl::writeWavelengthFrame);
+    connect(m_protocol.get(), &protocol::ProtocolControl::imuFrameReady, &m_calculation->storage(),
+            &storage::StorageControl::writeImuFrame);
     connect(m_calculation.get(), &Calculation::CalculationControl::calibratedReady, this,
             &WorkbenchModel::hardwareReady);
     connect(m_calculation.get(), &Calculation::CalculationControl::resultReady, this,
@@ -114,6 +116,8 @@ WorkbenchState WorkbenchModel::state() const {
     s.recording = m_storagePending
                       ? (m_recording ? RecordingState::Stopping : RecordingState::Starting)
                       : m_recording ? RecordingState::Recording : RecordingState::Stopped;
+    s.recordingPath = m_recordingPath;
+    s.recordingError = m_recordingError;
     return s;
 }
 void WorkbenchModel::notice(const QString &s) {
@@ -342,8 +346,9 @@ void WorkbenchModel::calculationError(const Calculation::CalculationError &error
 void WorkbenchModel::storageError(const storage::StorageError &error) {
     m_recording = false;
     m_storagePending = false;
+    m_recordingError = tr("存储失败（%1）：%2").arg(error.operation, error.message);
     emit stateChanged();
-    notice(tr("存储失败（%1）：%2").arg(error.operation, error.message));
+    notice(m_recordingError);
 }
 
 void WorkbenchModel::storageStarted(const QString &session) {
@@ -382,8 +387,11 @@ bool WorkbenchModel::startStorage(const QString &path, QString *error) {
         suffix == "csv" ? storage::StorageFormat::Csv : storage::StorageFormat::SQLite;
     configuration.dataTypes = storage::DataType::Wavelength |
                               storage::DataType::CalibratedHardware |
-                              storage::DataType::PointDisplacement;
+                              storage::DataType::PointDisplacement |
+                              storage::DataType::ImuQuaternion;
     configuration.allPoints = true;
+    m_recordingPath = configuration.path;
+    m_recordingError.clear();
     m_storagePending = true;
     emit stateChanged();
     m_calculation->storage().start(configuration);

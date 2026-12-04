@@ -75,8 +75,10 @@ namespace storage {
 using PointId = core::PointId;
 enum class StorageFormat { Csv, SQLite };
 
-enum class DataType { Wavelength = 1, CalibratedHardware = 2, PointDisplacement = 4 };
+enum class DataType { Wavelength = 1, CalibratedHardware = 2, PointDisplacement = 4, ImuQuaternion = 8 };
 Q_DECLARE_FLAGS(DataTypes, DataType)
+constexpr int SupportedDataTypeMask = int(DataType::Wavelength) | int(DataType::CalibratedHardware) |
+                                      int(DataType::PointDisplacement) | int(DataType::ImuQuaternion);
 struct StorageConfiguration {
     StorageFormat format = StorageFormat::Csv;  // 写入方式
     QString path;                               // A single append-only CSV or SQLite file.

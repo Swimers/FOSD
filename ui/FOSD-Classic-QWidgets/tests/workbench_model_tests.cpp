@@ -229,6 +229,15 @@ class WorkbenchModelTests : public QObject {
         QTRY_VERIFY(results.count() > count);
         QSignalSpy started(&model.calculation().storage(), &storage::StorageControl::started),
             stopped(&model.calculation().storage(), &storage::StorageControl::stopped);
+        QSignalSpy batches(&model.calculation().storage(), &storage::StorageControl::batchWritten);
+        const auto imuRows = [&batches] {
+            int count = 0;
+            for (const auto &batch : batches) {
+                if (batch[0].value<storage::DataType>() == storage::DataType::ImuQuaternion)
+                    count += batch[2].toInt();
+            }
+            return count;
+        };
         const auto output = dir.filePath("wavelength.csv");
         QVERIFY(model.setRecording(true, output, &error));
         QCOMPARE(model.state().recording, application::RecordingState::Starting);
@@ -238,6 +247,20 @@ class WorkbenchModelTests : public QObject {
         int previous = frames.count();
         feed(33);
         QTRY_COMPARE(frames.count(), previous + 1);
+        core::ImuFrame imu;
+        imu.sequence = 1;
+        core::FrameSnapshot imuSnapshot;
+        imuSnapshot.receivedAtUtc = QDateTime::currentDateTimeUtc();
+        for (int i = 0; i < core::ImuCount; ++i) {
+            imu.samples[i].address = quint8(core::ImuFirstAddress + i);
+            imu.samples[i].quaternionWxyz = {{1.0, 0.0, 0.0, 0.0}};
+            imu.samples[i].receivedAtUtc = imuSnapshot.receivedAtUtc;
+        }
+        imuSnapshot.data = std::make_shared<const core::ImuFrame>(imu);
+        imuSnapshot.protocolId = QStringLiteral("wit-modbus-rtu");
+        imuSnapshot.revision = 1;
+        emit model.protocol().imuFrameReady(std::make_shared<const core::FrameSnapshot>(imuSnapshot));
+        QTRY_COMPARE(imuRows(), core::ImuCount);
         QVERIFY(model.setRecording(false, QString(), &error));
         QCOMPARE(model.state().recording, application::RecordingState::Stopping);
         QTRY_COMPARE(stopped.count(), 1);

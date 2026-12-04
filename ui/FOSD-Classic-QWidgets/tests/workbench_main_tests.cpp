@@ -107,6 +107,82 @@ private slots:
     QCOMPARE(table->item(1, 4)->text(), QStringLiteral("—"));
  }
 
+ void imuRecordingControls() {
+    using namespace fosd;
+    using ui::classic::PanelId;
+    ParameterTestIsolation settings;
+    settings.reset();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    TestWindow window;
+    auto *imuPage = window.findChild<QWidget *>("page_ImuAcquisition");
+    QVERIFY(imuPage);
+    auto *save = imuPage->findChild<QPushButton *>("pbtn_ImuSave");
+    auto *path = imuPage->findChild<QLineEdit *>("line_ImuSavePath");
+    auto *status = imuPage->findChild<QLabel *>("label_ImuSaveStatus");
+    auto *connectionSave = window.panelWidget(PanelId::Connection)->findChild<QPushButton *>("pbtn_SaveDynamic");
+    QVERIFY(save && path && status && connectionSave);
+    window.selectPage(2);
+    window.show();
+    QVERIFY(save->isVisible() && path->isVisible() && path->isReadOnly());
+
+    auto &storage = window.model().calculation().storage();
+    QSignalSpy started(&storage, &storage::StorageControl::started);
+    QSignalSpy stopped(&storage, &storage::StorageControl::stopped);
+    QSignalSpy written(&storage, &storage::StorageControl::batchWritten);
+    save->click(); // File selection cancelled.
+    QCOMPARE(started.count(), 0);
+    QCOMPARE(status->text(), QString::fromUtf8("未保存"));
+
+    window.selectedFile = dir.filePath("imu.csv");
+    save->click();
+    QVERIFY(!save->isEnabled());
+    QCOMPARE(path->text(), window.selectedFile);
+    QTRY_COMPARE(started.count(), 1);
+    QCOMPARE(status->text(), QString::fromUtf8("保存中"));
+    QTRY_VERIFY(connectionSave->isChecked());
+
+    core::FrameSnapshot snapshot;
+    snapshot.protocolId = QStringLiteral("wit-modbus-rtu");
+    snapshot.revision = 1;
+    snapshot.receivedAtUtc = QDateTime::currentDateTimeUtc();
+    core::ImuFrame round;
+    round.sequence = 1;
+    for (int i = 0; i < core::ImuCount; ++i) {
+        auto &sample = round.samples[i];
+        sample.address = quint8(core::ImuFirstAddress + i);
+        sample.quaternionWxyz = {{1.0, 0.0, 0.0, 0.0}};
+        sample.receivedAtUtc = snapshot.receivedAtUtc;
+    }
+    snapshot.data = std::make_shared<const core::ImuFrame>(round);
+    window.model().protocol().imuFrameReady(std::make_shared<const core::FrameSnapshot>(snapshot));
+    QTRY_COMPARE(written.count(), 1);
+    QCOMPARE(written.first()[2].toInt(), core::ImuCount);
+
+    window.selectPage(0);
+    connectionSave->click();
+    QTRY_COMPARE(stopped.count(), 1);
+    QCOMPARE(status->text(), QString::fromUtf8("已停止保存"));
+    QFile csv(window.selectedFile);
+    QVERIFY(csv.open(QIODevice::ReadOnly));
+    QCOMPARE(csv.readAll().count(",imu_quaternion,raw,"), core::ImuCount);
+
+    window.selectedFile = dir.filePath("imu.sqlite");
+    connectionSave->click();
+    QTRY_COMPARE(started.count(), 2);
+    QCOMPARE(path->text(), window.selectedFile);
+    window.selectPage(2);
+    save->click();
+    QTRY_COMPARE(stopped.count(), 2);
+    QTRY_VERIFY(!connectionSave->isChecked());
+
+    window.selectedFile = dir.filePath("directory.csv");
+    QVERIFY(QDir().mkdir(window.selectedFile));
+    save->click();
+    QTRY_VERIFY(status->text().contains(QString::fromUtf8("存储失败")));
+    QVERIFY(save->isEnabled());
+ }
+
  void imuHardwareMonitor() {
     const QString portName = qEnvironmentVariable("FOSD_TEST_IMU_HARDWARE_PORT");
     if (portName.isEmpty())

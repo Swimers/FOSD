@@ -21,6 +21,7 @@ public:
     }
 
 private:
+    bool upgradeLegacySchema(const QByteArray &header, QString *error);
     QFile m_file;
 };
 } // namespace storage

@@ -48,7 +48,8 @@ bool validateCoreSection(const QString &group, const ConfigSection &values, bool
                  values["strainCalibration.A"].toDouble() != 0;
     } else if (group == "storage") {
         const int flags = values["dataTypes"].toInt();
-        ok = QSet<int>{0, 1}.contains(values["format"].toInt()) && flags > 0 && !(flags & ~7) &&
+        ok = QSet<int>{0, 1}.contains(values["format"].toInt()) && flags > 0 &&
+             !(flags & ~storage::SupportedDataTypeMask) &&
              (!ready || !values["path"].toString().trimmed().isEmpty());
         const auto ids = values["pointIds"].toStringList();
         QSet<qint64> seen;
@@ -57,7 +58,7 @@ bool validateCoreSection(const QString &group, const ConfigSection &values, bool
             ok = ok && id >= 0 && !seen.contains(id);
             seen.insert(id);
         }
-        if (flags & 4)
+        if (flags & int(storage::DataType::PointDisplacement))
             ok = ok && (values["allPoints"].toBool() ? ids.isEmpty() : !ids.isEmpty());
     } else {
         for (auto it = values.constBegin(); it != values.constEnd(); ++it) {

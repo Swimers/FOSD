@@ -7,6 +7,7 @@
 
 ```text
 ProtocolControl::frameParsed → StorageControl::writeWavelengthFrame
+ProtocolControl::imuFrameReady → StorageControl::writeImuFrame
                                      ↓ 队列
 解算线程：StorageWorker → StorageRecords → IStorageWriter → CsvWriter / SQLiteWriter
            ↑ 直接调用
@@ -15,9 +16,11 @@ ProtocolControl::frameParsed → StorageControl::writeWavelengthFrame
 
 写入器的创建、打开、写入、关闭和销毁均在解算线程执行，包括 SQLite 连接。写入是同步的，会占用解算线程；当前没有独立磁盘队列或背压策略。上层通过异步信号接收状态，无需直接访问 Worker 或数据库连接。
 
-原始波长由协议的逐帧通知提供，不能用 `FrameRepository::latest()` 轮询替代，否则可能遗漏中间帧。`apps/FOSD-Win/FOSD.cpp` 已接好此入口。该协议门面通知目前经调用线程转发，调用线程需要正常运行事件循环。标定及位移数据直接在解算线程内转交存储，不经主线程。标定/解算仍采用最新快照轮询，因此不保证逐帧产生标定或位移结果。
+Classic 的录制会话逐帧接收原始波长和 IMU 完整轮询帧。协议通知由调用线程转发，调用线程需要保持事件循环。标定及位移数据直接在解算线程内转交存储。标定和解算采用最新快照轮询，可能跳过中间帧。
 
-无仓库回放模式下，`CalculationControl::submitFrame()` 会先提交原始波长存储，再提交计算；不要再为同一帧调用 `writeWavelengthFrame()`，也不要混用自动轮询和手动回放。
+在 Classic 的 IMU 采样页「数据保存」区可选择输出文件、开始或停止保存，并查看文件路径和状态。该控件与连接页共用同一个录制会话。
+
+无仓库回放模式下，`CalculationControl::submitFrame()` 会按载荷类型提交原始波长或 IMU 数据存储，再提交计算。同一回放帧只需调用一次 `submitFrame()`。
 
 ## 配置与调用
 
@@ -32,13 +35,17 @@ fosd::Calculation::CalculationControl calculation(protocol.dataModel());
 QObject::connect(&protocol, &fosd::protocol::ProtocolControl::frameParsed,
                  &calculation.storage(),
                  &fosd::storage::StorageControl::writeWavelengthFrame);
+QObject::connect(&protocol, &fosd::protocol::ProtocolControl::imuFrameReady,
+                 &calculation.storage(),
+                 &fosd::storage::StorageControl::writeImuFrame);
 
 fosd::storage::StorageConfiguration config;
 config.format = fosd::storage::StorageFormat::SQLite; // 或 Csv
 config.path = "D:/FOSD/data/experiment.sqlite";       // CSV 时指定 .csv 文件
 config.dataTypes = fosd::storage::DataType::Wavelength |
                    fosd::storage::DataType::CalibratedHardware |
-                   fosd::storage::DataType::PointDisplacement;
+                   fosd::storage::DataType::PointDisplacement |
+                   fosd::storage::DataType::ImuQuaternion;
 config.pointIds = {vtkIdType(42), vtkIdType(100)};
 calculation.storage().start(config);
 // 收到 started(sessionId) 后开始本次采集；正常配置标定参数和原始模型。
@@ -47,7 +54,7 @@ calculation.storage().flush(); // 可选；每次 write 已完成 CSV flush / SQ
 calculation.storage().stop();
 ```
 
-默认不启动存储、不创建文件；未启用的类型和非活动会话收到的数据直接忽略。支持三类数据按位组合。保存位移时，必须提供非负、无重复的 `pointIds`，或设置 `allPoints=true` 且清空 `pointIds`。选定点只影响保存范围，不影响解算遍历全部模型点。
+录制启动后按配置的数据类型保存。仅保存 IMU 时，可只启用 `ImuQuaternion`，无需模型或标定。保存位移时，必须提供非负、无重复的 `pointIds`，或设置 `allPoints=true` 且清空 `pointIds`。选定点只影响保存范围，不影响解算遍历全部模型点。
 
 原始波长保存不需要模型或标定配置。硬件标定数据需要有效标定配置，即使尚未导入模型也会输出；点位移需要模型和成功的解算结果。算法继续作为黑箱调用，存储层不验证 IFE 中间自由度或矩阵。
 
@@ -57,7 +64,7 @@ calculation.storage().stop();
 
 `core/Datamodel/CalibratedData.h` 定义只读 `CalibratedDataPtr`：包含来源快照、配置版本、全部标定应变、实际送入 IFE 的选择/重排及增益后的应变、选中记录对应的原始下标。共享时保留 const shared_ptr，不修改来源对象。
 
-两种后端使用 `StorageTypes.cpp::storageSchema()` 的统一长表结构，每个波长记录、标定值或模型点各占一行：
+两种后端使用 `StorageTypes.cpp::storageSchema()` 的统一长表结构，每个波长记录、标定值、模型点或 IMU 样本各占一行。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -69,6 +76,8 @@ calculation.storage().stop();
 | `point_id`, `wavelength`, `strain` | 模型点 ID、原始波长、应变；仅填写适用字段 |
 | `dx_mm`, `dy_mm`, `dz_mm` | 点位移，毫米 |
 | `x_mm`, `y_mm`, `z_mm` | 本次变形后的模型坐标，毫米 |
+| `imu_sequence`, `sample_received_at_utc` | IMU 轮询序号（十进制文本）和该地址的上位机 UTC 接收时间（毫秒） |
+| `qw`, `qx`, `qy`, `qz` | IMU 四元数，沿用协议层输出的分量 |
 
 `data_type/stage` 取值如下：
 
@@ -78,10 +87,11 @@ calculation.storage().stop();
 | `calibrated_hardware` | `calibrated` | 全部硬件记录的波长标定应变 |
 | `calibrated_hardware` | `selected` | 通道选择、重排及增益后的应变；`source_index` 保留来源位置 |
 | `point_displacement` | `calculated` | 指定点或全部点的位移及变形坐标 |
+| `imu_quaternion` | `raw` | 每次完整轮询写入八行，`sensor` 保存 Modbus 地址的十进制值 80–87，`sample_index` 为 0–7 |
 
 波长和应变单位沿用协议/标定定义，不另行换算。CSV 用 UTF-8、逗号分隔、LF 换行；字段包含逗号、双引号或换行时加引号，双引号转义为两个双引号。double 使用可往返精度。SQLite 表名为 `fosd_records`，另有自增 `record_id` 主键和来源索引。`quint64` 版本号使用十进制 TEXT 避免精度损失；点 ID 使用 INTEGER 保留 vtkIdType 的整数精度。原始波长中的非有限值保存为文本 `NaN/Inf/-Inf`，避免 SQLite 将 NaN 转为 NULL；标定和位移必须为有限数值。
 
-同一文件仅供一个写入会话使用。现有 CSV 表头及 SQLite 列名、类型、主键必须兼容，否则拒绝打开，保留已有内容。CSV 尾部缺少换行时也拒绝追加，避免与残缺记录拼接。没有自动覆盖、轮转或旧格式迁移。
+同一文件仅供一个写入会话使用。打开与旧版内置存储结构匹配的文件时，CSV 通过原子替换追加新列，SQLite 在事务中增加新列。原有行保留，已有记录的新字段留空。其他不兼容结构和尾部残缺的 CSV 会被拒绝。
 
 同一帧不同类别分批提交：一次原始帧、一次完整标定数据、一次选定点位移。SQLite 每批使用一个事务，任一行失败整批回滚；CSV 先组装整批再写入，普通文件写入失败时尝试截断回该批起始位置。不同批之间不承诺原子性，例如已保存原始波长后解算失败时，原始波长仍保留。模型或配置修改会触发对最新快照重算，同一 `source_revision` 可出现多次处理记录，应结合会话及各版本字段分析，不能将来源版本视为唯一键。
 
@@ -95,7 +105,7 @@ calculation.storage().stop();
 
 新增格式实现 `IStorageWriter` 的 `format/open/write/flush/close/isOpen`，统一结构由 `columns()` 暴露；通过 `createStorageWriter` 或构造 `CalculationControl` 的第四个 `WriterFactory` 参数注入。工厂必须在工作线程创建对象，不共享 UI 线程创建的数据库连接。
 
-新增数据类型在 `DataType`、配置支持集合及 `StorageRecords` 添加序列化规则和输入入口，再与对应业务阶段连接。后端只处理统一行数据。变更列结构时应另行设计格式迁移，当前版本会拒绝旧结构。
+新增数据类型在 `DataType`、配置支持集合及 `StorageRecords` 添加序列化规则和输入入口，再与对应业务阶段连接。后端只处理统一行数据。追加列时同时维护旧结构兼容路径。
 
 ```powershell
 cmake --build build --config Debug --target test_storage
@@ -104,7 +114,7 @@ $env:QT_PLUGIN_PATH = 'D:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/plugins'
 ctest --test-dir build -C Debug -R test_storage --output-on-failure
 ```
 
-`test_storage` 覆盖两种格式、三种数据类别、CSV 转义和精度、重复启动追加、SQLite 事务回滚、线程归属、无模型标定、协议逐帧原始存储、指定/全部点、异常隔离及退出排空。运行和部署需要 Qt5Sql DLL 与 Qt 的 `sqldrivers/qsqlite[d].dll` 插件，Debug/Release 必须匹配。
+`test_storage` 覆盖两种格式、八路 IMU 批量写入、旧文件升级、CSV 转义和精度、重复启动追加、SQLite 事务回滚、线程归属、无模型标定、协议逐帧原始存储、指定/全部点、异常隔离及退出排空。运行和部署需要 Qt5Sql DLL 与 Qt 的 `sqldrivers/qsqlite[d].dll` 插件，Debug/Release 必须匹配。
 
 `test_end_to_end` 从真实本机网络收包开始，覆盖以下四种组合：UDP → CSV、UDP → SQLite、TCP 分片 → CSV、TCP 分片 → SQLite。测试仅用 socket 模拟外部设备，内部使用生产拆包器、MP 波长解析器、标定、HYY 和存储写入器，不调用 `parseFrame()` 或 `submitFrame()` 绕过前序模块。
 

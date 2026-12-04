@@ -24,6 +24,8 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
     using fosd::communication::ConnectionState;
     using fosd::protocol::ProtocolControl;
     using fosd::ui::classic::ImuAcquisitionView;
+    using fosd::application::RecordingState;
+    using fosd::application::WorkbenchModel;
     auto *imu = imuAcquisitionView();
     auto *protocol = &m_model->protocol();
     connect(imu, &ImuAcquisitionView::startRequested, protocol,
@@ -40,6 +42,29 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
             [imu](const fosd::protocol::ProtocolError &error) {
                 imu->showError(error.imuAddress, error.message);
             });
+    const auto updateImuRecording = [this, imu] {
+        const auto state = m_model->state();
+        const bool recording = state.recording == RecordingState::Recording ||
+                               state.recording == RecordingState::Stopping;
+        const bool pending = state.recording == RecordingState::Starting ||
+                             state.recording == RecordingState::Stopping;
+        imu->setRecordingState(recording, pending, state.recordingPath, state.recordingError);
+    };
+    connect(m_model.get(), &WorkbenchModel::stateChanged, imu, updateImuRecording);
+    updateImuRecording();
+    connect(imu, &ImuAcquisitionView::recordingRequested, this, [this, imu](bool enabled) {
+        QString path;
+        if (enabled) {
+            path = chooseFile(true, tr("选择存储文件"), tr("CSV (*.csv);;SQLite (*.sqlite *.db)"));
+            if (path.isEmpty())
+                return;
+        }
+        QString error;
+        if (!m_model->setRecording(enabled, path, &error)) {
+            imu->showRecordingError(error);
+            m_model->notice(error);
+        }
+    });
     QTimer::singleShot(0, m_presenter.get(), &fosd::ui::classic::WorkbenchPresenter::initialize);
 }
 
