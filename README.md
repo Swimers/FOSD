@@ -1,7 +1,7 @@
 
 # FOSD 光纤传感解调仪上位机
 
-FOSD（Fiber Optic Sensing Demodulator）用于接收光纤解调仪的波长数据，完成应变标定、IFE 解算与模型逐点插值，并提供三维形变显示及数据存储。
+FOSD（Fiber Optic Sensing Demodulator）支持两种三维变形场解算方法。**FBG · IFE** 使用光纤解调仪的波长数据进行应变标定和位移解算。**IMU · B 样条**使用八路 IMU 四元数重构薄膜的相对高度变化。两种方法共用 STL 模型导入、VTK 三维显示和位移存储。
 
 当前重构版本为 **V3.0.0**，主要应用入口是 **FOSD-Classic-QWidgets**。项目采用 C++11、Qt 5.12.2、VTK 8.2 和 CMake，当前构建预设面向 Windows x64 / MSVC 2017。
 
@@ -13,13 +13,13 @@ FOSD（Fiber Optic Sensing Demodulator）用于接收光纤解调仪的波长数
 
 | 能力 | 当前实现 |
 | --- | --- |
-| 通信 | 串口指令收发、UDP 数据报、TCP 流式拆包；连接状态与错误上报 |
-| 协议解析 | MP / JCS 波长协议，结构化只读数据帧，支持扩展拆包规则与解析器 |
-| 标定与解算 | 参考波长标定、通道重排、比例与偏置；默认 HYY IFE 算法及模型逐点插值 |
-| 三维显示 | STL 模型导入、变形倍率、位移标量着色、相机与场景、选点及持续显示标记 |
-| 数据存储 | CSV / SQLite；原始波长、标定后的硬件数据、指定点位移 |
+| 通信 | 串口指令收发、UDP 数据报、TCP 流式拆包及独立 IMU 串口采集 |
+| 协议解析 | MP / JCS 波长协议及八路 Modbus RTU 姿态轮询，发布只读数据帧 |
+| 标定与解算 | HYY IFE 支持波长置零、通道重排、比例与偏置。IMU B 样条支持参考帧和薄膜逐点相对位移解算 |
+| 三维显示 | FBG / IMU 解算方法切换、STL 导入、变形倍率、位移着色、相机、选点和持续显示标记 |
+| 数据存储 | CSV / SQLite，支持原始波长、标定后的硬件数据、完整轮询的 IMU 四元数及模型点位移 |
 | 参数配置 | 分区 INI、统一读写接口、参数校验、默认模板与运行配置分离 |
-| Classic 界面 | Designer `.ui` 表单、三层 MVP、深浅主题、通信日志、波长曲线与数据表 |
+| Classic 界面 | Designer `.ui` 表单、三层 MVP、深浅主题、通信日志、波长曲线、IMU 设备状态和姿态表 |
 | 验证工具 | UDP 回环模拟器、模块测试、通信至存储的全链路测试及工作台集成测试 |
 
 | 应用 | configure 预设 | 说明 |
@@ -29,7 +29,7 @@ FOSD（Fiber Optic Sensing Demodulator）用于接收光纤解调仪的波长数
 | `communication-assistant-QML` | `communication-assistant-QML` | 独立 QML 通信助手 |
 | `CommunicationAssistantWidgets` | `communication-assistant-widgets` | 独立 QWidgets 通信助手 |
 
-算法通过 `IFrameIFE` 接口接入，解算层将其作为黑箱调用。软件测试验证输入输出、数据传输和运行流程；模型适用范围、标定有效性及物理精度需要结合实际设备和模型另行验证。
+两种算法通过 `IFrameIFE` 提供统一的逐点位移接口。软件测试覆盖协议、录制和三维解算方法切换，物理精度需结合实际设备、安装和模型验证。
 
 ## 架构与数据流
 
@@ -37,12 +37,15 @@ Classic 前端采用 **View → Presenter → WorkbenchModel**：View 负责表�
 
 ```mermaid
 flowchart LR
-    Device[解调仪 / 回环模拟器] --> Communication[communication：接收与拆包]
-    Communication --> Protocol[protocol：解析完整数据帧]
-    Protocol --> Frames[FrameRepository：只读波长快照]
-    Frames --> Calculation[calculation：标定 / IFE / 插值]
+    Device[解调仪 / 回环模拟器] --> Protocol[波长接收与解析]
+    Imu[八路 IMU] --> Poller[Modbus RTU 四元数轮询]
+    Protocol --> WaveFrames[只读波长快照]
+    Poller --> ImuFrames[只读 IMU 快照]
+    WaveFrames --> Calculation[calculation：FBG · IFE / IMU · B 样条]
+    ImuFrames --> Calculation
     Calculation --> Results[CalculationRepository：只读解算结果]
-    Frames --> Storage[storage：CSV / SQLite]
+    Protocol --> Storage[storage：CSV / SQLite]
+    Poller --> Storage
     Calculation --> Storage
     Results --> Visualization[visualization：VTK 形变与交互]
 ```
@@ -51,47 +54,91 @@ flowchart LR
 
 三类点分别管理：**KeyPoints** 是默认包含全部模型点的集合，不创建 Actor；**SelectedPoints** 是受关键点集合约束的当前选中点；**DisplayedPoints** 是独立的持续显示集合，可包含关键点和模型外固定坐标点，初始为空。
 
-## 环境与构建
+## 开发环境配置
+
+### 安装与校验
 
 | 依赖 | 要求 |
 | --- | --- |
 | 操作系统 | 当前预设面向 Windows x64，图形界面需要可用的 OpenGL 环境 |
-| 编译器 | Visual Studio 2017，安装桌面 C++ 工具与 Windows SDK |
-| CMake | 使用预设需要 3.20 或以上；本机已验证独立安装的 4.4.4 |
+| 编译器 | Visual Studio 2017，安装「使用 C++ 的桌面开发」、MSVC v141 x64 工具集和 Windows SDK |
+| CMake | 3.20 或以上，将独立安装的 `bin` 加入 `PATH`；本机已验证 4.4.4 |
 | Qt | 5.12.2 `msvc2017_64`，包含 Core、Widgets、Network、SerialPort、Sql、OpenGL、PrintSupport、Test |
 | VTK | 8.2，匹配 Qt / MSVC / x64，包含 `QVTKOpenGLNativeWidget` 所需的 Qt 支持模块 |
 | 可选依赖 | QML 助手需要 Qml、Quick、QuickControls2；公开数据检查脚本使用 Python 3 |
 
-仓库中的 VTK SDK 为裁剪版本，运行 DLL 需另行准备。当前 CMake 同时查找 Debug / Release 库；头文件、链接库和运行 DLL 必须匹配，Debug 程序需使用对应 Debug 运行库。
+从 Visual Studio 2017 的 **x64 Native Tools Command Prompt** 启动 `powershell -NoLogo`，确认编译器和 CMake 可用。
 
-在仓库根目录配置 **Classic 完整版本**。下面的 Qt / VTK 路径是示例，请替换为自己的安装位置；VTK 目录需包含 `include/vtk-8.2`、`lib` 和运行库目录。
+```powershell
+where.exe cl
+where.exe cmake
+cmake --version
+```
+
+仓库中的 VTK SDK 为裁剪版本，运行 DLL 需另行准备。当前 Windows 配置要求 `lib` 同时包含 Debug 和 Release 链接库，`bin` 中的运行 DLL 须匹配所运行的配置。Qt 套件应包含 `lib/cmake/Qt5`、`bin` 和 `plugins`，其中 `platforms` 提供窗口插件，`sqldrivers` 提供 SQLite 插件。
+
+### 首次构建、测试与运行
+
+在仓库根目录配置 **Classic 完整版本**。将示例路径替换为本机 Qt 套件和 VTK SDK 的安装位置。若 VTK 的运行库单独存放，将 `$vtkBin` 指向实际 DLL 目录。
 
 ```powershell
 git clone https://github.com/Swimers/FOSD_Project.git
 cd FOSD_Project
+cmake --list-presets=all
 
 $qtRoot = 'C:/Qt/5.12.2/msvc2017_64'
 $vtkRoot = 'C:/Deps/VTK-8.2'
+$vtkBin = "$vtkRoot/bin"
 $env:PreferredToolArchitecture = 'x64'
 
 cmake --preset fosd-widgets `
     -DFOSD_QT_ROOT="$qtRoot" `
     -DFOSD_VTK_TYPES_INCLUDE_DIR="$vtkRoot/include/vtk-8.2" `
     -DFOSD_VISUALIZATION_VTK_ROOT="$vtkRoot" `
-    -DFOSD_VISUALIZATION_VTK_RUNTIME_DIR="$vtkRoot/bin"
+    -DFOSD_VISUALIZATION_VTK_RUNTIME_DIR="$vtkBin"
 
 cmake --build --preset fosd-widgets-release
 
-$env:PATH = "$qtRoot/bin;$vtkRoot/bin;$env:PATH"
-ctest --preset fosd-widgets-release
+$env:PATH = "$qtRoot/bin;$vtkBin;$env:PATH"
+ctest --test-dir build/fosd-widgets -C Release --output-on-failure
 & ./build/fosd-widgets/bin/Release/FOSD-Classic-QWidgets.exe
 ```
 
-私有仓库的克隆需要相应访问权限。预设中的默认 Qt 路径来自开发环境，首次配置时应覆盖；测试预设也包含该默认路径，在其他机器上需像上例一样补充实际 Qt 运行库路径。
+私有仓库的克隆需要相应访问权限。上面的 `ctest` 命令使用当前终端的 Qt / VTK 路径，适用于本机依赖安装位置与仓库默认预设不同的情况。完整图形测试需要可用桌面和 OpenGL 上下文。
 
-Debug 使用 `fosd-widgets-debug` 构建和测试预设，可执行文件位于 `build/fosd-widgets/bin/Debug/`。应先完成构建再运行测试，避免 DLL 部署时文件被占用；完整图形测试需要可用桌面和 OpenGL 上下文。
+调试时使用 `cmake --build --preset fosd-widgets-debug`，运行 `build/fosd-widgets/bin/Debug/FOSD-Classic-QWidgets.exe`，测试时将 `-C Release` 改为 `-C Debug`。启动前确认 `PATH` 和已部署的 DLL 对应当前配置。若 Qt 报告缺少窗口或 SQLite 插件，可在当前终端设置 `$env:QT_PLUGIN_PATH = "$qtRoot/plugins"` 并检查对应插件是否已安装。
 
-若安装了嵌入式 SDK，先用 `cmake --version`、`where.exe cmake` 确认实际使用的 CMake。VS Code 可在工作区设置 `cmake.cmakePath` 指向独立安装版本，并选择 `fosd-widgets` 配置预设。各应用使用独立缓存；不要复用其他工具链生成的构建目录。更多预设及开关见 [构建说明](doc/build-presets.md)。
+### IDE 配置与调试
+
+**Visual Studio 2017** 可以打开配置生成的 `build/fosd-widgets/FOSD.sln`。选择 `x64` 和 `Debug`，将 `FOSD-Classic-QWidgets` 设为启动项目。CMake 会为该目标生成包含 Qt 和 VTK DLL 路径的调试环境。
+
+**VS Code** 使用 C/C++ 和 CMake Tools 扩展，从已配置 `PATH` 的开发终端运行 `code .`，打开仓库根目录。工作区的 `cmake.cmakePath` 应指向上面校验过的 CMake。若本机 Qt / VTK 路径与默认值不同，可在根目录创建本地 `CMakeUserPresets.json`，将安装路径写入用户预设。
+
+```json
+{
+  "version": 2,
+  "configurePresets": [{
+    "name": "fosd-local",
+    "inherits": "fosd-widgets",
+    "binaryDir": "${sourceDir}/build/fosd-widgets-local",
+    "cacheVariables": {
+      "FOSD_QT_ROOT": "C:/Qt/5.12.2/msvc2017_64",
+      "FOSD_VTK_TYPES_INCLUDE_DIR": "C:/Deps/VTK-8.2/include/vtk-8.2",
+      "FOSD_VISUALIZATION_VTK_ROOT": "C:/Deps/VTK-8.2",
+      "FOSD_VISUALIZATION_VTK_RUNTIME_DIR": "C:/Deps/VTK-8.2/bin"
+    }
+  }],
+  "buildPresets": [{
+    "name": "fosd-local-debug",
+    "configurePreset": "fosd-local",
+    "configuration": "Debug"
+  }]
+}
+```
+
+在 CMake Tools 中选择 `fosd-local` 和 `fosd-local-debug`，配置后将调试目标设为 `FOSD-Classic-QWidgets`。本机依赖路径与默认预设一致时，也可直接选择 `fosd-widgets` 和 `fosd-widgets-debug`。将 `C_Cpp.default.configurationProvider` 设为 `ms-vscode.cmake-tools`，由 CMake Tools 提供头文件路径和编译定义。
+
+切换编译器或 Qt / VTK 套件后，使用独立构建目录重新配置。更多预设及编辑器诊断见 [构建说明](doc/build-presets.md)。
 
 ## 无设备验证与基本流程
 
@@ -109,6 +156,16 @@ cmake --build --preset fosd-widgets-release --target MPWavelengthSimulator
 ```
 
 先在波长表和日志中确认收包与解析，再按设备数据配置参考波长、标定系数和通道映射，导入本地 STL 模型，启用解算与三维显示，并按需开启存储。模拟器不会自动完成标定或导入模型；详细参数及自检范围见 [模拟器说明](tools/mp-wavelength-simulator/README.md)。
+
+## IMU · B 样条重构
+
+1. 在 **IMU 采集**页选择串口和与设备一致的波特率，点击 **开始采集**。上位机按 Modbus RTU 地址 `0x50`–`0x57` 顺序读取 `[w, x, y, z]` 四元数。八只设备均有效返回后发布一轮完整数据，可在姿态表中检查状态和接收时间。
+2. 让薄膜保持初始形状并静止。在 **三维变形场**的 **解算方法**中选择 **IMU · B 样条**，再导入与初始形状一致的本地 STL。导入有效模型后，上位机会用最新完整轮询帧建立参考，尚未收到完整帧时会等待采集。也可使用 **采集 IMU 参考帧**手动设置或更新参考。
+3. 确认状态显示 **IMU 参考帧已设置**，点击三维页工具栏的 **Start** 查看变形。IMU 串口断开会使参考帧失效，重连后需重新建立参考。原始四元数可在 **IMU 采集 → 数据保存**中写入 CSV 或 SQLite。
+
+STL 顶点坐标按毫米解释，并与 IMU 安装坐标系对齐。当前重构域为 **X 50–850 mm、Y 110–510 mm**，网格顶点须全部位于该范围内。例如，初始状态为平整薄膜时，可使用这一范围内 **800 × 400 mm、Z = 0** 的平面网格。八个测点按 4×2 排列，两行的 Y 为 210、410 mm，每行的 X 为 150、350、550、750 mm，设备地址从下方一行自左向右递增。
+
+B 样条由四元数估计测点法向，在固定的 X/Y 网格上拟合高度场，并将当前曲面与参考曲面的高度差 `Δz = z_t − z_0` 叠加到 STL 原高度。输出为模型坐标系的相对 Z 位移。 [C++ 求解器](src/calculation/ImuBSplineIFE.cpp) · [MATLAB 参考实现](doc/IMU/reconstruct_bspline_paper_from_normals.m)
 
 ## 配置与本地数据
 
@@ -146,7 +203,7 @@ FOSD_Project/
 │   ├── protocol/             # 协议解析器与帧发布
 │   ├── core/Datamodel/       # 只读帧、模型、标定与解算结果仓库
 │   ├── config/               # 分区 INI、参数定义与校验
-│   ├── calculation/          # 波长标定、IFE 与插值计算
+│   ├── calculation/          # 波长标定、IFE、IMU B 样条与逐点位移
 │   ├── storage/              # CSV / SQLite 写入
 │   ├── visualization/        # 网格、形变、标量、标记、交互和场景
 │   └── logging/              # 预留模块
