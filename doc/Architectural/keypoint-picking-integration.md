@@ -7,8 +7,8 @@
 | 集合 | 默认状态 | 数据及显示 |
 | --- | --- | --- |
 | KeyPoints | 每次载入模型时包含全部模型点 | 仅保存模型 ID 与名称；不创建 Actor |
-| SelectedPoints | 空；左键单击保持一个当前选中点 | 必须属于 KeyPoints；独立的球和文本，支持清除及变形随动 |
-| DisplayedPoints | 空 | 可添加任意 KeyPoint，或具有独立 ID、固定 XYZ 坐标的模型外点；独立持续显示的球和文本 |
+| SelectedPoints | 空；左键单击保持一个当前选中点 | 必须属于 KeyPoints；独立的几何标记和文本，支持清除及变形随动 |
+| DisplayedPoints | 空 | 可添加任意 KeyPoint，或具有独立 ID、固定 XYZ 坐标的模型外点；独立持续显示几何标记和文本 |
 
 移除关键点会同步清除对应模型点的选中标记和持续显示标记；外部固定点保留。删除持续显示点不修改关键点集合或当前选择。切换、卸载模型清空所有组，成功载入后重新初始化全部 KeyPoints。
 
@@ -18,7 +18,7 @@
 
 | 组件 | 职责 |
 | --- | --- |
-| `KeyPointCreator` | 根据点 ID、世界坐标、文本和样式统一创建球体 Actor 与 Billboard Label；统一修改半径、颜色、字体、偏移和位置，不持有 Renderer |
+| `KeyPointCreator` | 根据点 ID、世界坐标、文本和样式统一创建球体或方块 Actor 与 Billboard Label，设置尺寸、颜色、位置和姿态 |
 | `KeyPointManager` | 分开保存关键点集合、持续显示点定义/Actor 与单个选中 Actor；管理 Renderer Props、显隐及随动位置 |
 | `PointPicker` | 仅在当前模型 Actor 的拾取白名单中选点；处理 ID、原始/显示坐标、实际位移、关键点限制、选中状态及邻域查询 |
 | `ModelInteractorStyle` | 处理鼠标按下/抬起/移动/滚轮，区分单击与拖动，转交 PointPicker；相机动作委托 VTK Trackball，不持有模型或 Actor |
@@ -60,7 +60,15 @@ control.showDisplayedPoints(true);
 
 样式半径单位 mm，文本大小为像素，labelOffsetMm 为世界坐标偏移。RGB 各分量在 0～1；半径必须有限且大于零；字体 1～256，球体分辨率 4～128。`setSelectionStyle` / `selectionStyle()` 单独控制选中标记样式，默认青色、半径 7 mm。普通关键点与选中点共用 Creator，不复制生成逻辑。
 
-球体和 Label 均 PickableOff、UseBoundsOff，不拦截模型拾取，也不撑大 ResetCamera 的模型边界。选中与持续显示 Actor 独立，允许同一 ID 同时存在。文本显示名称（未命名时显示 ID）及当前世界 XYZ 坐标，随球体同步刷新。
+标记和 Label 均使用 PickableOff、UseBoundsOff。选中与持续显示 Actor 独立，允许同一 ID 同时存在。文本显示名称（未命名时显示 ID）及当前世界 XYZ 坐标，随标记同步刷新。
+
+`setKeyPointShape(KeyPointShape::Cube)` 将列表中的持续显示点切换为方块，`KeyPointShape::Sphere` 恢复球体。交互选中高亮始终为球体，与同点的可见方块重叠时使用线框球，便于看清方块和局部轴。方块边长默认等于对应样式半径的两倍，持续显示点可通过 `DisplayedPointDefinition::cubeSideLengthMm` 单独指定边长。姿态可随点定义提交，也可通过 `setDisplayedPointOrientation(id, pose)` 更新单点。`KeyPointOrientation` 接收 `[w,x,y,z]` 四元数，或通过 `fromEulerDegrees({{roll, pitch, yaw}})` 转换角度。旋转把标记局部坐标映射到场景坐标，欧拉角采用 `Rz * Ry * Rx`，默认姿态为零旋转。模型点沿用变形随动位置，外部点沿用固定位置。切换接口和姿态接口由 `VisualizationControl` 和 Classic `WorkbenchModel` 提供，在 GUI 线程调用。
+
+方块中心默认显示红、绿、蓝三个正向箭头和 X/Y/Z 标签。通过 `setKeyPointAxesSettings()` 可分别设置 `visible[0..2]`，并在 `initialEulerDegrees` 中按 `[roll, pitch, yaw]` 指定坐标轴相对方块的初始转向，单位为度。轴的旋转顺序为 `R_cube * R_initial`，初始转向只作用于轴。方块文本显示 ID、世界坐标和方块姿态的 Roll/Pitch/Yaw。设置可通过 `keyPointAxesSettings()` 读取，适用于当前场景内的方块标记。
+
+Classic 工作台在「场景与相机 → 点标记」切换列表标记形状。进入 IMU 解算时默认用方块，返回 FBG · IFE 时默认用球形。方块模式可配置局部轴，也可在「拾取关键点」添加点时设置边长和 IMU 姿态来源。可选中列表中的一行，使用「应用姿态来源到所选点」单独修改或解除绑定。
+
+绑定使用传感器的 Modbus 地址 `0x50` 至 `0x57`，记录在 `DisplayedPointDefinition::imuAddress` 中。工作台按地址接收 `imuSampleReady` 发出的单条四元数样本，合并短时间内的更新后刷新方块和欧拉角。姿态更新独立于完整采集轮次和曲面解算。断开 IMU 后保留已有点的最后姿态，并清空采样缓存。
 
 `showDisplayedPoints(false)` 只隐藏持续显示标记，选中高亮独立保留；隐藏期间仍刷新坐标。`clearSelection()` 只清除当前选择。恢复原始形状时保留三类定义，模型标记恢复原始位置，外部标记保持固定坐标。
 
@@ -110,7 +118,7 @@ Manager 直接从显示网格取模型标记位置，不重复计算或累计位
 
 历史独立 VTK 验证程序曾使用 `.ui`；其“应用关键点/交互”预览动作显式将输入 ID 同时写入 KeyPoints 和 DisplayedPoints，便于观察样式。“仅选关键点”固定勾选且不可关闭；“清除选择”单独清除高亮。
 
-`test_workbench_markers` 使用真实的两个 View、ModelPanelPresenter 和 WorkbenchModel，验证集合独立性、移除级联、外部点、包围盒、实时表格刷新与按 ID 删除。`test_keypoint_interaction` 补充默认全部关键点但零 Actor、非法整批输入不改变状态、固定点不随模型移动、两种球和文本同步刷新的测试。
+`test_workbench_markers` 使用真实的两个 View、ModelPanelPresenter 和 WorkbenchModel，验证集合独立性、移除级联、外部点、包围盒、实时表格刷新与按 ID 删除。`test_keypoint_interaction` 还验证球体与方块全局切换、方块旋转矩阵、标记随动、无姿态复位及非法输入保留原定义。
 
 专项测试沿用可视化运行库选项：
 

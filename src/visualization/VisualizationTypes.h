@@ -10,6 +10,8 @@
 
 class vtkActor;
 class vtkBillboardTextActor3D;
+class vtkCubeSource;
+class vtkPropAssembly;
 class vtkSphereSource;
 
 namespace fosd {
@@ -46,6 +48,24 @@ struct KeyPointDefinition {
 };
 
 enum class DisplayedPointSource { Model, External };
+enum class KeyPointShape { Sphere, Cube };
+
+struct KeyPointOrientation {
+    // Active rotation from marker-local axes to the scene's world axes.
+    // Identity is the default when no orientation is supplied.
+    std::array<double, 4> quaternionWxyz{{1.0, 0.0, 0.0, 0.0}};
+
+    // Input is roll X, pitch Y, yaw Z in degrees. R = Rz(yaw) * Ry(pitch) * Rx(roll).
+    static KeyPointOrientation fromEulerDegrees(const std::array<double, 3> &xyzDegrees);
+    bool isValid() const;
+    std::array<double, 3> toEulerDegrees() const;
+};
+
+struct KeyPointAxesSettings {
+    std::array<bool, 3> visible{{true, true, true}}; // X, Y, Z.
+    // Applied in cube-local coordinates before the cube's live orientation.
+    std::array<double, 3> initialEulerDegrees{{0.0, 0.0, 0.0}};
+};
 
 // Model points follow the deformed mesh; external points keep fixed world coordinates.
 // An external ID must not identify a vertex in the current model.
@@ -54,14 +74,25 @@ struct DisplayedPointDefinition {
     DisplayedPointSource source = DisplayedPointSource::Model;
     std::array<double, 3> positionMm{{0.0, 0.0, 0.0}};
     QString label;
+    double cubeSideLengthMm = 0.0; // Zero uses twice the displayed style radius.
+    KeyPointOrientation orientation;
+    quint8 imuAddress = 0; // Optional live pose source. Zero leaves the point unlinked.
 };
 
 struct KeyPointActors {
     vtkIdType pointId = -1;
     QString text;
-    vtkSmartPointer<vtkSphereSource> source;
-    vtkSmartPointer<vtkActor> sphere;
+    vtkSmartPointer<vtkSphereSource> sphereSource;
+    vtkSmartPointer<vtkCubeSource> cubeSource;
+    vtkSmartPointer<vtkActor> marker;
     vtkSmartPointer<vtkBillboardTextActor3D> label;
+    vtkSmartPointer<vtkPropAssembly> axes;
+    std::array<vtkSmartPointer<vtkActor>, 3> axisArrows;
+    std::array<vtkSmartPointer<vtkBillboardTextActor3D>, 3> axisLabels;
+    std::array<std::array<double, 3>, 3> axisDirections{};
+    KeyPointShape shape = KeyPointShape::Sphere;
+    KeyPointOrientation orientation;
+    QString poseText;
 };
 
 // 拾取点相关
@@ -86,5 +117,8 @@ Q_DECLARE_METATYPE(fosd::visualization::PointScalarField)
 Q_DECLARE_METATYPE(fosd::visualization::CameraPreset)
 Q_DECLARE_METATYPE(fosd::visualization::KeyPointDefinition)
 Q_DECLARE_METATYPE(fosd::visualization::KeyPointStyle)
+Q_DECLARE_METATYPE(fosd::visualization::KeyPointShape)
+Q_DECLARE_METATYPE(fosd::visualization::KeyPointOrientation)
+Q_DECLARE_METATYPE(fosd::visualization::KeyPointAxesSettings)
 Q_DECLARE_METATYPE(fosd::visualization::PickingSettings)
 Q_DECLARE_METATYPE(fosd::visualization::PickedPointInfo)

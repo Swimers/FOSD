@@ -25,6 +25,8 @@ public:
 
     bool setDisplayedPoints(const QVector<DisplayedPointDefinition> &points,
                             QString *error = nullptr);
+    bool setDisplayedPointOrientation(vtkIdType id, const KeyPointOrientation &orientation,
+                                      QString *error = nullptr);
     QVector<DisplayedPointDefinition> displayedPoints() const {
         return m_displayedDefinitions;
     }
@@ -34,6 +36,11 @@ public:
 
     bool setStyle(const KeyPointStyle &style, QString *error = nullptr);
     bool setSelectionStyle(const KeyPointStyle &style, QString *error = nullptr);
+    // Shape and axes settings apply to displayed points. Interactive selection uses a sphere.
+    bool setShape(KeyPointShape shape, QString *error = nullptr);
+    KeyPointShape shape() const { return m_shape; }
+    bool setAxesSettings(const KeyPointAxesSettings &settings, QString *error = nullptr);
+    KeyPointAxesSettings axesSettings() const { return m_axesSettings; }
     KeyPointStyle style() const {
         return m_displayedStyle;
     }
@@ -51,6 +58,7 @@ private:
     void add(const KeyPointActors &actors);
     void remove(const KeyPointActors &actors);
     void updateVisibility();
+    void updateAxesVisibility(const KeyPointActors &actors, bool visible);
     std::array<double, 3> position(vtkIdType id) const;
     std::array<double, 3> position(const DisplayedPointDefinition &point) const;
     bool validModelPoint(vtkIdType id) const;
@@ -63,6 +71,8 @@ private:
     QVector<DisplayedPointDefinition> m_displayedDefinitions;
 
     KeyPointStyle m_displayedStyle;
+    KeyPointShape m_shape = KeyPointShape::Sphere;
+    KeyPointAxesSettings m_axesSettings;
     QMap<vtkIdType, KeyPointActors> m_displayedActors;
 
     KeyPointActors m_selectedActors;

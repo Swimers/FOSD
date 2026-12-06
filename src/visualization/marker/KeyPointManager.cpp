@@ -3,8 +3,11 @@
 #include <vtkActor.h>
 #include <vtkBillboardTextActor3D.h>
 #include <vtkPolyData.h>
+#include <vtkPropAssembly.h>
+#include <vtkProperty.h>
 #include <vtkRenderer.h>
 #include <QSet>
+#include <algorithm>
 #include <cmath>
 namespace fosd {
 namespace visualization {
@@ -18,18 +21,22 @@ KeyPointManager::~KeyPointManager() {
 }
 
 void KeyPointManager::add(const KeyPointActors &actors) {
-    if (!m_renderer || !actors.sphere)
+    if (!m_renderer || !actors.marker)
         return;
 
-    m_renderer->AddViewProp(actors.sphere);
+    m_renderer->AddViewProp(actors.marker);
     m_renderer->AddViewProp(actors.label);
+    if (actors.axes && actors.shape == KeyPointShape::Cube)
+        m_renderer->AddViewProp(actors.axes);
 }
 
 void KeyPointManager::remove(const KeyPointActors &actors) {
-    if (!m_renderer || !actors.sphere)
+    if (!m_renderer || !actors.marker)
         return;
-    m_renderer->RemoveViewProp(actors.sphere);
+    m_renderer->RemoveViewProp(actors.marker);
     m_renderer->RemoveViewProp(actors.label);
+    if (actors.axes)
+        m_renderer->RemoveViewProp(actors.axes);
 }
 
 void KeyPointManager::setRenderer(vtkRenderer *renderer) {
@@ -133,10 +140,17 @@ bool KeyPointManager::setDisplayedPoints(const QVector<DisplayedPointDefinition>
                     "model vertices, and finite external coordinates");
             return false;
         }
+        if (!std::isfinite(point.cubeSideLengthMm) || point.cubeSideLengthMm < 0.0 ||
+            !point.orientation.isValid()) {
+            if (error)
+                *error = QStringLiteral("Displayed points require a finite nonnegative cube size and "
+                                        "a finite nonzero quaternion");
+            return false;
+        }
         ids.insert(point.pointId);
     }
 
-    // Reuse surviving actors so editing one display does not recreate every sphere and label.
+    // Reuse surviving actors and labels when definitions change.
     for (auto it = m_displayedActors.begin(); it != m_displayedActors.end();) {
         if (!ids.contains(it.key())) {
             remove(it.value());
@@ -148,15 +162,73 @@ bool KeyPointManager::setDisplayedPoints(const QVector<DisplayedPointDefinition>
     for (const auto &point : points) {
         if (!m_displayedActors.contains(point.pointId)) {
             auto actors = KeyPointCreator::create(point.pointId, position(point), point.label,
-                                                  m_displayedStyle);
+                                                  m_displayedStyle, m_shape, point.cubeSideLengthMm);
             m_displayedActors.insert(point.pointId, actors);
             add(actors);
-        } else
-            m_displayedActors[point.pointId].text =
+        } else {
+            auto &actors = m_displayedActors[point.pointId];
+            actors.text =
                 point.label.isEmpty() ? QString::number(qlonglong(point.pointId)) : point.label;
+            KeyPointCreator::configure(actors, m_displayedStyle, m_shape, point.cubeSideLengthMm);
+        }
+        KeyPointCreator::setOrientation(m_displayedActors[point.pointId], m_shape, point.orientation,
+                                        m_axesSettings);
     }
     updatePositions();
     updateVisibility();
+    return true;
+}
+
+bool KeyPointManager::setDisplayedPointOrientation(vtkIdType id,
+                                                    const KeyPointOrientation &orientation,
+                                                    QString *error) {
+    if (error)
+        error->clear();
+    const auto point = std::find_if(m_displayedDefinitions.begin(), m_displayedDefinitions.end(),
+                                    [id](const DisplayedPointDefinition &p) { return p.pointId == id; });
+    if (point == m_displayedDefinitions.end() || !orientation.isValid()) {
+        if (error)
+            *error = QStringLiteral("Orientation requires an existing displayed point and "
+                                    "a finite nonzero quaternion");
+        return false;
+    }
+    point->orientation = orientation;
+    KeyPointCreator::setOrientation(m_displayedActors[id], m_shape, orientation, m_axesSettings);
+    return true;
+}
+
+bool KeyPointManager::setShape(KeyPointShape shape, QString *error) {
+    if (error)
+        error->clear();
+    if (shape != KeyPointShape::Sphere && shape != KeyPointShape::Cube) {
+        if (error)
+            *error = QStringLiteral("Unknown key point shape");
+        return false;
+    }
+    if (m_shape == shape)
+        return true;
+    m_shape = shape;
+    for (const auto &point : m_displayedDefinitions) {
+        auto &actors = m_displayedActors[point.pointId];
+        KeyPointCreator::configure(actors, m_displayedStyle, m_shape, point.cubeSideLengthMm);
+        KeyPointCreator::setOrientation(actors, m_shape, point.orientation, m_axesSettings);
+    }
+    updateVisibility();
+    return true;
+}
+
+bool KeyPointManager::setAxesSettings(const KeyPointAxesSettings &settings, QString *error) {
+    if (error)
+        error->clear();
+    const auto &angles = settings.initialEulerDegrees;
+    if (!std::all_of(angles.begin(), angles.end(), [](double angle) { return std::isfinite(angle); })) {
+        if (error)
+            *error = QStringLiteral("Key point axes require finite initial Euler angles");
+        return false;
+    }
+    m_axesSettings = settings;
+    for (auto &actors : m_displayedActors)
+        KeyPointCreator::configureAxes(actors, m_axesSettings);
     return true;
 }
 
@@ -164,8 +236,9 @@ bool KeyPointManager::setStyle(const KeyPointStyle &style, QString *error) {
     if (!KeyPointCreator::validateStyle(style, error))
         return false;
     m_displayedStyle = style;
-    for (auto &actors : m_displayedActors)
-        KeyPointCreator::configure(actors, m_displayedStyle);
+    for (const auto &point : m_displayedDefinitions)
+        KeyPointCreator::configure(m_displayedActors[point.pointId], m_displayedStyle,
+                                   m_shape, point.cubeSideLengthMm);
     updatePositions();
     updateVisibility();
     return true;
@@ -175,7 +248,7 @@ bool KeyPointManager::setSelectionStyle(const KeyPointStyle &style, QString *err
     if (!KeyPointCreator::validateStyle(style, error))
         return false;
     m_selectionStyle = style;
-    KeyPointCreator::configure(m_selectedActors, m_selectionStyle);
+    KeyPointCreator::configure(m_selectedActors, m_selectionStyle, KeyPointShape::Sphere);
     updatePositions();
     updateVisibility();
     return true;
@@ -193,13 +266,33 @@ void KeyPointManager::updatePositions() {
 void KeyPointManager::updateVisibility() {
     for (auto &actors : m_displayedActors) {
         const bool visible = m_visible;
-        actors.sphere->SetVisibility(visible);
+        actors.marker->SetVisibility(visible);
         actors.label->SetVisibility(visible && m_displayedStyle.labelsVisible);
+        updateAxesVisibility(actors, visible);
     }
-    if (m_selectedActors.sphere) {
-        m_selectedActors.sphere->VisibilityOn();
-        m_selectedActors.label->SetVisibility(m_selectionStyle.labelsVisible);
+    if (m_selectedActors.marker) {
+        const bool overlapsCube = m_shape == KeyPointShape::Cube && m_visible &&
+                                  m_displayedActors.contains(m_selectedActors.pointId);
+        // Keep the selected sphere visible without covering the cube and its axes.
+        m_selectedActors.marker->GetProperty()->SetRepresentation(overlapsCube ? VTK_WIREFRAME
+                                                                               : VTK_SURFACE);
+        m_selectedActors.marker->VisibilityOn();
+        m_selectedActors.label->SetVisibility(m_selectionStyle.labelsVisible &&
+                                              !(overlapsCube && m_displayedStyle.labelsVisible));
     }
+}
+
+void KeyPointManager::updateAxesVisibility(const KeyPointActors &actors, bool visible) {
+    if (!actors.axes)
+        return;
+    const bool cube = actors.shape == KeyPointShape::Cube;
+    actors.axes->SetVisibility(cube && visible);
+    if (!m_renderer)
+        return;
+    if (cube)
+        m_renderer->AddViewProp(actors.axes);
+    else
+        m_renderer->RemoveViewProp(actors.axes);
 }
 
 void KeyPointManager::setVisible(bool visible) {
@@ -215,7 +308,8 @@ bool KeyPointManager::setSelectedPoint(vtkIdType id) {
         return true;
     }
     remove(m_selectedActors);
-    m_selectedActors = KeyPointCreator::create(id, position(id), QString(), m_selectionStyle);
+    m_selectedActors = KeyPointCreator::create(id, position(id), QString(), m_selectionStyle,
+                                               KeyPointShape::Sphere);
     add(m_selectedActors);
     updateVisibility();
     return true;

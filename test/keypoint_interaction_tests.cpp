@@ -8,13 +8,18 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QFile>
+#include <cmath>
 #include <limits>
 #include <vtkActor.h>
 #include <vtkBillboardTextActor3D.h>
+#include <vtkCubeSource.h>
+#include <vtkMapper.h>
+#include <vtkProperty.h>
 #include <vtkSphereSource.h>
 #include <vtkTextProperty.h>
 #include <vtkRenderer.h>
 #include <vtkPropCollection.h>
+#include <vtkPropAssembly.h>
 #include <vtkPoints.h>
 #include <vtkPolyData.h>
 #include <vtkRenderWindowInteractor.h>
@@ -52,6 +57,12 @@ DisplayedPointDefinition display(vtkIdType id) {
     point.pointId = id;
     return point;
 }
+
+std::array<double, 16> markerTransform(vtkActor *actor) {
+    std::array<double, 16> matrix;
+    actor->GetMatrix(matrix.data());
+    return matrix;
+}
 } // namespace
 class KeyPointInteractionTests final : public QObject {
     Q_OBJECT
@@ -64,26 +75,202 @@ private slots:
     void creator() {
         KeyPointStyle style;
         auto actors = KeyPointCreator::create(42, {{1, 2, 3}}, "tip", style);
-        QVERIFY(actors.sphere);
+        QVERIFY(actors.marker);
         QVERIFY(actors.label);
         QCOMPARE(actors.pointId, vtkIdType(42));
-        QCOMPARE(actors.source->GetRadius(), 5.0);
+        QCOMPARE(actors.sphereSource->GetRadius(), 5.0);
         QVERIFY(QString::fromUtf8(actors.label->GetInput()).startsWith("tip\nX: 1"));
-        QCOMPARE(actors.sphere->GetPosition()[0], 1.0);
+        QCOMPARE(actors.marker->GetPosition()[0], 1.0);
         QCOMPARE(actors.label->GetPosition()[2], 11.0);
-        QVERIFY(!actors.sphere->GetPickable());
+        QVERIFY(!actors.marker->GetPickable());
         QVERIFY(!actors.label->GetPickable());
         style.radiusMm = 9;
         style.fontSize = 21;
         style.labelOffsetMm = {{3, 4, 5}};
-        KeyPointCreator::configure(actors, style);
+        KeyPointCreator::configure(actors, style, KeyPointShape::Sphere);
         KeyPointCreator::setPosition(actors, {{7, 8, 9}}, style);
-        QCOMPARE(actors.source->GetRadius(), 9.0);
+        QCOMPARE(actors.sphereSource->GetRadius(), 9.0);
         QCOMPARE(actors.label->GetPosition()[0], 10.0);
         QCOMPARE(actors.label->GetTextProperty()->GetFontSize(), 21);
         style.radiusMm = -1;
         QVERIFY(!KeyPointCreator::validateStyle(style));
-        QVERIFY(!KeyPointCreator::create(1, {{0, 0, 0}}, {}, style).sphere);
+        QVERIFY(!KeyPointCreator::create(1, {{0, 0, 0}}, {}, style).marker);
+    }
+
+    void cubeUsesLocalAxesAndAbsoluteOrientation() {
+        KeyPointStyle style;
+        auto actors = KeyPointCreator::create(42, {{1, 2, 3}}, "imu", style, KeyPointShape::Cube, 12.0);
+        QVERIFY(actors.marker && actors.cubeSource && actors.label);
+        QCOMPARE(actors.cubeSource->GetXLength(), 12.0);
+        QCOMPARE(actors.cubeSource->GetYLength(), 12.0);
+        QCOMPARE(actors.cubeSource->GetZLength(), 12.0);
+        QCOMPARE(vtkCubeSource::SafeDownCast(actors.marker->GetMapper()->GetInputAlgorithm()),
+                 actors.cubeSource.GetPointer());
+        QVERIFY(!actors.marker->GetPickable() && !actors.marker->GetUseBounds());
+        QCOMPARE(markerTransform(actors.marker)[0], 1.0);
+
+        const auto euler = KeyPointOrientation::fromEulerDegrees({{90.0, 0.0, 90.0}});
+        KeyPointCreator::setOrientation(actors, KeyPointShape::Cube, euler);
+        const double rotation[3][3] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}};
+        auto matrix = markerTransform(actors.marker);
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j)
+                QVERIFY(std::abs(matrix[4 * i + j] - rotation[i][j]) < 1e-12);
+            QCOMPARE(matrix[4 * i + 3], double(i + 1));
+        }
+        QCOMPARE(actors.label->GetPosition()[2], 11.0);
+
+        KeyPointOrientation quaternion;
+        quaternion.quaternionWxyz = {{-2.0, -2.0, 0.0, 0.0}};
+        KeyPointCreator::setOrientation(actors, KeyPointShape::Cube, quaternion);
+        matrix = markerTransform(actors.marker);
+        QVERIFY(std::abs(matrix[0] - 1.0) < 1e-12);
+        QVERIFY(std::abs(matrix[9] - 1.0) < 1e-12);
+        KeyPointCreator::setOrientation(actors, KeyPointShape::Cube, {});
+        matrix = markerTransform(actors.marker);
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                QCOMPARE(matrix[4 * i + j], i == j ? 1.0 : 0.0);
+    }
+
+    void cubeAxesFollowLocalRotationAndKeepPoseLabel() {
+        KeyPointStyle style;
+        auto actors = KeyPointCreator::create(42, {{1, 2, 3}}, "imu", style, KeyPointShape::Cube, 12.0);
+        QVERIFY(actors.axes && !actors.axes->GetPickable() && !actors.axes->GetUseBounds());
+        QCOMPARE(actors.axes->GetParts()->GetNumberOfItems(), 6);
+        const double length = 15.0;
+        for (int axis = 0; axis < 3; ++axis) {
+            QVERIFY(actors.axisArrows[axis]->GetVisibility() && actors.axisLabels[axis]->GetVisibility());
+            const auto matrix = markerTransform(actors.axisArrows[axis]);
+            QVERIFY(std::abs(matrix[axis * 4] - length) < 1e-12);
+        }
+
+        auto pose = KeyPointOrientation::fromEulerDegrees({{0, 0, 90}});
+        KeyPointAxesSettings settings;
+        settings.initialEulerDegrees = {{90, 0, 0}};
+        KeyPointCreator::setOrientation(actors, KeyPointShape::Cube, pose, settings);
+        const int worldAxis[3] = {1, 2, 0}; // Rz(90) * Rx(90) maps X to Y, Y to Z, Z to X.
+        for (int axis = 0; axis < 3; ++axis) {
+            const auto matrix = markerTransform(actors.axisArrows[axis]);
+            for (int row = 0; row < 3; ++row)
+                QVERIFY(std::abs(matrix[4 * row] - (row == worldAxis[axis] ? length : 0.0)) < 1e-12);
+        }
+        QVERIFY(std::abs(markerTransform(actors.marker)[4] - 1.0) < 1e-12);
+        const auto label = QString::fromUtf8(actors.label->GetInput());
+        QVERIFY(label.startsWith("imu (ID 42)\nX: 1.00"));
+        QVERIFY(label.contains("Roll: 0.0  Pitch: 0.0  Yaw: 90.0 deg"));
+
+        for (int mask = 0; mask < 8; ++mask) {
+            for (int axis = 0; axis < 3; ++axis)
+                settings.visible[axis] = (mask & (1 << axis)) != 0;
+            KeyPointCreator::configureAxes(actors, settings);
+            for (int axis = 0; axis < 3; ++axis) {
+                QCOMPARE(bool(actors.axisArrows[axis]->GetVisibility()), settings.visible[axis]);
+                QCOMPARE(bool(actors.axisLabels[axis]->GetVisibility()), settings.visible[axis]);
+            }
+        }
+        KeyPointCreator::setPosition(actors, {{7, 8, 9}}, style);
+        QCOMPARE(actors.axisArrows[0]->GetPosition()[1], 8.0);
+        QVERIFY(std::abs(actors.axisLabels[0]->GetPosition()[1] - (8.0 + length * 1.08)) < 1e-12);
+        QVERIFY(QString::fromUtf8(actors.label->GetInput()).contains("Yaw: 90.0"));
+
+        const auto singular = KeyPointOrientation::fromEulerDegrees({{30, 90, 60}});
+        const auto angles = singular.toEulerDegrees();
+        QCOMPARE(angles[0], 0.0);
+        QCOMPARE(angles[1], 90.0);
+        QVERIFY(std::abs(angles[2] - 30.0) < 1e-12);
+    }
+
+    void markerShapeSwitchPreservesActorsAndData() {
+        auto renderer = vtkSmartPointer<vtkRenderer>::New();
+        auto data = mesh();
+        KeyPointManager manager;
+        manager.setRenderer(renderer);
+        manager.setModel(model(), data);
+        auto sensor = display(0);
+        sensor.cubeSideLengthMm = 12.0;
+        sensor.orientation = KeyPointOrientation::fromEulerDegrees({{0, 0, 90}});
+        QVERIFY(manager.setDisplayedPoints({sensor, display(2)}));
+        QVERIFY(manager.setSelectedPoint(0));
+        auto *props = renderer->GetViewProps();
+        QVector<vtkActor *> markers;
+        props->InitTraversal();
+        while (auto *prop = props->GetNextProp()) {
+            if (auto *marker = vtkActor::SafeDownCast(prop))
+                markers.append(marker);
+        }
+        QCOMPARE(markers.size(), 3);
+        const auto markerInput = [](vtkActor *marker) { return marker->GetMapper()->GetInputAlgorithm(); };
+        for (auto *marker : markers)
+            QVERIFY(vtkSphereSource::SafeDownCast(markerInput(marker)));
+
+        manager.setVisible(false);
+        QVERIFY(manager.setShape(KeyPointShape::Cube));
+        QCOMPARE(props->GetNumberOfItems(), 8);
+        const auto visibleTriads = [props] {
+            int count = 0;
+            props->InitTraversal();
+            while (auto *prop = props->GetNextProp())
+                if (vtkPropAssembly::SafeDownCast(prop) && prop->GetVisibility())
+                    ++count;
+            return count;
+        };
+        QCOMPARE(visibleTriads(), 0);
+        QCOMPARE(markers[2]->GetProperty()->GetRepresentation(), VTK_SURFACE);
+        manager.setVisible(true);
+        QCOMPARE(visibleTriads(), 2);
+        QCOMPARE(markers[2]->GetProperty()->GetRepresentation(), VTK_WIREFRAME);
+        manager.setVisible(false);
+        auto *sensorCube = vtkCubeSource::SafeDownCast(markerInput(markers[0]));
+        auto *defaultCube = vtkCubeSource::SafeDownCast(markerInput(markers[1]));
+        QVERIFY(sensorCube && defaultCube);
+        QCOMPARE(sensorCube->GetXLength(), 12.0);
+        QCOMPARE(defaultCube->GetXLength(), 10.0);
+        QVERIFY(vtkSphereSource::SafeDownCast(markerInput(markers[2])));
+        QVERIFY(!markers[0]->GetVisibility() && !markers[1]->GetVisibility());
+        QVERIFY(markers[2]->GetVisibility());
+        QVERIFY(std::abs(markerTransform(markers[0])[4] - 1.0) < 1e-12);
+        QCOMPARE(markerTransform(markers[2])[4], 0.0);
+        QCOMPARE(markerTransform(markers[1])[0], 1.0);
+
+        auto invalid = sensor;
+        invalid.cubeSideLengthMm = -2.0;
+        QVERIFY(!manager.setDisplayedPoints({invalid}));
+        auto badPose = KeyPointOrientation::fromEulerDegrees({{0, 0, std::numeric_limits<double>::infinity()}});
+        QVERIFY(!manager.setDisplayedPointOrientation(0, badPose));
+        QVERIFY(manager.displayedPoints()[0].orientation.quaternionWxyz == sensor.orientation.quaternionWxyz);
+        const auto next = KeyPointOrientation::fromEulerDegrees({{0, 90, 0}});
+        QVERIFY(manager.setDisplayedPointOrientation(0, next));
+        auto selectionStyle = manager.selectionStyle();
+        selectionStyle.radiusMm = 8.0;
+        QVERIFY(manager.setSelectionStyle(selectionStyle));
+        auto *selectionSphere = vtkSphereSource::SafeDownCast(markerInput(markers[2]));
+        QVERIFY(selectionSphere);
+        QCOMPARE(selectionSphere->GetRadius(), 8.0);
+        data->GetPoints()->SetPoint(0, 111, 222, 333);
+        manager.updatePositions();
+        QCOMPARE(markers[0]->GetPosition()[0], 111.0);
+        QVERIFY(std::abs(markerTransform(markers[0])[8] + 1.0) < 1e-12);
+
+        QVERIFY(manager.setShape(KeyPointShape::Sphere));
+        QCOMPARE(props->GetNumberOfItems(), 6);
+        for (auto *marker : markers) {
+            QVERIFY(vtkSphereSource::SafeDownCast(markerInput(marker)));
+            QCOMPARE(markerTransform(marker)[0], 1.0);
+        }
+        QVERIFY(manager.setShape(KeyPointShape::Cube));
+        QVERIFY(std::abs(markerTransform(markers[0])[8] + 1.0) < 1e-12);
+        QVERIFY(manager.setDisplayedPointOrientation(0, {}));
+        QCOMPARE(markerTransform(markers[0])[0], 1.0);
+        QCOMPARE(markerTransform(markers[2])[0], 1.0);
+
+        manager.setVisible(true);
+        QVERIFY(manager.setSelectedPoint(1)); // Key point 1 is absent from the displayed list.
+        QCOMPARE(props->GetNumberOfItems(), 8);
+        auto *newSelection = vtkActor::SafeDownCast(props->GetItemAsObject(6));
+        QVERIFY(newSelection);
+        QVERIFY(vtkSphereSource::SafeDownCast(markerInput(newSelection)));
+        QCOMPARE(newSelection->GetProperty()->GetRepresentation(), VTK_SURFACE);
     }
     void managerLifecycle() {
         auto first = vtkSmartPointer<vtkRenderer>::New(),
@@ -284,6 +471,42 @@ private slots:
         QVERIFY(control.keyPoints().isEmpty());
         QVERIFY(control.displayedPoints().isEmpty());
         QVERIFY(!control.selectedPoint().valid);
+    }
+
+    void markerControlExposesGlobalShapeAndPose() {
+        VisualizationControl control;
+        QCOMPARE(control.keyPointShape(), KeyPointShape::Sphere);
+        QSignalSpy shapes(&control, &VisualizationControl::keyPointShapeChanged);
+        QSignalSpy updates(&control, &VisualizationControl::displayedPointsUpdated);
+        auto sensor = display(80);
+        sensor.source = DisplayedPointSource::External;
+        sensor.positionMm = {{150, 210, 0}};
+        QVERIFY(control.setDisplayedPoints({sensor}));
+        QVERIFY(control.setKeyPointShape(KeyPointShape::Cube));
+        QCOMPARE(control.keyPointShape(), KeyPointShape::Cube);
+        QSignalSpy axes(&control, &VisualizationControl::keyPointAxesSettingsChanged);
+        auto axesSettings = control.keyPointAxesSettings();
+        axesSettings.visible = {{false, true, false}};
+        axesSettings.initialEulerDegrees = {{10, 20, 30}};
+        QVERIFY(control.setKeyPointAxesSettings(axesSettings));
+        QCOMPARE(axes.size(), 1);
+        QVERIFY(control.keyPointAxesSettings().visible == axesSettings.visible);
+        axesSettings.initialEulerDegrees[0] = std::numeric_limits<double>::infinity();
+        QVERIFY(!control.setKeyPointAxesSettings(axesSettings));
+        QCOMPARE(axes.size(), 1);
+        QCOMPARE(control.keyPointAxesSettings().initialEulerDegrees[0], 10.0);
+        QCOMPARE(shapes.size(), 1);
+        QVERIFY(control.setKeyPointShape(KeyPointShape::Cube));
+        QCOMPARE(shapes.size(), 1);
+        QVERIFY(!control.setKeyPointShape(static_cast<KeyPointShape>(-1)));
+        QCOMPARE(control.keyPointShape(), KeyPointShape::Cube);
+        KeyPointOrientation pose;
+        pose.quaternionWxyz = {{1, 0, 0, 1}};
+        QVERIFY(!control.setDisplayedPointOrientation(81, pose));
+        QVERIFY(control.setDisplayedPointOrientation(80, pose));
+        QCOMPARE(updates.size(), 1);
+        QVERIFY(control.displayedPoints()[0].orientation.quaternionWxyz == pose.quaternionWxyz);
+        QVERIFY(control.displayedPointInfos()[0].displayPositionMm == sensor.positionMm);
     }
 
     void displayedConstraintsAndFixedCoordinates() {
