@@ -1,4 +1,5 @@
 #include "FOSD-Classic-QWidgets/model/WorkbenchModel.h"
+#include "calculation/ImuBSplineSurface.h"
 #include <QFileInfo>
 #include <algorithm>
 #include <cmath>
@@ -54,6 +55,12 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
             &WorkbenchModel::frameReceived);
     connect(m_protocol.get(), &protocol::ProtocolControl::imuFrameReady, this,
             &WorkbenchModel::imuFrameReceived);
+    connect(m_protocol.get(), &protocol::ProtocolControl::imuSampleReady, this,
+            &WorkbenchModel::imuMarkerSampleReceived);
+    m_imuMarkerTimer.setSingleShot(true);
+    m_imuMarkerTimer.setInterval(40);
+    connect(&m_imuMarkerTimer, &QTimer::timeout, this,
+            &WorkbenchModel::refreshImuMarkerOrientations);
     connect(m_protocol.get(), &protocol::ProtocolControl::imuStateChanged, this,
             &WorkbenchModel::imuTransportState);
     connect(m_protocol.get(), &protocol::ProtocolControl::imuErrorOccurred, this,
@@ -75,6 +82,8 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
             &WorkbenchModel::modelAccepted);
     connect(m_calculation.get(), &Calculation::CalculationControl::configurationAccepted, this,
             &WorkbenchModel::configurationAccepted);
+    connect(m_calculation.get(), &Calculation::CalculationControl::imuMountingOrderAccepted, this,
+            &WorkbenchModel::imuMountingOrderAccepted);
     connect(m_calculation.get(), &Calculation::CalculationControl::errorOccurred, this,
             &WorkbenchModel::calculationError);
     auto &s = m_calculation->storage();
@@ -93,6 +102,12 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
             this, &WorkbenchModel::dataChanged);
     connect(m_visualization.get(), &visualization::VisualizationControl::displayedPointsUpdated,
             this, &WorkbenchModel::dataChanged);
+    connect(m_visualization.get(), &visualization::VisualizationControl::keyPointShapeChanged,
+            this, &WorkbenchModel::keyPointShapeChanged);
+    connect(m_visualization.get(), &visualization::VisualizationControl::keyPointAxesSettingsChanged,
+            this, &WorkbenchModel::keyPointAxesSettingsChanged);
+    connect(m_visualization.get(), &visualization::VisualizationControl::displayedPointOrientationsUpdated,
+            this, &WorkbenchModel::displayedPointOrientationsChanged);
     connect(m_visualization.get(), &visualization::VisualizationControl::scalarColorSettingsChanged,
             this, [this](const visualization::ScalarColorSettings &) { emit dataChanged(); });
     connect(m_visualization.get(), &visualization::VisualizationControl::errorOccurred, this,
@@ -143,7 +158,8 @@ WorkbenchState WorkbenchModel::state() const {
     s.imuConnected = m_imuConnected;
     s.imuFrameAvailable = bool(m_imuFrame);
     s.imuReferenceReady = m_imuReferenceReady;
-    s.imuModelSupported = m_imuModelSupported;
+    s.imuModelSupported = m_method == ReconstructionMethod::ImuBSplineSurface
+                              ? m_imuSurfaceModelSupported : m_imuModelSupported;
     s.display = m_running ? DisplayState::Running
                           : m_displayPaused ? DisplayState::Paused : DisplayState::Stopped;
     s.recording = m_storagePending
@@ -250,14 +266,22 @@ void WorkbenchModel::imuTransportState(ConnectionState state) {
     m_imuConnected = state == ConnectionState::Connected;
     if (!m_imuConnected) {
         const bool hadReference = m_imuReferenceReady;
+        m_imuMarkerTimer.stop();
+        m_imuMarkerOrientations.clear();
         m_imuFrame.reset();
         m_pendingImuFrame.reset();
         m_imuReferenceReady = false;
-        if (m_method == ReconstructionMethod::ImuBSpline && (m_solving || hadReference)) {
+        if (m_method != ReconstructionMethod::HyyIfe && (m_solving || hadReference)) {
             m_solving = false;
             m_calculation->setRunning(false);
+            if (m_method == ReconstructionMethod::ImuBSplineSurface)
+                m_configurationRevision = m_calculation->selectReconstructionMethod(m_method);
             clearReconstructionResult();
         }
+    } else if (m_method == ReconstructionMethod::ImuBSplineSurface && !m_modelPending) {
+        m_runStartFrameRevision = 0;
+        m_solving = canSolveImu();
+        m_calculation->setRunning(m_solving);
     }
     emit stateChanged();
 }
@@ -276,7 +300,9 @@ void WorkbenchModel::resultReady(const core::CalculationResultPtr &result) {
         result->modelRevision == m_modelRevision &&
         result->configurationRevision == m_configurationRevision) {
         const bool imu = bool(std::dynamic_pointer_cast<const core::ImuFrame>(result->sourceFrame->data));
-        if (imu != (m_method == ReconstructionMethod::ImuBSpline))
+        const bool surface = result->geometrySource == core::GeometrySource::SurfacePositions;
+        if (imu != (m_method != ReconstructionMethod::HyyIfe) ||
+            surface != (m_method == ReconstructionMethod::ImuBSplineSurface))
             return;
         m_result = result;
         if (m_running)
@@ -289,10 +315,13 @@ void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
     m_imuModelSupported = std::all_of(model->cbegin(), model->cend(), [&](const QVector<double> &xyz) {
         return xyz.size() == 3 && imuSettings.containsXY(xyz[0], xyz[1]);
     });
-    if (m_method == ReconstructionMethod::ImuBSpline) {
+    m_imuSurfaceModelSupported = std::all_of(model->cbegin(), model->cend(), [](const QVector<double> &xyz) {
+        return xyz.size() == 3 && Calculation::ImuBSplineSurface::containsXY(xyz[0], xyz[1]);
+    });
+    if (m_method != ReconstructionMethod::HyyIfe) {
         m_imuReferenceReady = false;
         m_pendingImuFrame.reset();
-        m_captureImuOnModelLoad = m_imuModelSupported;
+        m_captureImuOnModelLoad = m_imuModelSupported && m_method == ReconstructionMethod::ImuBSpline;
         m_solving = false;
         m_calculation->setRunning(false);
     }
@@ -318,9 +347,25 @@ void WorkbenchModel::modelAccepted(quint64 revision) {
     m_visualization->setExpectedModelRevision(revision);
     if (tryCaptureImuReferenceForModel())
         return;
-    if (m_method == ReconstructionMethod::ImuBSpline) {
+    if (m_method != ReconstructionMethod::HyyIfe) {
         m_solving = canSolveImu();
         m_calculation->setRunning(m_solving);
+    }
+    emit stateChanged();
+}
+
+void WorkbenchModel::imuMountingOrderAccepted(quint64 revision, bool changed) {
+    if (!changed)
+        return;
+    m_imuReferenceReady = false;
+    m_captureImuOnModelLoad = false;
+    if (m_method != ReconstructionMethod::HyyIfe) {
+        m_configurationRevision = qMax(m_configurationRevision, revision);
+        if (m_method == ReconstructionMethod::ImuBSpline) {
+            m_solving = false;
+            notice(tr("IMU 安装顺序已更新，请重新采集参考帧"));
+        }
+        clearReconstructionResult();
     }
     emit stateChanged();
 }
@@ -535,6 +580,12 @@ bool WorkbenchModel::loadCalibration(QString *error) {
     return m_parameters.read(&c, true, error) && applyCalibration(c, error);
 }
 
+bool WorkbenchModel::canSolveImu() const {
+    if (m_method == ReconstructionMethod::ImuBSplineSurface)
+        return m_imuSurfaceModelSupported && m_imuConnected;
+    return m_imuModelSupported && m_imuReferenceReady;
+}
+
 bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QString *error) {
     if (method == m_method)
         return true;
@@ -546,14 +597,18 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
     m_baselineClock.invalidate();
     m_calculation->setRunning(false);
     m_configurationRevision = m_calculation->selectReconstructionMethod(method);
+    const bool wasImu = m_method != ReconstructionMethod::HyyIfe;
     m_method = method;
     m_captureImuOnModelLoad = false;
-    const bool imu = m_method == ReconstructionMethod::ImuBSpline;
+    const bool imu = m_method != ReconstructionMethod::HyyIfe;
+    if (imu != wasImu)
+        setKeyPointShape(imu ? visualization::KeyPointShape::Cube : visualization::KeyPointShape::Sphere);
     const auto latest = (imu ? m_protocol->imuDataModel() : m_protocol->dataModel())->latest();
     if (!imu && latest && !m_activeIdentity.isEmpty() && wavelengthLayout(latest) != m_activeIdentity)
         m_fbgSolving = false;
-    m_runStartFrameRevision = latest ? latest->revision : 0;
-    m_solving = imu ? canSolveImu() : m_fbgSolving;
+    m_runStartFrameRevision = latest && method != ReconstructionMethod::ImuBSplineSurface
+                                  ? latest->revision : 0;
+    m_solving = imu ? canSolveImu() && !m_modelPending : m_fbgSolving;
     clearReconstructionResult();
     m_calculation->setRunning(m_solving);
     emit stateChanged();
@@ -581,10 +636,12 @@ bool WorkbenchModel::tryCaptureImuReferenceForModel() {
 }
 
 bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
-    const bool imu = m_method == ReconstructionMethod::ImuBSpline;
+    const bool imu = m_method != ReconstructionMethod::HyyIfe;
+    const bool direct = m_method == ReconstructionMethod::ImuBSplineSurface;
     if (enabled && (m_configurationPending || !(imu ? canSolveImu() : m_fbgConfigured))) {
         if (error)
-            *error = imu ? tr("请先导入 IMU 重构域内的模型并采集参考帧")
+            *error = direct ? tr("请先启动 IMU 采集并导入重构域内的模型")
+                     : imu ? tr("请先导入 IMU 重构域内的模型并采集参考帧")
                          : tr("请先完成置零或读取有效配置");
         return false;
     }
@@ -593,7 +650,7 @@ bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
         m_fbgSolving = enabled;
     if (enabled) {
         const auto latest = (imu ? m_protocol->imuDataModel() : m_protocol->dataModel())->latest();
-        m_runStartFrameRevision = latest ? latest->revision : 0;
+        m_runStartFrameRevision = latest && !direct ? latest->revision : 0;
     }
     m_calculation->setRunning(enabled);
     if (!enabled) {
@@ -609,10 +666,12 @@ bool WorkbenchModel::setDisplayState(DisplayState state, QString *error) {
             *error = tr("请先载入模型");
         return false;
     }
-    if (state == DisplayState::Running && m_method == ReconstructionMethod::ImuBSpline &&
+    if (state == DisplayState::Running && m_method != ReconstructionMethod::HyyIfe &&
         (!canSolveImu() || m_configurationPending)) {
         if (error)
-            *error = tr("请先导入 IMU 重构域内的模型并采集参考帧");
+            *error = m_method == ReconstructionMethod::ImuBSplineSurface
+                         ? tr("请先启动 IMU 采集并导入重构域内的模型")
+                         : tr("请先导入 IMU 重构域内的模型并采集参考帧");
         return false;
     }
     m_running = state == DisplayState::Running;
@@ -654,8 +713,9 @@ void WorkbenchModel::clearModel() {
     m_modelRevision = 0;
     m_modelPending = false;
     m_imuModelSupported = false;
+    m_imuSurfaceModelSupported = false;
     m_captureImuOnModelLoad = false;
-    if (m_method == ReconstructionMethod::ImuBSpline) {
+    if (m_method != ReconstructionMethod::HyyIfe) {
         m_pendingImuFrame.reset();
         m_solving = false;
         m_calculation->setRunning(false);

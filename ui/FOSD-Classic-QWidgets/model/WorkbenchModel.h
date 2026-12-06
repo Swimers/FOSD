@@ -41,6 +41,7 @@ class WorkbenchModel final : public QObject {
     core::CalculationResultPtr result() const {
         return m_result;
     }
+    core::CalculationResultPtr displayedResult() const { return m_visualization->displayedResult(); }
     communication::ConnectionState connectionState(communication::Channel c) const {
         return m_states[int(c)];
     }
@@ -81,6 +82,7 @@ class WorkbenchModel final : public QObject {
     bool updateKeyPointsInBox(const std::array<double, 3> &first,
                               const std::array<double, 3> &second, bool add);
     bool upsertDisplayedPoint(const visualization::DisplayedPointDefinition &point);
+    bool setDisplayedPointImuAddress(vtkIdType id, quint8 address);
     bool removeDisplayedPoints(const QVector<vtkIdType> &ids);
     bool displayAllKeyPoints();
     void resetDeformation();
@@ -99,7 +101,20 @@ class WorkbenchModel final : public QObject {
     bool setGridSettings(const visualization::GridSettings &s) { return m_visualization->setGridSettings(s); }
     bool setBackgroundSettings(const visualization::BackgroundSettings &s) { return m_visualization->setBackgroundSettings(s); }
     bool setKeyPoints(const QVector<visualization::KeyPointDefinition> &p) { return m_visualization->setKeyPoints(p); }
-    bool setDisplayedPoints(const QVector<visualization::DisplayedPointDefinition> &p) { return m_visualization->setDisplayedPoints(p); }
+    bool setDisplayedPoints(const QVector<visualization::DisplayedPointDefinition> &points);
+    bool setKeyPointShape(visualization::KeyPointShape shape) {
+        return m_visualization->setKeyPointShape(shape);
+    }
+    visualization::KeyPointShape keyPointShape() const { return m_visualization->keyPointShape(); }
+    bool setKeyPointAxesSettings(const visualization::KeyPointAxesSettings &settings) {
+        return m_visualization->setKeyPointAxesSettings(settings);
+    }
+    visualization::KeyPointAxesSettings keyPointAxesSettings() const {
+        return m_visualization->keyPointAxesSettings();
+    }
+    bool setDisplayedPointOrientation(vtkIdType id, const visualization::KeyPointOrientation &orientation) {
+        return m_visualization->setDisplayedPointOrientation(id, orientation);
+    }
     bool setDisplayedPointStyle(const visualization::KeyPointStyle &s) { return m_visualization->setDisplayedPointStyle(s); }
     bool setSelectionStyle(const visualization::KeyPointStyle &s) { return m_visualization->setSelectionStyle(s); }
     visualization::KeyPointStyle displayedPointStyle() const { return m_visualization->displayedPointStyle(); }
@@ -131,6 +146,9 @@ class WorkbenchModel final : public QObject {
   signals:
     void stateChanged();    // 推送状态更新
     void dataChanged();     // 推送数据更新
+    void keyPointShapeChanged(fosd::visualization::KeyPointShape shape);
+    void keyPointAxesSettingsChanged(const fosd::visualization::KeyPointAxesSettings &settings);
+    void displayedPointOrientationsChanged();
 
     void configurationChanged();
     void configurationApplied(quint64 revision);
@@ -150,12 +168,14 @@ class WorkbenchModel final : public QObject {
   private slots:
     void frameReceived(const fosd::core::FrameSnapshotPtr &);
     void imuFrameReceived(const fosd::core::FrameSnapshotPtr &);
+    void imuMarkerSampleReceived(const fosd::core::ImuQuaternionSample &sample);
     void imuTransportState(fosd::communication::ConnectionState);
     void hardwareReady(const fosd::core::CalibratedDataPtr &);
     void resultReady(const fosd::core::CalculationResultPtr &);
     void modelLoaded(const fosd::core::ModelDataPtr &);
     void modelAccepted(quint64);
     void configurationAccepted(quint64);
+    void imuMountingOrderAccepted(quint64 revision, bool changed);
     void transportState(fosd::communication::Channel, fosd::communication::ConnectionState);
     void calculationError(const fosd::Calculation::CalculationError &);
     void storageError(const fosd::storage::StorageError &);
@@ -166,13 +186,16 @@ class WorkbenchModel final : public QObject {
     bool startStorage(const QString &, QString *);
     void clearReconstructionResult();
     bool tryCaptureImuReferenceForModel();
-    bool canSolveImu() const { return m_imuReferenceReady && m_imuModelSupported; }
+    bool canSolveImu() const;
+    void refreshImuMarkerOrientations();
     std::unique_ptr<protocol::ProtocolControl> m_protocol;
     std::unique_ptr<Calculation::CalculationControl> m_calculation;
     std::unique_ptr<visualization::VisualizationControl> m_visualization;
     Calculation::CalculationConfiguration m_configuration, m_pendingConfiguration;
     core::FrameSnapshotPtr m_frame;
     core::FrameSnapshotPtr m_imuFrame, m_pendingImuFrame;
+    QHash<quint8, visualization::KeyPointOrientation> m_imuMarkerOrientations;
+    QTimer m_imuMarkerTimer;
     core::CalibratedDataPtr m_hardware;
     core::CalculationResultPtr m_result;
     config::ParameterStore m_parameters;
@@ -188,7 +211,7 @@ class WorkbenchModel final : public QObject {
          m_storagePending = false, m_modelPending = false, m_configurationPending = false;
     bool m_fbgConfigured = false, m_fbgSolving = true, m_imuConnected = false,
          m_imuReferenceReady = false, m_imuReferencePending = false, m_imuModelSupported = false;
-    bool m_captureImuOnModelLoad = false;
+    bool m_imuSurfaceModelSupported = false, m_captureImuOnModelLoad = false;
     Calculation::ReconstructionMethod m_method = Calculation::ReconstructionMethod::HyyIfe;
     QQueue<quint64> m_modelRequests;
     communication::ConnectionState m_states[3] = {communication::ConnectionState::Closed,

@@ -1,9 +1,11 @@
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointselect.h"
 #include "FOSD-Classic-QWidgets/common/FormBinding.h"
 #include "FOSD-Classic-QWidgets/common/UiResources.h"
+#include "core/Datamodel/ImuFrame.h"
 #include "ui_disp3dkeypointselect.h"
 #include <QItemSelectionModel>
 #include <QSet>
+#include <QSignalBlocker>
 namespace fosd {
 namespace ui {
 namespace classic {
@@ -11,6 +13,12 @@ KeyPointSelectView::KeyPointSelectView(QWidget *parent)
     : QWidget(parent), m_ui(new Ui::disp3dkeypointselect) {
     initializeFosdUiResources();
     m_ui->setupUi(this);
+    m_ui->cbox_PointImu->addItem(tr("不绑定"), 0);
+    for (int address = core::ImuFirstAddress; address <= core::ImuLastAddress; ++address)
+        m_ui->cbox_PointImu->addItem(
+            QStringLiteral("0x%1").arg(address, 2, 16, QLatin1Char('0')), address);
+    connect(m_ui->tablew_PointPara, &QTableWidget::itemSelectionChanged, this,
+            &KeyPointSelectView::updateImuBindingAvailability);
     m_binding = new FormBinding(PanelId::KeyPointSelect, this, this);
 }
 
@@ -50,13 +58,20 @@ void KeyPointSelectView::applyFields(const QVariantMap &fields) {
             m_ui->cbox_KeyPointID->setCurrentIndex(index);
     }
     if (fields.contains("tablew_PointPara")) {
+        const QSignalBlocker block(table);
         table->clearSelection();
         for (int row = 0; row < table->rowCount(); ++row)
             if (table->item(row, 0) && selected.contains(table->item(row, 0)->text().toLongLong()))
                 table->selectionModel()->select(table->model()->index(row, 0),
                                                 QItemSelectionModel::Select |
                                                     QItemSelectionModel::Rows);
+        updateImuBindingAvailability();
     }
+}
+
+void KeyPointSelectView::updateImuBindingAvailability() {
+    m_ui->pbtn_BindSelectedPointImu->setEnabled(
+        m_ui->tablew_PointPara->selectionModel()->selectedRows().size() == 1);
 }
 
 void KeyPointSelectView::clearSensitiveFields() {

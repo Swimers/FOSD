@@ -21,6 +21,7 @@ class ModelPanelPresenter final : public PanelPresenter {
     bool markerAction(const QString &, const QVariantMap &, QString &, QVariantMap &);
     void publishMarkers();
     void publishDisplayedPoints();
+    void publishPointMarkerControls();
     void publishScalar();
     void presentScalar(const QVariantMap &fields);
     bool m_originalKeyCoordinates = true;

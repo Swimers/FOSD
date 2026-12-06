@@ -77,6 +77,59 @@ bool WorkbenchModel::upsertDisplayedPoint(const DisplayedPointDefinition &point)
     points.append(point);
     return setDisplayedPoints(points);
 }
+
+bool WorkbenchModel::setDisplayedPointImuAddress(vtkIdType id, quint8 address) {
+    auto points = displayedPoints();
+    for (auto &point : points) {
+        if (point.pointId != id)
+            continue;
+        if (point.imuAddress == address)
+            return true;
+        point.imuAddress = address;
+        point.orientation = {};
+        return setDisplayedPoints(points);
+    }
+    return false;
+}
+
+bool WorkbenchModel::setDisplayedPoints(const QVector<DisplayedPointDefinition> &points) {
+    auto configured = points;
+    for (auto &point : configured) {
+        if (!point.imuAddress)
+            continue;
+        if (point.imuAddress < core::ImuFirstAddress || point.imuAddress > core::ImuLastAddress)
+            return false;
+        const auto sample = m_imuMarkerOrientations.constFind(point.imuAddress);
+        if (sample != m_imuMarkerOrientations.constEnd())
+            point.orientation = sample.value();
+    }
+    return m_visualization->setDisplayedPoints(configured);
+}
+
+void WorkbenchModel::imuMarkerSampleReceived(const core::ImuQuaternionSample &sample) {
+    if (!m_imuConnected || sample.address < core::ImuFirstAddress ||
+        sample.address > core::ImuLastAddress)
+        return;
+    KeyPointOrientation orientation;
+    orientation.quaternionWxyz = sample.quaternionWxyz;
+    if (!orientation.isValid())
+        return;
+    m_imuMarkerOrientations.insert(sample.address, orientation);
+    if (!m_imuMarkerTimer.isActive() && !displayedPoints().isEmpty())
+        m_imuMarkerTimer.start();
+}
+
+void WorkbenchModel::refreshImuMarkerOrientations() {
+    QHash<vtkIdType, KeyPointOrientation> updates;
+    for (const auto &point : displayedPoints()) {
+        const auto sample = m_imuMarkerOrientations.constFind(point.imuAddress);
+        if (sample != m_imuMarkerOrientations.constEnd() &&
+            sample->quaternionWxyz != point.orientation.quaternionWxyz)
+            updates.insert(point.pointId, sample.value());
+    }
+    m_visualization->updateDisplayedPointOrientations(updates);
+}
+
 bool WorkbenchModel::removeDisplayedPoints(const QVector<vtkIdType> &ids) {
     QVector<DisplayedPointDefinition> retained;
     for (const auto &point : displayedPoints())

@@ -17,6 +17,9 @@ ModelPanelPresenter::ModelPanelPresenter(PanelId panel, IView *view, IWorkbenchV
 }
 
 bool ModelPanelPresenter::localAction(const QString &action, const QVariantMap &fields) {
+    if (m_panel == PanelId::KeyPointSelect &&
+        (action == "cbox_PointImu" || action == "spin_PointCubeSide"))
+        return true;
     if (action == "pbtn_KeyPointEdit")
         return showPanel(PanelId::KeyPointEdit);
     if (action == "pbtn_KeyPointSelect")
@@ -56,6 +59,16 @@ bool coordinate(const QVariantMap &fields, const QString &name, double *value) {
 void ModelPanelPresenter::bindModel() {
     connect(m_model, &application::WorkbenchModel::dataChanged, this,
             &ModelPanelPresenter::refresh);
+    if (m_panel == PanelId::KeyPointSelect) {
+        connect(m_model, &application::WorkbenchModel::keyPointShapeChanged, this,
+                &ModelPanelPresenter::publishPointMarkerControls);
+        connect(m_model, &application::WorkbenchModel::displayedPointOrientationsChanged, this,
+                [this] {
+                    if (m_model->keyPointShape() == KeyPointShape::Cube)
+                        publishDisplayedPoints();
+                });
+        publishPointMarkerControls();
+    }
 }
 void ModelPanelPresenter::initialize() {
     if (m_panel == PanelId::ModelPanel)
@@ -211,7 +224,32 @@ bool ModelPanelPresenter::markerAction(const QString &action, const QVariantMap 
                 return success;
             }
             point.label = text(fields, "edit_DisplayLabel");
+            const auto points = view.displayedPoints();
+            const auto previous = std::find_if(points.cbegin(), points.cend(),
+                                               [&point](const DisplayedPointDefinition &existing) {
+                                                   return existing.pointId == point.pointId;
+                                               });
+            if (view.keyPointShape() == KeyPointShape::Cube) {
+                point.cubeSideLengthMm = fields.value("spin_PointCubeSide").toDouble();
+                point.imuAddress = fields.value("cbox_PointImu").toMap().value("data").toUInt();
+                if (previous != points.cend() && previous->imuAddress == point.imuAddress)
+                    point.orientation = previous->orientation;
+            } else if (previous != points.cend()) {
+                point.cubeSideLengthMm = previous->cubeSideLengthMm;
+                point.imuAddress = previous->imuAddress;
+                point.orientation = previous->orientation;
+            }
             success = view.upsertDisplayedPoint(point);
+        } else if (action == "pbtn_BindSelectedPointImu") {
+            const auto ids = fields.value("tablew_PointPara.selectedIds").toList();
+            if (view.keyPointShape() != KeyPointShape::Cube || ids.size() != 1) {
+                message = tr("请在方块模式下选择一条显示点记录");
+                return false;
+            }
+            const auto address = fields.value("cbox_PointImu").toMap().value("data").toUInt();
+            success = view.setDisplayedPointImuAddress(vtkIdType(ids.first().toLongLong()), address);
+            message = success ? tr("已更新所选显示点的姿态来源") : tr("无法更新所选显示点的姿态来源");
+            return success;
         } else if (action == "pbtn_DeletePoint") {
             const auto ids = fields.value("tablew_PointPara.selectedIds").toList();
             if (ids.isEmpty()) {
@@ -280,28 +318,57 @@ void ModelPanelPresenter::publishDisplayedPoints() {
     QVariantList rows;
     const auto points = m_model->displayedPoints();
     const auto infos = m_model->displayedPointInfos();
+    const bool cube = m_model->keyPointShape() == KeyPointShape::Cube;
+    const bool directSurface =
+        m_model->state().reconstructionMethod == Calculation::ReconstructionMethod::ImuBSplineSurface;
+    const bool showSurfacePositions = !m_originalKeyCoordinates && directSurface;
+    const bool hasSurface = showSurfacePositions && bool(m_model->displayedResult());
     for (int i = 0; i < points.size(); ++i) {
         const auto &xyz =
-            m_originalKeyCoordinates ? infos[i].originalPositionMm : infos[i].displacementMm;
-        rows.append(QVariant(
-            QVariantList{qlonglong(points[i].pointId), QString::number(xyz[0], 'f', 2),
-                         QString::number(xyz[1], 'f', 2), QString::number(xyz[2], 'f', 2),
-                         points[i].source == DisplayedPointSource::External ? tr("模型外固定点")
-                                                                            : tr("模型关键点")}));
+            m_originalKeyCoordinates ? infos[i].originalPositionMm
+                : showSurfacePositions ? infos[i].displayPositionMm : infos[i].displacementMm;
+        const bool external = points[i].source == DisplayedPointSource::External;
+        QVariantList row{qlonglong(points[i].pointId)};
+        for (double value : xyz)
+            row.append(!showSurfacePositions || hasSurface || external
+                           ? QString::number(value, 'f', 2) : QStringLiteral("--"));
+        row.append(external ? tr("模型外固定点") : tr("模型关键点"));
+        if (cube) {
+            const auto &point = points[i];
+            const auto pose = point.orientation.toEulerDegrees();
+            row.append(point.imuAddress ? QStringLiteral("0x%1").arg(point.imuAddress, 2, 16, QLatin1Char('0'))
+                                        : QStringLiteral("—"));
+            row.append(QStringLiteral("%1 / %2 / %3").arg(pose[0], 0, 'f', 1)
+                           .arg(pose[1], 0, 'f', 1).arg(pose[2], 0, 'f', 1));
+        }
+        rows.append(QVariant(row));
     }
-    const QStringList headers =
+    QStringList headers =
         m_originalKeyCoordinates ? QStringList{"ID", "X0 (mm)", "Y0 (mm)", "Z0 (mm)", tr("来源")}
-                                 : QStringList{"ID", "dX (mm)", "dY (mm)", "dZ (mm)", tr("来源")};
+            : showSurfacePositions ? QStringList{"ID", "X (mm)", "Y (mm)", "Z (mm)", tr("来源")}
+                                   : QStringList{"ID", "dX (mm)", "dY (mm)", "dZ (mm)", tr("来源")};
+    if (cube)
+        headers << tr("IMU") << tr("Roll / Pitch / Yaw (°)");
     presentOwn(PanelId::KeyPointSelect,
                {{"tablew_PointPara", QVariantMap{{"headers", headers}, {"rows", rows}}},
+                {"radioButton", directSurface ? tr("显示曲面坐标") : tr("显示形变量")},
                 {"lab_NumDisplayed", QString::number(points.size())},
                 {"radioButton_3", m_model->displayedPointsVisible()}});
 }
+void ModelPanelPresenter::publishPointMarkerControls() {
+    const bool cube = m_model->keyPointShape() == KeyPointShape::Cube;
+    presentOwn(PanelId::KeyPointSelect,
+               {{"groupBox_PointCube.enabled", cube}, {"groupBox_PointCube.visible", cube}});
+    publishDisplayedPoints();
+}
+
 void ModelPanelPresenter::publishScalar() {
     const auto settings = m_model->scalarColorSettings();
-    const bool manual = settings.rangeMode == ColorRangeMode::Manual &&
+    const bool displacement =
+        m_model->state().reconstructionMethod != Calculation::ReconstructionMethod::ImuBSplineSurface;
+    const bool manual = displacement && settings.rangeMode == ColorRangeMode::Manual &&
                         settings.mappingMode == ScalarMappingMode::Physical;
-    presentScalar(
+    QVariantMap fields
         {{"cbox_ScalarSelect", QVariantMap{{"index", int(settings.field)}}},
          {"cbox_ScalarValue",
           QVariantMap{{"index", settings.valueMode == ScalarValueMode::Signed ? 0 : 1}}},
@@ -311,7 +378,16 @@ void ModelPanelPresenter::publishScalar() {
          {"le_MapRangeMin", QString::number(settings.minimum, 'g', 10)},
          {"le_MapRangeMax", QString::number(settings.maximum, 'g', 10)},
          {"le_MapRangeMin.enabled", manual},
-         {"le_MapRangeMax.enabled", manual}});
+         {"le_MapRangeMax.enabled", manual},
+         {"label_RangeMin.enabled", manual},
+         {"label_RangeSep.enabled", manual},
+         {"label_SurfaceDisplayMode.visible", !displacement}};
+    for (const auto &control : {"label_5", "cbox_ScalarSelect", "pbtn_ScalarSet", "pbtn_ScalarClear",
+                                "pbtn_Normalize", "label_ValueMode", "cbox_ScalarValue",
+                                "label_RangeMode", "cbox_RangeMode", "label_DeformationScale",
+                                "spin_DeformationScale"})
+        fields[QString::fromLatin1(control) + ".enabled"] = displacement;
+    presentScalar(fields);
 }
 
 } // namespace classic

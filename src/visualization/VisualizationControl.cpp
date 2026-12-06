@@ -30,6 +30,9 @@ VisualizationControl::VisualizationControl(QObject *parent, vtkRenderWindow *ren
       m_interactorStyle(vtkSmartPointer<ModelInteractorStyle>::New()),
       m_scene(new SceneEnvironment) {
     qRegisterMetaType<ScalarColorSettings>("fosd::visualization::ScalarColorSettings");
+    qRegisterMetaType<KeyPointShape>("fosd::visualization::KeyPointShape");
+    qRegisterMetaType<KeyPointOrientation>("fosd::visualization::KeyPointOrientation");
+    qRegisterMetaType<KeyPointAxesSettings>("fosd::visualization::KeyPointAxesSettings");
     // 子模块初始化
     m_picker->setRenderer(m_renderer.GetPointer());
     m_keyPoints->setRenderer(m_renderer.GetPointer());
@@ -262,17 +265,20 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
         result->revision <= m_lastResultRevision)
         return;
 
-    if (result->displacementMap.size() != originalModel()->size()) {
+    const bool direct = result->geometrySource == core::GeometrySource::SurfacePositions;
+    const auto &coordinates = direct ? result->deformedModel : result->displacementMap;
+    if (coordinates.size() != originalModel()->size()) {
         emit errorOccurred(QStringLiteral("Result point count does not match the model"));
         return;
     }
 
     for (auto point = originalModel()->constBegin(); point != originalModel()->constEnd();
          ++point) {
-        const auto delta = result->displacementMap.value(point.key());
-        if (delta.size() != 3 || !std::isfinite(delta[0]) || !std::isfinite(delta[1]) ||
-            !std::isfinite(delta[2])) {
-            emit errorOccurred(QStringLiteral("Invalid model displacement"));
+        const auto xyz = coordinates.value(point.key());
+        if (xyz.size() != 3 || !std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) ||
+            !std::isfinite(xyz[2])) {
+            emit errorOccurred(direct ? QStringLiteral("Invalid reconstructed model position")
+                                      : QStringLiteral("Invalid model displacement"));
             return;
         }
     }
@@ -430,7 +436,9 @@ void VisualizationControl::updateScalarColors() {
     if (!mesh || !mapper)
         return;
     const auto settings = m_colors->settings();
-    if (!settings.enabled || (settings.field != ScalarField::Custom && !m_colorResult) ||
+    const bool hasDisplacements = m_colorResult &&
+        m_colorResult->geometrySource == core::GeometrySource::Displacement;
+    if (!settings.enabled || (settings.field != ScalarField::Custom && !hasDisplacements) ||
         (settings.field == ScalarField::Custom && m_customField.id.isEmpty())) {
         m_colors->clear(mesh, mapper);
         return;
@@ -475,6 +483,65 @@ bool VisualizationControl::setDisplayedPoints(const QVector<DisplayedPointDefini
 
 QVector<DisplayedPointDefinition> VisualizationControl::displayedPoints() const {
     return m_keyPoints->displayedPoints();
+}
+
+bool VisualizationControl::setKeyPointShape(KeyPointShape shape) {
+    if (shape == m_keyPoints->shape())
+        return true;
+    QString error;
+    if (!m_keyPoints->setShape(shape, &error)) {
+        emit errorOccurred(error);
+        return false;
+    }
+    emit keyPointShapeChanged(shape);
+    if (m_renderWindow)
+        m_renderWindow->Render();
+    return true;
+}
+
+KeyPointShape VisualizationControl::keyPointShape() const {
+    return m_keyPoints->shape();
+}
+
+bool VisualizationControl::setKeyPointAxesSettings(const KeyPointAxesSettings &settings) {
+    QString error;
+    if (!m_keyPoints->setAxesSettings(settings, &error)) {
+        emit errorOccurred(error);
+        return false;
+    }
+    emit keyPointAxesSettingsChanged(settings);
+    if (m_renderWindow)
+        m_renderWindow->Render();
+    return true;
+}
+
+KeyPointAxesSettings VisualizationControl::keyPointAxesSettings() const {
+    return m_keyPoints->axesSettings();
+}
+
+bool VisualizationControl::setDisplayedPointOrientation(vtkIdType id,
+                                                         const KeyPointOrientation &orientation) {
+    QString error;
+    if (!m_keyPoints->setDisplayedPointOrientation(id, orientation, &error)) {
+        emit errorOccurred(error);
+        return false;
+    }
+    emit displayedPointsUpdated();
+    if (m_renderWindow)
+        m_renderWindow->Render();
+    return true;
+}
+
+void VisualizationControl::updateDisplayedPointOrientations(
+    const QHash<vtkIdType, KeyPointOrientation> &orientations) {
+    bool changed = false;
+    for (auto it = orientations.cbegin(); it != orientations.cend(); ++it)
+        changed |= m_keyPoints->setDisplayedPointOrientation(it.key(), it.value());
+    if (!changed)
+        return;
+    emit displayedPointOrientationsUpdated();
+    if (m_renderWindow && keyPointShape() == KeyPointShape::Cube)
+        m_renderWindow->Render();
 }
 
 QVector<PickedPointInfo> VisualizationControl::displayedPointInfos() const {

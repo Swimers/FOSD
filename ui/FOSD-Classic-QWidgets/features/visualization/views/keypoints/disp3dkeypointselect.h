@@ -23,6 +23,7 @@ public:
     void showStatus(const QString &message) override;
 
 private:
+    void updateImuBindingAvailability();
     std::unique_ptr<Ui::disp3dkeypointselect> m_ui;
     FormBinding *m_binding = nullptr;
 };

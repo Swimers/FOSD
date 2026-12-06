@@ -3,6 +3,7 @@
 #include "VisualizationTypes.h"
 #include "core/Datamodel/CalculationRepository.h"
 
+#include <QHash>
 #include <QObject>
 #include <memory>
 
@@ -43,6 +44,7 @@ public:
     std::array<double, 3> modelColor() const { return m_modelColor; }
 
     void setResultRepository(core::CalculationRepositoryPtr repository);
+    core::CalculationResultPtr displayedResult() const { return m_colorResult; }
     void applyResult(const core::CalculationResultPtr &result);
     void setExpectedModelRevision(quint64 revision);
     void setDeformationScale(double scale);
@@ -65,6 +67,14 @@ public:
     QVector<KeyPointDefinition> keyPoints() const;
     bool setDisplayedPoints(const QVector<DisplayedPointDefinition> &points);
     QVector<DisplayedPointDefinition> displayedPoints() const;
+    // GUI-thread APIs for displayed marker geometry and per-point attitude updates.
+    bool setKeyPointShape(KeyPointShape shape);
+    KeyPointShape keyPointShape() const;
+    bool setKeyPointAxesSettings(const KeyPointAxesSettings &settings);
+    KeyPointAxesSettings keyPointAxesSettings() const;
+    // Apply to an existing displayed point. Pass a default orientation to clear rotation.
+    bool setDisplayedPointOrientation(vtkIdType id, const KeyPointOrientation &orientation);
+    void updateDisplayedPointOrientations(const QHash<vtkIdType, KeyPointOrientation> &orientations);
     QVector<PickedPointInfo> displayedPointInfos() const;
     void showDisplayedPoints(bool visible);
     bool displayedPointsVisible() const;
@@ -110,6 +120,9 @@ signals:
     void keyPointsChanged();
     void displayedPointsChanged();
     void displayedPointsUpdated();
+    void displayedPointOrientationsUpdated();
+    void keyPointShapeChanged(fosd::visualization::KeyPointShape shape);
+    void keyPointAxesSettingsChanged(const fosd::visualization::KeyPointAxesSettings &settings);
     void errorOccurred(const QString &message);
     void scalarColorSettingsChanged(const fosd::visualization::ScalarColorSettings &settings);
 
