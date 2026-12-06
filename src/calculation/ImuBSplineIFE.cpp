@@ -178,7 +178,8 @@ struct ImuBSplineIFE::SurfaceSolver {
             !std::isfinite(settings.spacingXMm) || settings.spacingXMm <= 0.0 ||
             !std::isfinite(settings.spacingYMm) || settings.spacingYMm <= 0.0 ||
             !std::isfinite(settings.lambda) || settings.lambda < 0.0 ||
-            !(settings.minimumAbsNz > 0.0 && settings.minimumAbsNz <= 1.0))
+            !(settings.minimumAbsNz > 0.0 && settings.minimumAbsNz <= 1.0) ||
+            !settings.mountingOrder.isValid())
             return;
         int enabled = 0;
         for (double weight : settings.weights) {
@@ -199,6 +200,8 @@ struct ImuBSplineIFE::SurfaceSolver {
         addFairing(baseMatrix, settings.lambda);
         auto regularMatrix = baseMatrix;
         for (int index = 0; index < core::ImuCount; ++index) {
+            quaternionOffset[index] = QuaternionSize *
+                (settings.mountingOrder.sensorAddresses[index] - core::ImuFirstAddress);
             const int i = index % SamplesX, j = index / SamplesX;
             const auto u = quadraticBasis(0.5 + i % 2);
             const auto v = quadraticBasis(0.5 + j % 2);
@@ -223,7 +226,7 @@ struct ImuBSplineIFE::SurfaceSolver {
             if (weight == 0.0)
                 continue;
             auto &n = normals[index];
-            if (!normalFromQuaternion(measurements.data() + index * QuaternionSize, n))
+            if (!normalFromQuaternion(measurements.data() + quaternionOffset[index], n))
                 return {};
             if (n[2] < settings.minimumAbsNz) {
                 allRegular = false;
@@ -262,6 +265,7 @@ struct ImuBSplineIFE::SurfaceSolver {
     const Settings settings;
     bool valid = false;
     SystemMatrix baseMatrix{};
+    std::array<int, core::ImuCount> quaternionOffset{};
     std::array<Row, core::ImuCount> slopeU{}, slopeV{};
     Factorization regular;
 };

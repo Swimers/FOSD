@@ -20,14 +20,13 @@
 
 公共类型位于 `src/core/Datamodel/ModelData.h`：
 
-- `ModelData::rawPointMap`：`QMap<vtkIdType, QVector<double>>`，点 ID 对应 `{x,y,z}`，单位毫米。ID 可以稀疏，不按连续下标访问。
-- `CalculationResult::displacementMap`：同一组点 ID 的 `{dx,dy,dz}`，单位毫米。
-- `CalculationResult::deformedModel.rawPointMap`：原坐标加本次位移。每次从原模型计算，避免逐帧累计变形。
+- `ModelData` 是 `PointMap` 的别名，毫米坐标 `{x,y,z}` 以点 ID 为键，解算侧允许稀疏 ID。
+- `CalculationResult::geometrySource` 指定几何输出语义。默认 `Displacement` 提供毫米位移 `displacementMap`，`deformedModel` 为原坐标加本次未放大的位移。`SurfacePositions` 直接在 `deformedModel` 提供毫米顶点坐标，`displacementMap` 为空。
 - `nodeDofs`：算法内部数据，仅供诊断；控制层不解释其维度、排列或内容，不以它作为模型输出的验收依据。
 - `strains`：校准并选择、重排后，实际送入 IFE 的应变数组。
 - `sourceFrame`：本次使用的完整输入快照；`modelRevision`、`configurationRevision` 标识所用配置。
 
-`ModelData` 默认构造时 `rawPointMap` 是空表，不会从 VTK、文件或计算参数自动获取点。当前主程序只创建控制器，还未接入实际模型导入器；测试通过构造坐标表提供模型。
+Classic 通过 STL 导入生成点表和三角面拓扑。回放和单元测试也可直接构造 `ModelData` 并提交给解算器。
 
 导入或编辑模块生成 `core::PointMap` 后，调用 `CalculationControl::setRawPointMap()`。该公开槽可直接调用，也可以从导入线程通过 `Qt::QueuedConnection` 连接。已有 `setModel(const ModelData &)` 继续可用。
 
@@ -52,7 +51,7 @@ const auto repository = calculation.dataModel();
 // 在显示刷新或业务线程中调用：
 const auto result = repository->latest();
 if (result) {
-    const auto &points = result->deformedModel.rawPointMap;
+    const auto &points = result->deformedModel;
     // 根据 points 更新显示模型；保留 result，不能仅保存局部引用。
 }
 ```
@@ -64,6 +63,32 @@ if (result) {
 也可将 `CalculationControl::resultReady(const CalculationResultPtr &)` 通过队列连接交给接收线程处理。需保存异步任务时复制 shared_ptr。仅使用数据模型的模块链接 `fosd_core`；使用控制器则链接 `fosd_calculation`。
 
 仓库用读写锁保护最新指针和修订号；发布对象实际构造为 const，消费者不得保留可写别名或移除 const。旧结果及仓库句柄可存活到控制器销毁之后。一个点失败时整帧不发布，保留上次成功结果。
+
+## IMU 直接曲面与相对位移
+
+`ImuBSplineIFE.cpp/.h` 实现 `IFrameIFE`，负责参考面与位移解算，按点输出以米为单位的位移。`ImuBSplineSurface.cpp/.h` 独立实现直接曲面的双二次 B 样条拟合、求值和坐标域校验。其 `fit()` 读取完整 IMU 帧并得到毫米制的控制点高度，`heightMm()` 根据模型 XY 输出当前曲面的 Z。直接曲面由 `CalculationWorker` 发布到现有计算结果仓库，`IFrameIFE` 基类接口无需调整。
+
+| 模式 | 启动条件和输出 |
+| --- | --- |
+| `ImuBSpline` / `IMU.BSpline` | 用 `setImuReference()` 建立参考面，输出当前高度与参考高度之差，再由渲染层叠加到 STL 原坐标。 |
+| `ImuBSplineSurface` / `IMU.BSpline.Surface` | `selectReconstructionMethod()` 选择模式后，从当前完整 IMU 帧求得曲面，以模型 XY 为采样位置，发布 `(x, y, z_t)`。参考帧及 STL 原高度均不参与曲面求值。 |
+
+Classic 的「三维变形场 → 解算方法 → IMU · B 样条直接曲面」复用已导入的 STL 点 ID 和拓扑。顶点 XY 需位于 X 50–850 mm、Y 110–510 mm。VTK 校验坐标映射后直接更新显示顶点，采用实际坐标比例。信息面板和选点控件按已显示的帧读取 Z 范围及曲面坐标。位移着色、变形倍率和 `point_displacement` 录制用于位移模式，原始 IMU 四元数可照常录制。
+
+直接曲面以重构域左下角 `(50, 110) mm` 为零高度。法向约束确定的是曲面坡度；整个曲面的物理 Z 平移需要额外的高度测量或已知固定点。
+
+### IMU 安装顺序标定
+
+`ImuMountingOrder::sensorAddresses` 按安装位置存放总线地址。第 1–4 个位置对应 Y=210 mm，第 5–8 个对应 Y=410 mm，每行依次对应 X=150、350、550、750 mm。默认按地址递增。下面的运行配置示例交换了低 Y 行的前两只 IMU。
+
+```ini
+[calculation.imu]
+sensorAddresses=81, 80, 82, 83, 84, 85, 86, 87
+```
+
+在 `config/parameters.ini` 或 `FOSD_CONFIG_FILE` 指定的文件中设置后，重启应用即可加载。后端也可用 `CalculationControl::setImuMountingOrder(order)` 异步提交，成功保存后发出 `imuMountingOrderAccepted(revision, changed)`。地址 `80`–`87` 必须各出现一次，校验或保存失败时通过 `errorOccurred` 报告 `imuMountingOrder`。
+
+两种 IMU 解算使用同一安装顺序，采集页和原始录制保留设备的总线地址。运行中换序会清除当前 IMU 结果和旧参考面。直接曲面可用新顺序重新计算，相对位移需采集新的参考帧。重复提交同一顺序会保留当前参考面和计算版本。
 
 ## 标定输入与算法调用
 

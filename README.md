@@ -1,7 +1,7 @@
 
 # FOSD 光纤传感解调仪上位机
 
-FOSD（Fiber Optic Sensing Demodulator）支持两种三维变形场解算方法。**FBG · IFE** 使用光纤解调仪的波长数据进行应变标定和位移解算。**IMU · B 样条**使用八路 IMU 四元数重构薄膜的相对高度变化。两种方法共用 STL 模型导入、VTK 三维显示和位移存储。
+FOSD（Fiber Optic Sensing Demodulator）的三维变形场支持 **FBG · IFE**、**IMU · B 样条位移**和 **IMU · B 样条直接曲面**。FBG 使用解调仪的波长数据解算位移。两种 IMU 模式使用八路四元数，分别输出相对高度变化和带固定零高基准的曲面。三个选项共用 STL 模型导入和 VTK 三维显示。
 
 当前重构版本为 **V3.0.0**，主要应用入口是 **FOSD-Classic-QWidgets**。项目采用 C++11、Qt 5.12.2、VTK 8.2 和 CMake，当前构建预设面向 Windows x64 / MSVC 2017。
 
@@ -41,7 +41,7 @@ flowchart LR
     Imu[八路 IMU] --> Poller[Modbus RTU 四元数轮询]
     Protocol --> WaveFrames[只读波长快照]
     Poller --> ImuFrames[只读 IMU 快照]
-    WaveFrames --> Calculation[calculation：FBG · IFE / IMU · B 样条]
+    WaveFrames --> Calculation[calculation：FBG · IFE / IMU · B 样条位移 / IMU · B 样条直接曲面]
     ImuFrames --> Calculation
     Calculation --> Results[CalculationRepository：只读解算结果]
     Protocol --> Storage[storage：CSV / SQLite]
@@ -160,10 +160,14 @@ cmake --build --preset fosd-widgets-release --target MPWavelengthSimulator
 ## IMU · B 样条重构
 
 1. 在 **IMU 采集**页选择串口和与设备一致的波特率，点击 **开始采集**。上位机按 Modbus RTU 地址 `0x50`–`0x57` 顺序读取 `[w, x, y, z]` 四元数。八只设备均有效返回后发布一轮完整数据，可在姿态表中检查状态和接收时间。
-2. 让薄膜保持初始形状并静止。在 **三维变形场**的 **解算方法**中选择 **IMU · B 样条**，再导入与初始形状一致的本地 STL。导入有效模型后，上位机会用最新完整轮询帧建立参考，尚未收到完整帧时会等待采集。也可使用 **采集 IMU 参考帧**手动设置或更新参考。
-3. 确认状态显示 **IMU 参考帧已设置**，点击三维页工具栏的 **Start** 查看变形。IMU 串口断开会使参考帧失效，重连后需重新建立参考。原始四元数可在 **IMU 采集 → 数据保存**中写入 CSV 或 SQLite。
+2. 在 **三维变形场 → 解算方法**中选择 **IMU · B 样条位移**。让薄膜保持初始形状并静止，再导入与初始形状一致的本地 STL。导入有效模型后，上位机会在收到完整轮询帧时建立参考。也可使用 **采集 IMU 参考帧**手动更新参考。确认参考帧已设置后，点击 **开始显示**。IMU 串口断开后需重新建立参考。
+3. 选择 **IMU · B 样条直接曲面**时，导入重构域内的 STL 并收到完整 IMU 帧后即可点击 **开始显示**。该模式以重构域左下角为零高，按 1:1 显示曲面。信息面板显示曲面高度范围，选点可查看曲面坐标。位移着色与变形倍率控件在此模式下停用。
 
-STL 顶点坐标按毫米解释，并与 IMU 安装坐标系对齐。当前重构域为 **X 50–850 mm、Y 110–510 mm**，网格顶点须全部位于该范围内。例如，初始状态为平整薄膜时，可使用这一范围内 **800 × 400 mm、Z = 0** 的平面网格。八个测点按 4×2 排列，两行的 Y 为 210、410 mm，每行的 X 为 150、350、550、750 mm，设备地址从下方一行自左向右递增。
+原始四元数可在 **IMU 采集 → 数据保存**中写入 CSV 或 SQLite。
+
+STL 顶点坐标按毫米解释，并与 IMU 安装坐标系对齐。当前重构域为 **X 50–850 mm、Y 110–510 mm**，网格顶点须全部位于该范围内。例如，初始状态为平整薄膜时，可使用这一范围内 **800 × 400 mm、Z = 0** 的平面网格。八个测点按 4×2 排列，两行的 Y 为 210、410 mm，每行的 X 为 150、350、550、750 mm。
+
+换装传感器后，在 **IMU 采集 → IMU 安装顺序标定** 中，按 X、Y 坐标为每个安装位置选择实际的 Modbus 地址（`0x50`–`0x57`），每个地址使用一次。点击 **保存并应用** 后，重构会立即使用新映射，并写入本地 `config/parameters.ini` 的 `[calculation.imu]` 节。**恢复默认顺序** 会填回按地址递增的排列，仍需点击 **保存并应用**。相对位移和直接曲面共用映射，换序后请重新采集相对位移参考帧。 [安装顺序配置示例](doc/Architectural/calculation-integration.md#imu-安装顺序标定)
 
 B 样条由四元数估计测点法向，在固定的 X/Y 网格上拟合高度场，并将当前曲面与参考曲面的高度差 `Δz = z_t − z_0` 叠加到 STL 原高度。输出为模型坐标系的相对 Z 位移。 [C++ 求解器](src/calculation/ImuBSplineIFE.cpp) · [MATLAB 参考实现](doc/IMU/reconstruct_bspline_paper_from_normals.m)
 

@@ -1,12 +1,14 @@
 #include "ImuAcquisitionView.h"
-#include "core/Datamodel/ImuFrame.h"
 #include <QComboBox>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSerialPortInfo>
+#include <QSet>
+#include <QSignalBlocker>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QtMath>
@@ -16,6 +18,19 @@ namespace fosd {
 namespace ui {
 namespace classic {
 namespace {
+constexpr int MountingColumns = 4;
+constexpr int MountingRows = 2;
+constexpr int MountingX[MountingColumns] = {150, 350, 550, 750};
+constexpr int MountingY[MountingRows] = {210, 410};
+static_assert(MountingColumns * MountingRows == core::ImuCount, "Expected a 4 by 2 mounting grid");
+
+ImuAcquisitionView::MountingOrder defaultMountingOrder() {
+    ImuAcquisitionView::MountingOrder order{};
+    for (int i = 0; i < core::ImuCount; ++i)
+        order[i] = core::ImuFirstAddress + i;
+    return order;
+}
+
 // ZYX yaw-pitch-roll decomposition of a normalized [w, x, y, z] quaternion.
 std::array<double, 3> eulerDegrees(const std::array<double, 4> &q) {
     const double norm = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
@@ -39,6 +54,9 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
       m_stop(new QPushButton(tr("停止采集"), this)), m_status(new QLabel(this)),
       m_recordingButton(new QPushButton(this)), m_recordingPath(new QLineEdit(this)),
       m_recordingStatus(new QLabel(this)),
+      m_resetMountingOrder(new QPushButton(tr("恢复默认顺序"), this)),
+      m_saveMountingOrder(new QPushButton(tr("保存并应用"), this)),
+      m_mountingStatus(new QLabel(this)),
       m_table(new QTableWidget(core::ImuCount, ColumnCount, this)) {
     setObjectName(QStringLiteral("page_ImuAcquisition"));
     setProperty("fosdPanelRoot", true);
@@ -69,6 +87,45 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     connectionLayout->addLayout(controls);
     connectionLayout->addWidget(m_status);
     layout->addWidget(connection);
+
+    auto *mounting = new QGroupBox(tr("IMU 安装顺序标定"), this);
+    auto *mountingLayout = new QVBoxLayout(mounting);
+    auto *mountingGrid = new QGridLayout;
+    for (int column = 0; column < MountingColumns; ++column) {
+        auto *label = new QLabel(tr("X %1 mm").arg(MountingX[column]), mounting);
+        mountingGrid->addWidget(label, 0, column + 1, Qt::AlignHCenter);
+        mountingGrid->setColumnStretch(column + 1, 1);
+    }
+    for (int row = 0; row < MountingRows; ++row) {
+        // Show high Y above low Y. The solver takes the low-Y row first.
+        const int gridRow = MountingRows - row;
+        mountingGrid->addWidget(new QLabel(tr("Y %1 mm").arg(MountingY[row]), mounting), gridRow, 0);
+        for (int column = 0; column < MountingColumns; ++column) {
+            const int position = row * MountingColumns + column;
+            auto *address = new QComboBox(mounting);
+            address->setObjectName(QStringLiteral("combo_ImuMounting%1").arg(position + 1));
+            address->setAccessibleName(tr("X %1 mm，Y %2 mm 的设备地址")
+                                           .arg(MountingX[column]).arg(MountingY[row]));
+            for (int device = core::ImuFirstAddress; device <= core::ImuLastAddress; ++device)
+                address->addItem(QStringLiteral("0x%1").arg(device, 2, 16, QLatin1Char('0')), device);
+            m_mountingAddresses[position] = address;
+            mountingGrid->addWidget(address, gridRow, column + 1);
+            connect(address, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                    [this] { updateMountingOrderControls(); });
+        }
+    }
+    mountingLayout->addLayout(mountingGrid);
+    auto *mountingControls = new QHBoxLayout;
+    m_mountingStatus->setObjectName(QStringLiteral("label_ImuMountingStatus"));
+    m_mountingStatus->setTextFormat(Qt::PlainText);
+    m_mountingStatus->setWordWrap(true);
+    m_resetMountingOrder->setObjectName(QStringLiteral("pbtn_ImuMountingReset"));
+    m_saveMountingOrder->setObjectName(QStringLiteral("pbtn_ImuMountingApply"));
+    mountingControls->addWidget(m_mountingStatus, 1);
+    mountingControls->addWidget(m_resetMountingOrder);
+    mountingControls->addWidget(m_saveMountingOrder);
+    mountingLayout->addLayout(mountingControls);
+    layout->addWidget(mounting);
 
     auto *recording = new QGroupBox(tr("数据保存"), this);
     auto *recordingLayout = new QVBoxLayout(recording);
@@ -124,9 +181,84 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     });
     connect(m_recordingButton, &QPushButton::clicked, this,
             [this] { emit recordingRequested(!m_recording); });
+    connect(m_resetMountingOrder, &QPushButton::clicked, this, [this] {
+        setMountingOrderDraft(defaultMountingOrder());
+        updateMountingOrderControls();
+    });
+    connect(m_saveMountingOrder, &QPushButton::clicked, this, [this] {
+        m_mountingOrderState = MountingOrderState::Saving;
+        updateMountingOrderControls();
+        emit mountingOrderRequested(mountingOrderDraft());
+    });
+    setMountingOrderDraft(defaultMountingOrder());
+    updateMountingOrderControls();
     setRecordingState(false, false, {}, {});
     m_status->setText(tr("未采集"));
     refreshPorts();
+}
+
+ImuAcquisitionView::MountingOrder ImuAcquisitionView::mountingOrderDraft() const {
+    MountingOrder order{};
+    for (int i = 0; i < core::ImuCount; ++i)
+        order[i] = m_mountingAddresses[i]->currentData().toInt();
+    return order;
+}
+
+void ImuAcquisitionView::setMountingOrderDraft(const MountingOrder &order) {
+    for (int i = 0; i < core::ImuCount; ++i) {
+        auto *combo = m_mountingAddresses[i];
+        const QSignalBlocker blocker(combo);
+        combo->setCurrentIndex(combo->findData(order[i]));
+    }
+}
+
+void ImuAcquisitionView::updateMountingOrderControls(const QString &message) {
+    const auto draft = mountingOrderDraft();
+    QSet<int> addresses;
+    for (const int address : draft)
+        addresses.insert(address);
+    const bool unique = addresses.size() == core::ImuCount;
+    const bool editing = m_mountingOrderState == MountingOrderState::Editing;
+    const bool changed = draft != m_appliedMountingOrder;
+    for (auto *combo : m_mountingAddresses)
+        combo->setEnabled(editing);
+    m_resetMountingOrder->setEnabled(editing && draft != defaultMountingOrder());
+    m_saveMountingOrder->setEnabled(editing && unique && changed);
+
+    if (!message.isEmpty())
+        m_mountingStatus->setText(message);
+    else if (m_mountingOrderState == MountingOrderState::Loading)
+        m_mountingStatus->setText(tr("正在加载安装顺序…"));
+    else if (m_mountingOrderState == MountingOrderState::Saving)
+        m_mountingStatus->setText(tr("正在保存安装顺序…"));
+    else if (!unique)
+        m_mountingStatus->setText(tr("每个设备地址只能使用一次。"));
+    else if (changed)
+        m_mountingStatus->setText(tr("安装顺序有待应用的修改。"));
+    else
+        m_mountingStatus->setText(tr("当前设置已应用。"));
+}
+
+void ImuAcquisitionView::setMountingOrder(const MountingOrder &order) {
+    m_appliedMountingOrder = order;
+    setMountingOrderDraft(order);
+    if (m_mountingOrderState == MountingOrderState::Loading)
+        m_mountingOrderState = MountingOrderState::Editing;
+    updateMountingOrderControls();
+}
+
+void ImuAcquisitionView::mountingOrderAccepted(bool changed) {
+    m_mountingOrderState = MountingOrderState::Editing;
+    updateMountingOrderControls(changed
+        ? tr("安装顺序已保存。相对位移模式需重新采集 IMU 参考帧。")
+        : tr("安装顺序已保存。"));
+}
+
+void ImuAcquisitionView::showMountingOrderError(const QString &message) {
+    const bool loading = m_mountingOrderState == MountingOrderState::Loading;
+    m_mountingOrderState = MountingOrderState::Editing;
+    updateMountingOrderControls(loading ? tr("加载安装顺序失败：%1").arg(message)
+                                       : tr("保存安装顺序失败：%1").arg(message));
 }
 
 void ImuAcquisitionView::setRecordingState(bool recording, bool pending, const QString &path,

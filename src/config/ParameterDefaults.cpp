@@ -17,6 +17,7 @@ ConfigData defaultCoreParameters() {
     defaults["communication.udp"] = parameterSection(communication::UdpConfig());
     defaults["communication.tcp"] = parameterSection(communication::TcpConfig());
     defaults["calculation"] = parameterSection(Calculation::CalculationConfiguration());
+    defaults["calculation.imu"] = parameterSection(Calculation::ImuMountingOrder());
     defaults["storage"] = parameterSection(storage::StorageConfiguration());
     defaults["visualization.scalar"] = parameterSection(visualization::ScalarColorSettings());
     defaults["visualization.axes"] = parameterSection(visualization::AxesSettings());
@@ -33,7 +34,7 @@ ConfigData defaultCoreParameters() {
 }
 
 bool validateCoreDefaults(const ConfigData &data, QString *error) {
-    if (data.size() != 15) {
+    if (data.size() != 16) {
         if (error)
             *error = "Invalid default section count";
         return false;
@@ -44,6 +45,7 @@ bool validateCoreDefaults(const ConfigData &data, QString *error) {
            validateDefaultSection<communication::UdpConfig>(data, error) &&
            validateDefaultSection<communication::TcpConfig>(data, error) &&
            validateDefaultSection<Calculation::CalculationConfiguration>(data, error) &&
+           validateDefaultSection<Calculation::ImuMountingOrder>(data, error) &&
            validateDefaultSection<storage::StorageConfiguration>(data, error) &&
            validateDefaultSection<visualization::ScalarColorSettings>(data, error) &&
            validateDefaultSection<visualization::AxesSettings>(data, error) &&

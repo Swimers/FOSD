@@ -11,6 +11,8 @@ using PointMap = QMap<PointId, QVector<double>>;
 using ModelData = PointMap;
 using ModelDataPtr = std::shared_ptr<const ModelData>;
 
+enum class GeometrySource { Displacement, SurfacePositions };
+
 struct CalculationResult {
     FrameSnapshotPtr sourceFrame;
     QString algorithmId;
@@ -21,8 +23,9 @@ struct CalculationResult {
     // Opaque algorithm intermediate data, retained for diagnostics only.
     // The orchestration layer does not interpret its layout or validate it.
     QVector<double> nodeDofs;
-    PointMap displacementMap; // {dx,dy,dz}, millimetres.
-    ModelData deformedModel;  // Original coordinates + displacement, millimetres.
+    PointMap displacementMap; // {dx,dy,dz}, millimetres. Empty for direct surfaces.
+    ModelData deformedModel;  // Final vertex coordinates in millimetres, before display scaling.
+    GeometrySource geometrySource = GeometrySource::Displacement;
 };
 using CalculationResultPtr = std::shared_ptr<const CalculationResult>;
 

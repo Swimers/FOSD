@@ -15,11 +15,13 @@
 #include <QUdpSocket>
 #include <QPushButton>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QTextDocument>
 #include <QTabWidget>
 #include <QCheckBox>
+#include <QRadioButton>
 #include <QLabel>
 #include <QFrame>
 #include <QWheelEvent>
@@ -89,7 +91,25 @@ private slots:
     auto *capture = page->findChild<QPushButton *>("pbtn_CaptureImuReference");
     auto *status = page->findChild<QLabel *>("label_ReconstructionStatus");
     auto *start = page->findChild<QAction *>("actionStart");
-    QVERIFY(methods && capture && status && start);
+    auto *pause = page->findChild<QAction *>("actionPause");
+    auto *stop = page->findChild<QAction *>("actionStop");
+    auto *reset = page->findChild<QAction *>("actionReset");
+    auto *pointStatus = page->findChild<QStatusBar *>("statusBar_SelectedPoint");
+    auto *modelPanel = w.panelWidget(PanelId::ModelPanel);
+    auto *scale = modelPanel->findChild<QDoubleSpinBox *>("spin_DeformationScale");
+    auto *scalar = modelPanel->findChild<QPushButton *>("pbtn_ScalarSet");
+    auto *scalarField = modelPanel->findChild<QComboBox *>("cbox_ScalarSelect");
+    auto *realScale = modelPanel->findChild<QLabel *>("label_SurfaceDisplayMode");
+    auto *info = w.panelWidget(PanelId::InfoPanel);
+    auto *metric = info->findChild<QLabel *>("lab_ResultMetric");
+    auto *metricValue = info->findChild<QLabel *>("lab_MaxDeformation");
+    auto *keyPoints = w.panelWidget(PanelId::KeyPointSelect);
+    auto *coordinates = keyPoints->findChild<QRadioButton *>("radioButton");
+    auto *pointTable = keyPoints->findChild<QTableWidget *>("tablew_PointPara");
+    QVERIFY(methods && capture && status && start && pause && stop && reset && pointStatus);
+    QVERIFY(scale && scalar && scalarField && realScale && metric && metricValue);
+    QVERIFY(coordinates && pointTable);
+    QCOMPARE(methods->count(), 3);
     QCOMPARE(methods->currentIndex(), 0);
     QVERIFY(capture->isHidden());
     QVERIFY(!capture->isEnabled());
@@ -169,6 +189,56 @@ private slots:
     QVERIFY(!model.state().imuReferenceReady && !model.result() && !capture->isEnabled());
     protocol.imuStateChanged(ConnectionState::Connected);
     QVERIFY(!capture->isEnabled());
+    scale->setValue(5.0);
+    QVERIFY(QMetaObject::invokeMethod(scale, "editingFinished"));
+    scalar->click();
+    QVERIFY(model.scalarColorSettings().enabled);
+    stop->trigger();
+    QTest::keyClick(methods, Qt::Key_End);
+    QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSplineSurface);
+    QVERIFY(!model.state().imuReferenceReady && capture->isHidden());
+    QVERIFY(!scale->isEnabled() && !scalar->isEnabled() && !scalarField->isEnabled());
+    QVERIFY(!realScale->isHidden() && !start->isEnabled());
+    QCOMPARE(metric->text(), QString::fromUtf8("曲面高度范围："));
+    QCOMPARE(metricValue->text(), QStringLiteral("--"));
+    QVERIFY(model.displayAllKeyPoints());
+    coordinates->click();
+    QCOMPARE(coordinates->text(), QString::fromUtf8("显示曲面坐标"));
+    QCOMPARE(pointTable->horizontalHeaderItem(3)->text(), QStringLiteral("Z (mm)"));
+    QCOMPARE(pointTable->item(0, 3)->text(), QStringLiteral("--"));
+    const auto firstSurface = imuRound(3, 0.15);
+    protocol.imuFrameReady(firstSurface);
+    QVERIFY(start->isEnabled());
+    start->trigger();
+    model.calculation().submitFrame(firstSurface);
+    QTRY_VERIFY(model.result());
+    QCOMPARE(model.result()->geometrySource, core::GeometrySource::SurfacePositions);
+    QCOMPARE(model.result()->algorithmId, QStringLiteral("IMU.BSpline.Surface"));
+    QVERIFY(model.result()->displacementMap.isEmpty());
+    QTRY_VERIFY(qAbs(model.visualization().selectPoint(0).displayPositionMm[2] - 30.0) < 1e-9);
+    QVERIFY(pointStatus->currentMessage().contains(QString::fromUtf8("曲面坐标")));
+    QTRY_COMPARE(metricValue->text(), QString::fromUtf8("30 至 60 mm"));
+    QCOMPARE(pointTable->item(0, 3)->text(), QStringLiteral("30.00"));
+
+    pause->trigger();
+    const auto nextSurface = imuRound(4, 0.2);
+    protocol.imuFrameReady(nextSurface);
+    model.calculation().submitFrame(nextSurface);
+    QTRY_VERIFY(model.result() && model.result()->sourceFrame == nextSurface);
+    QCOMPARE(metricValue->text(), QString::fromUtf8("30 至 60 mm"));
+    start->trigger();
+    QTRY_COMPARE(metricValue->text(), QString::fromUtf8("40 至 80 mm"));
+    reset->trigger();
+    QCOMPARE(metricValue->text(), QStringLiteral("--"));
+    QCOMPARE(pointTable->item(0, 3)->text(), QStringLiteral("--"));
+
+    QVERIFY(select(1));
+    QVERIFY(!model.result() && !model.state().solving && capture->isVisible());
+    QVERIFY(scale->isEnabled() && scalar->isEnabled() && scalarField->isEnabled());
+    QVERIFY(realScale->isHidden() && model.scalarColorSettings().enabled);
+    QCOMPARE(scale->value(), 5.0);
+    QCOMPARE(metric->text(), QString::fromUtf8("最大位移模："));
+    QCOMPARE(pointTable->horizontalHeaderItem(3)->text(), QStringLiteral("dZ (mm)"));
  }
 
  void imuNavigationAndStatus() {
@@ -213,6 +283,84 @@ private slots:
     protocol.imuStateChanged(ConnectionState::Closed);
     QCOMPARE(table->item(1, 1)->text(), QString::fromUtf8("未采集"));
     QCOMPARE(table->item(1, 4)->text(), QString::fromUtf8("—"));
+ }
+
+ void imuMountingOrderControls() {
+    using namespace fosd;
+    ParameterTestIsolation settings;
+    settings.reset();
+    config::ParameterStore store;
+    Calculation::ImuMountingOrder saved;
+    std::swap(saved.sensorAddresses[0], saved.sensorAddresses[4]);
+    QVERIFY(store.write(saved));
+
+    ClassicWorkbench workbench;
+    workbench.show();
+    auto *imu = workbench.findChild<QPushButton *>("pbtn_Imu");
+    QVERIFY(imu);
+    imu->click();
+    auto *lowY = workbench.findChild<QComboBox *>("combo_ImuMounting1");
+    auto *highY = workbench.findChild<QComboBox *>("combo_ImuMounting5");
+    auto *apply = workbench.findChild<QPushButton *>("pbtn_ImuMountingApply");
+    auto *reset = workbench.findChild<QPushButton *>("pbtn_ImuMountingReset");
+    auto *status = workbench.findChild<QLabel *>("label_ImuMountingStatus");
+    QVERIFY(lowY && highY && apply && reset && status);
+    QVERIFY(apply->isVisible());
+    QTRY_COMPARE(lowY->currentData().toInt(), 0x54);
+    QCOMPARE(highY->currentData().toInt(), 0x50);
+    QVERIFY(!apply->isEnabled());
+    QVERIFY(reset->isEnabled());
+
+    auto &calculation = workbench.model().calculation();
+    QSignalSpy accepted(&calculation, &Calculation::CalculationControl::imuMountingOrderAccepted);
+    lowY->setCurrentIndex(lowY->findData(0x50));
+    QVERIFY(!apply->isEnabled());
+    QCOMPARE(status->text(), QString::fromUtf8("每个设备地址只能使用一次。"));
+    highY->setCurrentIndex(highY->findData(0x54));
+    QVERIFY(apply->isEnabled());
+    apply->click();
+    QVERIFY(!lowY->isEnabled());
+    QVERIFY(!apply->isEnabled());
+    QTRY_COMPARE(accepted.count(), 1);
+    QVERIFY(accepted.at(0).at(1).toBool());
+    QVERIFY(lowY->isEnabled());
+    QVERIFY(!apply->isEnabled());
+    QVERIFY(status->text().contains(QString::fromUtf8("参考帧")));
+    QVERIFY(store.read(&saved));
+    const Calculation::ImuMountingOrder defaults;
+    QVERIFY(saved.sensorAddresses == defaults.sensorAddresses);
+
+    lowY->setCurrentIndex(lowY->findData(0x54));
+    highY->setCurrentIndex(highY->findData(0x50));
+    apply->click();
+    QTRY_COMPARE(accepted.count(), 2);
+    QVERIFY(store.read(&saved));
+    QCOMPARE(saved.sensorAddresses[0], 0x54);
+    QCOMPARE(saved.sensorAddresses[4], 0x50);
+    reset->click();
+    QCOMPARE(lowY->currentData().toInt(), 0x50);
+    QCOMPARE(highY->currentData().toInt(), 0x54);
+    QVERIFY(apply->isEnabled());
+    QVERIFY(store.read(&saved));
+    QCOMPARE(saved.sensorAddresses[0], 0x54);
+    QCOMPARE(accepted.count(), 2);
+
+    const QByteArray runtimePath = qgetenv("FOSD_CONFIG_FILE");
+    const QTemporaryDir unwritable;
+    QVERIFY(unwritable.isValid());
+    qputenv("FOSD_CONFIG_FILE", unwritable.filePath("core-defaults.ini").toUtf8());
+    apply->click();
+    QTRY_VERIFY(status->text().startsWith(QString::fromUtf8("保存安装顺序失败")));
+    qputenv("FOSD_CONFIG_FILE", runtimePath);
+    QCOMPARE(accepted.count(), 2);
+    QVERIFY(apply->isEnabled());
+    QVERIFY(store.read(&saved));
+    QCOMPARE(saved.sensorAddresses[0], 0x54);
+
+    apply->click();
+    QTRY_COMPARE(accepted.count(), 3);
+    QVERIFY(store.read(&saved));
+    QVERIFY(saved.sensorAddresses == defaults.sensorAddresses);
  }
 
  void imuRecordingControls() {

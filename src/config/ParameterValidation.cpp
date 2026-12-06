@@ -3,6 +3,18 @@
 #include <cmath>
 
 namespace fosd {
+
+bool Calculation::ImuMountingOrder::isValid() const {
+    std::array<bool, core::ImuCount> seen{};
+    for (const int address : sensorAddresses) {
+        if (address < core::ImuFirstAddress || address > core::ImuLastAddress ||
+            seen[address - core::ImuFirstAddress])
+            return false;
+        seen[address - core::ImuFirstAddress] = true;
+    }
+    return true;
+}
+
 namespace config {
 
 bool validateCoreSection(const QString &group, const ConfigSection &values, bool ready,
@@ -46,6 +58,12 @@ bool validateCoreSection(const QString &group, const ConfigSection &values, bool
         if (ready)
             ok = ok && !baseline.isEmpty() && !indices.isEmpty() &&
                  values["strainCalibration.A"].toDouble() != 0;
+    } else if (group == "calculation.imu") {
+        Calculation::ImuMountingOrder order;
+        ParameterArchive archive;
+        if (archive.convert(values.value("sensorAddresses"), order.sensorAddresses))
+            return validateParameter(order, ready, error);
+        ok = false;
     } else if (group == "storage") {
         const int flags = values["dataTypes"].toInt();
         ok = QSet<int>{0, 1}.contains(values["format"].toInt()) && flags > 0 &&
@@ -127,6 +145,14 @@ template <>
 bool validateParameter(const Calculation::CalculationConfiguration &v, bool ready, QString *error) {
     return validateCoreSection(ParameterCodec<Calculation::CalculationConfiguration>::section(),
                                parameterSection(v), ready, error);
+}
+
+template <>
+bool validateParameter(const Calculation::ImuMountingOrder &v, bool, QString *error) {
+    const bool ok = v.isValid();
+    if (error)
+        *error = ok ? QString() : QStringLiteral("IMU mounting order must contain each address from 80 to 87 exactly once");
+    return ok;
 }
 
 template <>

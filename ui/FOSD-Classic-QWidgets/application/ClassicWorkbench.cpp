@@ -26,8 +26,12 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
     using fosd::ui::classic::ImuAcquisitionView;
     using fosd::application::RecordingState;
     using fosd::application::WorkbenchModel;
+    using fosd::Calculation::CalculationControl;
+    using fosd::Calculation::CalculationError;
+    using fosd::Calculation::ImuMountingOrder;
     auto *imu = imuAcquisitionView();
     auto *protocol = &m_model->protocol();
+    auto *calculation = &m_model->calculation();
     connect(imu, &ImuAcquisitionView::startRequested, protocol,
             [protocol](const QString &port, int baud) { protocol->startImuAcquisition(port, baud); });
     connect(imu, &ImuAcquisitionView::stopRequested, protocol, &ProtocolControl::stopImuAcquisition);
@@ -42,6 +46,20 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
             [imu](const fosd::protocol::ProtocolError &error) {
                 imu->showError(error.imuAddress, error.message);
             });
+    connect(imu, &ImuAcquisitionView::mountingOrderRequested, calculation,
+            [calculation](const ImuAcquisitionView::MountingOrder &addresses) {
+                ImuMountingOrder order;
+                order.sensorAddresses = addresses;
+                calculation->setImuMountingOrder(order);
+            });
+    connect(calculation, &CalculationControl::imuMountingOrderAvailable, imu,
+            [imu](const ImuMountingOrder &order) { imu->setMountingOrder(order.sensorAddresses); });
+    connect(calculation, &CalculationControl::imuMountingOrderAccepted, imu,
+            [imu](quint64, bool changed) { imu->mountingOrderAccepted(changed); });
+    connect(calculation, &CalculationControl::errorOccurred, imu, [imu](const CalculationError &error) {
+        if (error.operation == QStringLiteral("imuMountingOrder"))
+            imu->showMountingOrderError(error.message);
+    });
     const auto updateImuRecording = [this, imu] {
         const auto state = m_model->state();
         const bool recording = state.recording == RecordingState::Recording ||

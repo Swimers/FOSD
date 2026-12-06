@@ -20,7 +20,7 @@ struct CalculationError {
     quint64 sourceRevision = 0;
 };
 using IFEFactory = std::function<std::unique_ptr<IFrameIFE>()>;
-enum class ReconstructionMethod { HyyIfe, ImuBSpline };
+enum class ReconstructionMethod { HyyIfe, ImuBSpline, ImuBSplineSurface };
 
 namespace detail {
 class CalculationWorker final : public QObject {
@@ -35,6 +35,7 @@ public slots:
     void shutdown();
     void setRunning(bool enabled);
     void configure(const fosd::Calculation::CalculationConfiguration &configuration);
+    void setImuMountingOrder(const fosd::Calculation::ImuMountingOrder &order);
     void setImuReference(const fosd::core::FrameSnapshotPtr &snapshot);
     void setModel(const fosd::core::ModelData &model);
     void clearModel();
@@ -47,17 +48,21 @@ signals:
     void errorOccurred(const fosd::Calculation::CalculationError &error);
     void modelAccepted(quint64 revision);
     void configurationAccepted(quint64 revision);
+    void imuMountingOrderAvailable(const fosd::Calculation::ImuMountingOrder &order);
+    void imuMountingOrderAccepted(quint64 revision, bool changed);
 
 private:
     void publishResult(const core::FrameSnapshotPtr &snapshot, const IFrameIFE &algorithm,
                        const NodeDofs &dofs, const Strain &strains = {});
+    void publishSurfaceResult(const core::FrameSnapshotPtr &snapshot, const core::ImuFrame &frame);
     void reportError(const QString &operation, const QString &message, quint64 revision = 0);
     core::FrameRepositoryPtr m_input;
     core::FrameRepositoryPtr m_imuInput;
     std::shared_ptr<core::CalculationRepository> m_output;
     IFEFactory m_factory;
     std::unique_ptr<IFrameIFE> m_algorithm;
-    std::unique_ptr<ImuBSplineIFE> m_imuAlgorithm;
+    std::unique_ptr<ImuBSplineIFE> m_imuDisplacementAlgorithm;
+    ImuMountingOrder m_imuMountingOrder;
     ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;
     StrainCalibration *m_calibration = nullptr;
     core::ModelDataPtr m_model;
@@ -66,6 +71,7 @@ private:
     quint64 m_configurationRevision = 0;
     bool m_stopping = false;
     bool m_running = true;
+    bool m_imuMountingOrderReady = false;
 };
 } // namespace detail
 
@@ -81,6 +87,9 @@ public:
                        core::FrameRepositoryPtr imuInput = {});
     ~CalculationControl() override;
     void setConfiguration(const CalculationConfiguration &configuration);
+    // Persist addresses by mounting position. A changed order invalidates the IMU reference.
+    // Success is acknowledged by imuMountingOrderAccepted.
+    void setImuMountingOrder(const ImuMountingOrder &order);
     // Select IMU solving with a complete reference round. A successful FBG
     // setConfiguration() selects FBG again. Both emit configurationAccepted.
     void setImuReference(const core::FrameSnapshotPtr &snapshot);
@@ -109,7 +118,11 @@ signals:
     void errorOccurred(const fosd::Calculation::CalculationError &error);
     void modelAccepted(quint64 revision);
     void configurationAccepted(quint64 revision);
+    // Emitted with the active mapping after startup or a successful save.
+    void imuMountingOrderAvailable(const fosd::Calculation::ImuMountingOrder &order);
+    void imuMountingOrderAccepted(quint64 revision, bool changed);
     void requestConfigure(const fosd::Calculation::CalculationConfiguration &configuration);
+    void requestSetImuMountingOrder(const fosd::Calculation::ImuMountingOrder &order);
     void requestSetImuReference(const fosd::core::FrameSnapshotPtr &snapshot);
     void requestSetModel(const fosd::core::ModelData &model);
     void requestClearModel();
@@ -127,4 +140,5 @@ private:
 } // namespace Calculation
 } // namespace fosd
 Q_DECLARE_METATYPE(fosd::Calculation::CalculationConfiguration)
+Q_DECLARE_METATYPE(fosd::Calculation::ImuMountingOrder)
 Q_DECLARE_METATYPE(fosd::Calculation::CalculationError)

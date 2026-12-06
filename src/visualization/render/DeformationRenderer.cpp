@@ -42,7 +42,12 @@ void DeformationRenderer::applyResult(const core::CalculationResultPtr &result) 
     for (vtkIdType id = 0; id < m_originalMesh->GetNumberOfPoints(); ++id) {
         double xyz[3];
         m_originalMesh->GetPoint(id, xyz);
-        if (result) {
+        if (result && result->geometrySource == core::GeometrySource::SurfacePositions) {
+            const auto position = result->deformedModel.value(id);
+            if (position.size() == 3)
+                for (int axis = 0; axis < 3; ++axis)
+                    xyz[axis] = position[axis];
+        } else if (result) {
             const auto delta = result->displacementMap.value(id);
             if (delta.size() == 3)
                 for (int axis = 0; axis < 3; ++axis)

@@ -200,6 +200,14 @@ template <> struct ParameterCodec<Calculation::CalculationConfiguration> {
 template <>
 bool validateParameter(const Calculation::CalculationConfiguration &v, bool ready, QString *error);
 
+template <> struct ParameterCodec<Calculation::ImuMountingOrder> {
+    static QString section();
+    static void fields(ParameterArchive &archive, Calculation::ImuMountingOrder &value);
+};
+
+template <>
+bool validateParameter(const Calculation::ImuMountingOrder &v, bool ready, QString *error);
+
 template <> struct ParameterCodec<storage::StorageConfiguration> {
     static QString section();
     static void fields(ParameterArchive &archive, storage::StorageConfiguration &value);

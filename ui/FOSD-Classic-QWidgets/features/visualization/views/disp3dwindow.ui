@@ -36,7 +36,8 @@
             <item>
               <widget class="QComboBox" name="cbox_ReconstructionMethod">
                 <item><property name="text"><string>FBG · IFE</string></property></item>
-                <item><property name="text"><string>IMU · B 样条</string></property></item>
+                <item><property name="text"><string>IMU · B 样条位移</string></property></item>
+                <item><property name="text"><string>IMU · B 样条直接曲面</string></property></item>
               </widget>
             </item>
             <item>
@@ -162,7 +163,7 @@
           <normaloff>:/icon/icon/Play_icon.png</normaloff>:/icon/icon/Play_icon.png</iconset>
       </property>
       <property name="text">
-        <string>Start</string>
+        <string>开始显示</string>
       </property>
     </action>
     <action name="actionStop">
@@ -172,7 +173,7 @@
           <normaloff>:/icon/icon/Stop_icon.png</normaloff>:/icon/icon/Stop_icon.png</iconset>
       </property>
       <property name="text">
-        <string>Stop</string>
+        <string>停止显示</string>
       </property>
     </action>
     <action name="actionPause">
@@ -182,7 +183,7 @@
           <normaloff>:/icon/icon/Pasue_icon.png</normaloff>:/icon/icon/Pasue_icon.png</iconset>
       </property>
       <property name="text">
-        <string>Pause</string>
+        <string>暂停显示</string>
       </property>
     </action>
     <action name="actionReset">
@@ -192,7 +193,7 @@
           <normaloff>:/icon/icon/Reset_icon.png</normaloff>:/icon/icon/Reset_icon.png</iconset>
       </property>
       <property name="text">
-        <string>Reset</string>
+        <string>恢复原始模型</string>
       </property>
     </action>
     <action name="actionBackData">

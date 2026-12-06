@@ -1,7 +1,9 @@
 #include "CalculationControl.h"
 #include "config/ParameterStore.h"
 #include "HYYIFE.h"
+#include "ImuBSplineSurface.h"
 #include <QTimer>
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -42,7 +44,14 @@ void CalculationWorker::initialize() {
     m_calibration = new StrainCalibration(this);
     CalculationConfiguration saved;
     QString error;
-    if (!config::ParameterStore().initialize(&saved, &error)) reportError("configuration", error);
+    config::ParameterStore store;
+    if (!store.initialize(&saved, &error))
+        reportError(QStringLiteral("configuration"), error);
+    m_imuMountingOrderReady = store.initialize(&m_imuMountingOrder, &error);
+    if (m_imuMountingOrderReady)
+        emit imuMountingOrderAvailable(m_imuMountingOrder);
+    else
+        reportError(QStringLiteral("imuMountingOrder"), error);
     // Do not start solving automatically: the application owns acquisition and
     // baseline activation. Saved typed parameters remain available via ParameterStore.
 
@@ -98,16 +107,42 @@ void CalculationWorker::configure(const CalculationConfiguration &configuration)
     emit configurationAccepted(++m_configurationRevision);
 }
 
+void CalculationWorker::setImuMountingOrder(const ImuMountingOrder &order) {
+    QString error;
+    if (!config::ParameterStore().write(order, true, &error)) {
+        reportError(QStringLiteral("imuMountingOrder"), error);
+        return;
+    }
+    const bool changed = !m_imuMountingOrderReady ||
+                         order.sensorAddresses != m_imuMountingOrder.sensorAddresses;
+    if (changed) {
+        m_imuMountingOrder = order;
+        m_imuMountingOrderReady = true;
+        m_imuDisplacementAlgorithm.reset();
+        if (m_method != ReconstructionMethod::HyyIfe)
+            selectReconstructionMethod(m_method);
+    }
+    emit imuMountingOrderAvailable(m_imuMountingOrder);
+    emit imuMountingOrderAccepted(m_configurationRevision, changed);
+}
+
 void CalculationWorker::setImuReference(const core::FrameSnapshotPtr &snapshot) {
+    if (!m_imuMountingOrderReady) {
+        reportError(QStringLiteral("configuration"), QStringLiteral("Set a valid IMU mounting order first"),
+                    snapshot ? snapshot->revision : 0);
+        return;
+    }
     const auto frame = snapshot ? std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data)
                                 : nullptr;
-    std::unique_ptr<ImuBSplineIFE> algorithm(new ImuBSplineIFE);
+    ImuBSplineIFE::Settings settings;
+    settings.mountingOrder = m_imuMountingOrder;
+    std::unique_ptr<ImuBSplineIFE> algorithm(new ImuBSplineIFE(settings));
     if (!frame || !algorithm->setReferenceFrame(*frame)) {
         reportError(QStringLiteral("configuration"), QStringLiteral("Invalid IMU reference surface"),
                     snapshot ? snapshot->revision : 0);
         return;
     }
-    m_imuAlgorithm = std::move(algorithm);
+    m_imuDisplacementAlgorithm = std::move(algorithm);
     emit configurationAccepted(selectReconstructionMethod(ReconstructionMethod::ImuBSpline));
 }
 
@@ -123,9 +158,12 @@ void CalculationWorker::setModel(const core::ModelData &model) {
 }
 
 void CalculationWorker::pollLatest() {
-    const bool imu = m_method == ReconstructionMethod::ImuBSpline;
+    const bool imu = m_method != ReconstructionMethod::HyyIfe;
     const auto &input = imu ? m_imuInput : m_input;
-    if (m_stopping || !m_running || !input || (imu ? !m_imuAlgorithm : !m_algorithm))
+    const bool ready = imu ? m_imuMountingOrderReady &&
+                             (m_method == ReconstructionMethod::ImuBSplineSurface || m_imuDisplacementAlgorithm)
+                           : bool(m_algorithm);
+    if (m_stopping || !m_running || !input || !ready)
         return;
     const auto snapshot = input->latest();
     if (snapshot && snapshot != m_seenFrame)
@@ -142,8 +180,13 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     if (m_stopping)
         return;
     const quint64 revision = snapshot ? snapshot->revision : 0;
-    if (m_method == ReconstructionMethod::ImuBSpline) {
-        if (!m_imuAlgorithm) {
+    if (m_method != ReconstructionMethod::HyyIfe) {
+        if (!m_imuMountingOrderReady) {
+            reportError(QStringLiteral("solve"), QStringLiteral("Set a valid IMU mounting order first"), revision);
+            return;
+        }
+        const bool direct = m_method == ReconstructionMethod::ImuBSplineSurface;
+        if (!direct && !m_imuDisplacementAlgorithm) {
             reportError(QStringLiteral("solve"), QStringLiteral("Set an IMU reference first"), revision);
             return;
         }
@@ -157,13 +200,17 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         }
         if (!m_model)
             return;
-        const auto dofs = m_imuAlgorithm->calculateFrameDofs(*imu);
+        if (direct) {
+            publishSurfaceResult(snapshot, *imu);
+            return;
+        }
+        const auto dofs = m_imuDisplacementAlgorithm->calculateFrameDofs(*imu);
         if (dofs.empty()) {
             reportError(QStringLiteral("solve"), QStringLiteral("Could not solve the IMU surface"),
                         revision);
             return;
         }
-        publishResult(snapshot, *m_imuAlgorithm, dofs);
+        publishResult(snapshot, *m_imuDisplacementAlgorithm, dofs);
         return;
     }
     if (!m_algorithm) {
@@ -248,6 +295,36 @@ void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
     emit resultReady(published);
 }
 
+void CalculationWorker::publishSurfaceResult(const core::FrameSnapshotPtr &snapshot,
+                                             const core::ImuFrame &frame) {
+    ImuBSplineSurface::ControlHeights heights;
+    if (!ImuBSplineSurface::fit(frame, heights, m_imuMountingOrder)) {
+        reportError(QStringLiteral("solve"), QStringLiteral("Could not solve the IMU surface"),
+                    snapshot->revision);
+        return;
+    }
+    core::CalculationResult result;
+    result.sourceFrame = snapshot;
+    result.algorithmId = QStringLiteral("IMU.BSpline.Surface");
+    result.modelRevision = m_modelRevision;
+    result.configurationRevision = m_configurationRevision;
+    result.geometrySource = core::GeometrySource::SurfacePositions;
+    result.nodeDofs.resize(int(heights.size()));
+    std::copy(heights.begin(), heights.end(), result.nodeDofs.begin());
+    for (auto point = m_model->constBegin(); point != m_model->constEnd(); ++point) {
+        const auto &xyz = point.value();
+        const double z = ImuBSplineSurface::heightMm(xyz[0], xyz[1], heights);
+        if (!std::isfinite(z)) {
+            reportError(QStringLiteral("interpolation"),
+                        QStringLiteral("Invalid surface height at point %1").arg(point.key()),
+                        snapshot->revision);
+            return;
+        }
+        result.deformedModel.insert(point.key(), {xyz[0], xyz[1], z});
+    }
+    emit resultReady(m_output->publish(std::move(result)));
+}
+
 void CalculationWorker::reportError(const QString &operation, const QString &message,
                                     quint64 revision) {
     CalculationError error;
@@ -270,6 +347,7 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
           std::move(input), m_output, factory ? std::move(factory) : IFEFactory(createHYY),
           std::move(imuInput))) {
     qRegisterMetaType<CalculationConfiguration>("fosd::Calculation::CalculationConfiguration");
+    qRegisterMetaType<ImuMountingOrder>("fosd::Calculation::ImuMountingOrder");
     qRegisterMetaType<CalculationError>("fosd::Calculation::CalculationError");
     qRegisterMetaType<core::PointMap>("fosd::core::PointMap");
     qRegisterMetaType<core::ModelData>("fosd::core::ModelData");
@@ -284,6 +362,8 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
 
     connect(this, &CalculationControl::requestConfigure, m_worker,
             &detail::CalculationWorker::configure, Qt::QueuedConnection);
+    connect(this, &CalculationControl::requestSetImuMountingOrder, m_worker,
+            &detail::CalculationWorker::setImuMountingOrder, Qt::QueuedConnection);
     connect(this, &CalculationControl::requestSetImuReference, m_worker,
             &detail::CalculationWorker::setImuReference, Qt::QueuedConnection);
     connect(this, &CalculationControl::requestSetModel, m_worker,
@@ -310,6 +390,10 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
             &CalculationControl::modelAccepted);
     connect(m_worker, &detail::CalculationWorker::configurationAccepted, this,
             &CalculationControl::configurationAccepted);
+    connect(m_worker, &detail::CalculationWorker::imuMountingOrderAvailable, this,
+            &CalculationControl::imuMountingOrderAvailable);
+    connect(m_worker, &detail::CalculationWorker::imuMountingOrderAccepted, this,
+            &CalculationControl::imuMountingOrderAccepted);
 
     connect(this, &CalculationControl::requestRunning, m_worker, &detail::CalculationWorker::setRunning, Qt::QueuedConnection);
     m_thread.start();
@@ -331,6 +415,10 @@ void CalculationControl::setRunning(bool enabled) {
 
 void CalculationControl::setConfiguration(const CalculationConfiguration &configuration) {
     emit requestConfigure(configuration);
+}
+
+void CalculationControl::setImuMountingOrder(const ImuMountingOrder &order) {
+    emit requestSetImuMountingOrder(order);
 }
 
 void CalculationControl::setImuReference(const core::FrameSnapshotPtr &snapshot) {

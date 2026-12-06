@@ -133,7 +133,8 @@ void StorageWorker::writeCalibratedData(const core::CalibratedDataPtr &data) {
 }
 
 void StorageWorker::writeResult(const core::CalculationResultPtr &result) {
-    if (!m_writer || !m_configuration.dataTypes.testFlag(DataType::PointDisplacement))
+    if (!m_writer || !m_configuration.dataTypes.testFlag(DataType::PointDisplacement) ||
+        (result && result->geometrySource == core::GeometrySource::SurfacePositions))
         return;
     StorageBatch batch;
     QString error;

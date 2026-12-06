@@ -1,5 +1,6 @@
 #include "ParameterTestIsolation.h"
 #include "calculation/CalculationControl.h"
+#include "calculation/ImuBSplineSurface.h"
 #include "protocol/ProtocolControl.h"
 #include "protocol/MPWavelengthParser.h"
 #include "communication/PacketDecoders.h"
@@ -215,7 +216,10 @@ private slots:
     void defaultHyyPipeline();
     void imuSplineDisplacement();
     void imuSplineSteepNormalAndFairing();
+    void imuMountingOrderAppliesToBothModesAndPersists();
+    void imuSurfaceFitsSteepNormals();
     void imuControlPublishesDisplacementsAndKeepsBaselineOnFailure();
+    void imuControlPublishesDirectSurfaceWithoutReference();
     void udpToResultWithoutMainDispatch();
     void concurrentReadersAndShutdown();
 };
@@ -293,6 +297,103 @@ void CalculationTests::imuSplineSteepNormalAndFairing() {
     QVERIFY(std::abs(smoothed.calculateDisplacement(point, planeDofs)[2] - plane.at(0.65, 0.29)) < 1e-12);
 }
 
+void CalculationTests::imuMountingOrderAppliesToBothModesAndPersists() {
+    ImuMountingOrder order;
+    order.sensorAddresses = {{0x57, 0x51, 0x54, 0x53, 0x52, 0x55, 0x56, 0x50}};
+    const QuadraticHeight reference{0.06, -0.05, 0.15, 0.1, 0.08};
+    const QuadraticHeight current{-0.08, 0.04, 0.35, 0.2, 0.02};
+    const auto mountedFrame = [&order](const QuadraticHeight &height, quint64 revision) {
+        auto imu = imuSurface(height);
+        for (int position = 0; position < core::ImuCount; ++position)
+            imu.samples[position].address = quint8(order.sensorAddresses[position]);
+        std::reverse(imu.samples.begin(), imu.samples.end());
+        return imuSnapshot(imu, revision);
+    };
+    const auto baseline = mountedFrame(reference, 2);
+    const auto target = mountedFrame(current, 3);
+    const core::ModelData mesh{{7, {250.0, 310.0, 20.0}}, {12, {670.0, 420.0, -7.0}}};
+
+    {
+        CalculationControl control;
+        QSignalSpy configured(&control, &CalculationControl::configurationAccepted);
+        QSignalSpy orders(&control, &CalculationControl::imuMountingOrderAccepted);
+        QSignalSpy results(&control, &CalculationControl::resultReady);
+        QSignalSpy errors(&control, &CalculationControl::errorOccurred);
+        control.setModel(mesh);
+        const auto initial = imuSnapshot(imuSurface(reference), 1);
+        control.setImuReference(initial);
+        control.submitFrame(initial);
+        QTRY_COMPARE(results.size(), 1);
+        const auto previousResult = control.dataModel()->latest();
+
+        auto invalid = order;
+        invalid.sensorAddresses[0] = invalid.sensorAddresses[1];
+        control.setImuMountingOrder(invalid);
+        invalid.sensorAddresses[0] = 0x58;
+        control.setImuMountingOrder(invalid);
+        QTRY_COMPARE(errors.size(), 2);
+        QCOMPARE(qvariant_cast<CalculationError>(errors.last().first()).operation,
+                 QStringLiteral("imuMountingOrder"));
+        QVERIFY(control.dataModel()->latest() == previousResult);
+        QCOMPARE(orders.size(), 0);
+
+        control.setImuMountingOrder(order);
+        QTRY_COMPARE(orders.size(), 1);
+        QVERIFY(orders.last()[1].toBool());
+        QVERIFY(orders.last()[0].toULongLong() > previousResult->configurationRevision);
+        QVERIFY(!control.dataModel()->latest());
+        control.submitFrame(target);
+        QTRY_COMPARE(errors.size(), 3);
+        QCOMPARE(results.size(), 1);
+
+        control.setImuReference(baseline);
+        QTRY_COMPARE(configured.size(), 2);
+        control.setImuMountingOrder(order);
+        QTRY_COMPARE(orders.size(), 2);
+        QVERIFY(!orders.last()[1].toBool());
+        control.submitFrame(target);
+        QTRY_COMPARE(results.size(), 2);
+        const auto displacement = control.dataModel()->latest();
+        QVERIFY(displacement->sourceFrame == target);
+        QVERIFY(std::abs(displacement->displacementMap[7][2] -
+                         1000.0 * (current.at(0.2, 0.2) - reference.at(0.2, 0.2))) < 1e-9);
+        QVERIFY(std::abs(displacement->displacementMap[12][2] -
+                         1000.0 * (current.at(0.62, 0.31) - reference.at(0.62, 0.31))) < 1e-9);
+
+        control.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
+        control.submitFrame(target);
+        QTRY_COMPARE(results.size(), 3);
+        const auto surface = control.dataModel()->latest();
+        QVERIFY(surface->sourceFrame == target);
+        QVERIFY(std::abs(surface->deformedModel[12][2] - 1000.0 * current.at(0.62, 0.31)) < 1e-9);
+    }
+
+    CalculationControl restarted;
+    QSignalSpy results(&restarted, &CalculationControl::resultReady);
+    restarted.setModel(mesh);
+    restarted.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
+    restarted.submitFrame(target);
+    QTRY_COMPARE(results.size(), 1);
+    const auto result = restarted.dataModel()->latest();
+    QVERIFY(std::abs(result->deformedModel[7][2] - 1000.0 * current.at(0.2, 0.2)) < 1e-9);
+}
+
+void CalculationTests::imuSurfaceFitsSteepNormals() {
+    const QuadraticHeight shape{1.5, 0, 4.0, 7.0, 0};
+    auto frame = imuSurface(shape);
+    std::reverse(frame.samples.begin(), frame.samples.end());
+    ImuBSplineSurface::ControlHeights heights{};
+    QVERIFY(ImuBSplineSurface::fit(frame, heights));
+    QVERIFY(std::abs(ImuBSplineSurface::heightMm(50.0, 110.0, heights)) < 1e-9);
+    QVERIFY(std::abs(ImuBSplineSurface::heightMm(700.0, 400.0, heights) -
+                     1000.0 * shape.at(0.65, 0.29)) < 1e-9);
+    const auto validHeights = heights;
+    frame.samples[0] = frame.samples[1];
+    QVERIFY(!ImuBSplineSurface::fit(frame, heights));
+    QVERIFY(!ImuBSplineSurface::fit(imuSurface({20.0, 20.0, 0, 0, 0}), heights));
+    QVERIFY(heights == validHeights);
+}
+
 void CalculationTests::imuControlPublishesDisplacementsAndKeepsBaselineOnFailure() {
     CalculationControl control;
     QSignalSpy configured(&control, &CalculationControl::configurationAccepted);
@@ -333,6 +434,51 @@ void CalculationTests::imuControlPublishesDisplacementsAndKeepsBaselineOnFailure
     QTRY_COMPARE(results.size(), 3);
     QCOMPARE(configured.size(), 2);
     QCOMPARE(control.dataModel()->latest()->algorithmId, QStringLiteral("HYY.IFE"));
+}
+
+void CalculationTests::imuControlPublishesDirectSurfaceWithoutReference() {
+    CalculationControl control;
+    QSignalSpy results(&control, &CalculationControl::resultReady);
+    QSignalSpy errors(&control, &CalculationControl::errorOccurred);
+    const core::ModelData mesh{{7, {50.0, 110.0, 37.0}}, {42, {250.0, 310.0, -12.0}}};
+    const QuadraticHeight shape{0.1, -0.04, 0.2, 0.1, 0.05};
+    const auto target = imuSnapshot(imuSurface(shape), 1);
+    control.setModel(mesh);
+    const auto revision = control.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
+    control.submitFrame(target);
+    QTRY_COMPARE(results.size(), 1);
+    auto published = control.dataModel()->latest();
+    QVERIFY(published->sourceFrame == target);
+    QCOMPARE(published->configurationRevision, revision);
+    QCOMPARE(published->algorithmId, QStringLiteral("IMU.BSpline.Surface"));
+    QCOMPARE(published->geometrySource, core::GeometrySource::SurfacePositions);
+    QVERIFY(published->displacementMap.isEmpty());
+    QVERIFY(std::abs(published->deformedModel[7][2]) < 1e-9);
+    const auto point = published->deformedModel[42];
+    QCOMPARE(point[0], 250.0);
+    QCOMPARE(point[1], 310.0);
+    QVERIFY(std::abs(point[2] - 1000.0 * shape.at(0.2, 0.2)) < 1e-9);
+
+    auto invalidMesh = mesh;
+    invalidMesh[42][0] = 851.0;
+    control.setModel(invalidMesh);
+    control.submitFrame(target);
+    QTRY_COMPARE(errors.size(), 1);
+    QCOMPARE(control.dataModel()->latest(), published);
+
+    control.setModel(mesh);
+    control.setImuReference(target);
+    control.submitFrame(target);
+    QTRY_COMPARE(results.size(), 2);
+    published = control.dataModel()->latest();
+    QCOMPARE(published->geometrySource, core::GeometrySource::Displacement);
+    QCOMPARE(published->displacementMap[42][2], 0.0);
+    QCOMPARE(published->deformedModel[42][2], -12.0);
+
+    control.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
+    control.submitFrame(target);
+    QTRY_COMPARE(results.size(), 3);
+    QCOMPARE(control.dataModel()->latest()->deformedModel[42], point);
 }
 
 void CalculationTests::calibrationFormulaAndSelection() {

@@ -108,6 +108,15 @@ void ParameterCodec<Calculation::CalculationConfiguration>::fields(
                   value.channelCalibration.calibrationOffsets);
 }
 
+QString ParameterCodec<Calculation::ImuMountingOrder>::section() {
+    return QStringLiteral("calculation.imu");
+}
+
+void ParameterCodec<Calculation::ImuMountingOrder>::fields(
+    ParameterArchive &archive, Calculation::ImuMountingOrder &value) {
+    archive.field("sensorAddresses", value.sensorAddresses);
+}
+
 QString ParameterCodec<storage::StorageConfiguration>::section() {
     return "storage";
 }

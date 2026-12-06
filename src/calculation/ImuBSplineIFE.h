@@ -1,7 +1,7 @@
 #pragma once
 
 #include "IFrameIFE.h"
-#include "core/Datamodel/ImuFrame.h"
+#include "config/CoreParameters.h"
 #include <memory>
 
 namespace fosd {
@@ -16,7 +16,8 @@ public:
         double spacingYMm = 200.0;
         double minimumAbsNz = 0.10;
         double lambda = 0.0;
-        // Rows at increasing y, with x increasing within each row (0x50 to 0x57).
+        ImuMountingOrder mountingOrder;
+        // Weights are indexed by mounting position.
         std::array<double, core::ImuCount> weights{{1, 1, 1, 1, 1, 1, 1, 1}};
         bool containsXY(double xMm, double yMm) const;
     };
@@ -31,7 +32,7 @@ public:
     NodeDofs calculateFrameDofs(const core::ImuFrame &frame) const;
 
     QString IFEId() const override;
-    // Packed [w,x,y,z] quaternions in ascending address order. Empty on failure.
+    // Packed [w,x,y,z] quaternions in ascending bus address order. Empty on failure.
     NodeDofs calculateDofs(const Strain &measurements) const override;
     // Returns (0,0,z_current-z_reference) in metres. Invalid queries return nonfinite z.
     Displacement calculateDisplacement(const Point3D &point,

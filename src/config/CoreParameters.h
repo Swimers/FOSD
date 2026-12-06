@@ -3,6 +3,7 @@
 // Authoritative parameter structures. Moved without changing their defaults;
 // original module headers re-export these names for source compatibility.
 #include "core/Datamodel/ModelData.h"
+#include "core/Datamodel/ImuFrame.h"
 #include <QHostAddress>
 #include <QSerialPort>
 #include <QFlags>
@@ -69,6 +70,14 @@ struct CalculationConfiguration {
     CalculationAlgorithm algorithm = CalculationAlgorithm::HYY;
     CalibrationStrainData strainCalibration;   // 校准应变数据
     CalibrationChannelData channelCalibration; // 校准通道数据
+};
+
+struct ImuMountingOrder {
+    // Bus addresses by mounting position. First the low-Y row, then the high-Y row,
+    // from low to high X within each row.
+    std::array<int, core::ImuCount> sensorAddresses{{0x50, 0x51, 0x52, 0x53,
+                                                     0x54, 0x55, 0x56, 0x57}};
+    bool isValid() const;
 };
 } // namespace Calculation
 namespace storage {

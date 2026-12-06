@@ -55,7 +55,7 @@
         </widget>
       </item>
       <item row="3" column="0">
-        <widget class="QLabel" name="radioButton_4">
+        <widget class="QLabel" name="lab_ResultMetric">
           <property name="text">
             <string>最大位移模：</string>
           </property>
