@@ -114,8 +114,40 @@ bool KeyPointManager::validModelPoint(vtkIdType id) const {
 }
 
 std::array<double, 3> KeyPointManager::position(const DisplayedPointDefinition &point) const {
-    return point.source == DisplayedPointSource::External ? point.positionMm
-                                                          : position(point.pointId);
+    if (point.source != DisplayedPointSource::External)
+        return position(point.pointId);
+    if (!m_result)
+        return point.positionMm;
+    if (m_result->geometrySource == core::GeometrySource::SurfacePositions) {
+        const auto deformed = m_result->externalDeformedModel.constFind(point.pointId);
+        if (deformed != m_result->externalDeformedModel.constEnd() && deformed->size() == 3 &&
+            std::isfinite((*deformed)[0]) && std::isfinite((*deformed)[1]) &&
+            std::isfinite((*deformed)[2])) {
+            return {{(*deformed)[0], (*deformed)[1], (*deformed)[2]}};
+        }
+        return point.positionMm;
+    }
+    const auto delta = m_result->externalDisplacementMap.constFind(point.pointId);
+    if (delta != m_result->externalDisplacementMap.constEnd() && delta->size() == 3 &&
+        std::isfinite((*delta)[0]) && std::isfinite((*delta)[1]) && std::isfinite((*delta)[2])) {
+        return {{point.positionMm[0] + m_deformationScale * (*delta)[0],
+                 point.positionMm[1] + m_deformationScale * (*delta)[1],
+                 point.positionMm[2] + m_deformationScale * (*delta)[2]}};
+    }
+    return point.positionMm;
+}
+
+void KeyPointManager::setResult(const core::CalculationResultPtr &result) {
+    m_result = result;
+}
+
+void KeyPointManager::setDeformationScale(double scale) {
+    if (std::isfinite(scale))
+        m_deformationScale = scale;
+}
+
+std::array<double, 3> KeyPointManager::displayPosition(const DisplayedPointDefinition &point) const {
+    return position(point);
 }
 
 bool KeyPointManager::setDisplayedPoints(const QVector<DisplayedPointDefinition> &points,
@@ -333,6 +365,7 @@ void KeyPointManager::clear() {
     m_keyIds.clear();
     m_displayedDefinitions.clear();
     m_selectedActors = KeyPointActors();
+    m_result.reset();
     m_model.reset();
     m_displayMesh = nullptr;
 }

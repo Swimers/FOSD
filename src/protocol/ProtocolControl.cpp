@@ -2,6 +2,7 @@
 #include "ImuPoller.h"
 #include "communication/ConnectControl.h"
 #include "communication/Serialport.h"
+#include "config/ParameterStore.h"
 #include <QDateTime>
 #include <utility>
 
@@ -34,15 +35,28 @@ void ProtocolWorker::initialize() {
     m_parsers = m_factory();
     m_factory = ParserFactory();
 
+    QString filterError;
+    if (config::ParameterStore().initialize(&m_imuFilterSettings, &filterError)) {
+        m_imuFilter.setSettings(m_imuFilterSettings);
+        emit imuFilterSettingsAvailable(m_imuFilterSettings);
+    } else {
+        m_imuFilter.setSettings(m_imuFilterSettings);
+        emit imuFilterSettingsAvailable(m_imuFilterSettings);
+        if (!filterError.isEmpty())
+            emit imuFilterSettingsError(filterError);
+    }
+
     m_imuSerial = new communication::Serialport(this);
     m_imuPoller = new ImuPoller(this);
     connect(m_imuSerial, &communication::Serialport::bytesReceived, m_imuPoller, &ImuPoller::receive);
     connect(m_imuSerial, &communication::Serialport::stateChanged, this,
             [this](communication::ConnectionState state) {
                 if (state == communication::ConnectionState::Connected) {
+                    resetImuFilterState();
                     m_imuPoller->start(m_imuBaudRate, m_imuReplyTimeoutMs);
                 } else if (state == communication::ConnectionState::Closed) {
                     m_imuPoller->stop();
+                    resetImuFilterState();
                     m_imuRepository->clear();
                 }
                 emit imuStateChanged(state);
@@ -52,7 +66,7 @@ void ProtocolWorker::initialize() {
     connect(m_imuPoller, &ImuPoller::requestReady, this,
             [this](const QByteArray &request) { m_imuSerial->send(request); });
     connect(m_imuPoller, &ImuPoller::frameReady, this, &ProtocolWorker::publishImuFrame);
-    connect(m_imuPoller, &ImuPoller::sampleReady, this, &ProtocolWorker::imuSampleReady);
+    connect(m_imuPoller, &ImuPoller::sampleReady, this, &ProtocolWorker::handleImuSample);
     connect(m_imuPoller, &ImuPoller::pollError, this, [this](quint8 address, const QString &message) {
         reportImuError(tr("IMU 0x%1: %2").arg(address, 2, 16, QLatin1Char('0')).arg(message), address);
     });
@@ -115,16 +129,56 @@ void ProtocolWorker::startImuAcquisition(const QString &portName, int baudRate, 
 void ProtocolWorker::stopImuAcquisition() {
     m_imuPoller->stop();
     m_imuSerial->close();
+    resetImuFilterState();
     m_imuRepository->clear();
 }
 
+void ProtocolWorker::setImuFilterSettings(const ImuFilterSettings &settings) {
+    QString error;
+    if (!config::ParameterStore().write(settings, true, &error)) {
+        emit imuFilterSettingsError(error);
+        return;
+    }
+    const bool changed = settings != m_imuFilterSettings;
+    if (changed) {
+        m_imuFilterSettings = settings;
+        m_imuFilter.setSettings(settings);
+        m_latestFilteredImuSamples = {};
+    }
+    emit imuFilterSettingsAvailable(m_imuFilterSettings);
+    emit imuFilterSettingsAccepted(changed);
+}
+
+void ProtocolWorker::handleImuSample(const core::ImuQuaternionSample &sample) {
+    const core::ImuQuaternionSample filtered = m_imuFilter.filterSample(sample);
+    if (filtered.address >= core::ImuFirstAddress && filtered.address <= core::ImuLastAddress)
+        m_latestFilteredImuSamples[size_t(filtered.address - core::ImuFirstAddress)] = filtered;
+    emit imuSampleReady(filtered);
+}
+
+void ProtocolWorker::resetImuFilterState() {
+    m_imuFilter.reset();
+    m_latestFilteredImuSamples = {};
+}
+
 void ProtocolWorker::publishImuFrame(const core::ImuFrame &frame) {
+    core::ImuFrame filtered = frame;
+    for (size_t i = 0; i < filtered.samples.size(); ++i) {
+        const auto &rawSample = frame.samples[i];
+        const auto &cached = m_latestFilteredImuSamples[i];
+        if (cached.address == rawSample.address &&
+            cached.receivedAtUtc == rawSample.receivedAtUtc) {
+            filtered.samples[i] = cached;
+        } else {
+            filtered.samples[i] = m_imuFilter.filterSample(rawSample);
+        }
+    }
     core::FrameSnapshot snapshot;
     snapshot.protocolId = ImuProtocolId;
     snapshot.source.transport = core::TransportKind::Serial;
     snapshot.source.address = m_imuPortName;
-    snapshot.receivedAtUtc = frame.samples.back().receivedAtUtc;
-    snapshot.data = std::make_shared<const core::ImuFrame>(frame);
+    snapshot.receivedAtUtc = filtered.samples.back().receivedAtUtc;
+    snapshot.data = std::make_shared<const core::ImuFrame>(filtered);
     emit imuFrameReady(m_imuRepository->publish(std::move(snapshot)));
 }
 
@@ -150,6 +204,9 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
     qRegisterMetaType<core::FrameSnapshotPtr>("fosd::core::FrameSnapshotPtr");
     qRegisterMetaType<core::ImuQuaternionSample>("fosd::core::ImuQuaternionSample");
     qRegisterMetaType<ProtocolError>("fosd::protocol::ProtocolError");
+    qRegisterMetaType<ImuFilterSettings>("fosd::protocol::ImuFilterSettings");
+
+    config::ParameterStore().read(&m_imuFilterSettings, false);
 
     m_worker->moveToThread(&m_thread);
 
@@ -166,10 +223,21 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
             &detail::ProtocolWorker::startImuAcquisition, Qt::QueuedConnection);
     connect(this, &ProtocolControl::requestStopImuAcquisition, m_worker,
             &detail::ProtocolWorker::stopImuAcquisition, Qt::QueuedConnection);
+    connect(this, &ProtocolControl::requestSetImuFilterSettings, m_worker,
+            &detail::ProtocolWorker::setImuFilterSettings, Qt::QueuedConnection);
     connect(m_worker, &detail::ProtocolWorker::imuFrameReady, this, &ProtocolControl::imuFrameReady);
     connect(m_worker, &detail::ProtocolWorker::imuSampleReady, this, &ProtocolControl::imuSampleReady);
     connect(m_worker, &detail::ProtocolWorker::imuStateChanged, this, &ProtocolControl::imuStateChanged);
     connect(m_worker, &detail::ProtocolWorker::imuErrorOccurred, this, &ProtocolControl::imuErrorOccurred);
+    connect(m_worker, &detail::ProtocolWorker::imuFilterSettingsAvailable, this,
+            [this](const ImuFilterSettings &settings) {
+                m_imuFilterSettings = settings;
+                emit imuFilterSettingsAvailable(settings);
+            });
+    connect(m_worker, &detail::ProtocolWorker::imuFilterSettingsAccepted, this,
+            &ProtocolControl::imuFilterSettingsAccepted);
+    connect(m_worker, &detail::ProtocolWorker::imuFilterSettingsError, this,
+            &ProtocolControl::imuFilterSettingsError);
     // Register parser initialization first, then communication initialization.
     // All started slots complete before the thread processes I/O events.
     m_communication.reset(
@@ -201,6 +269,10 @@ void ProtocolControl::startImuAcquisition(const QString &portName, int baudRate,
 
 void ProtocolControl::stopImuAcquisition() {
     emit requestStopImuAcquisition();
+}
+
+void ProtocolControl::setImuFilterSettings(const ImuFilterSettings &settings) {
+    emit requestSetImuFilterSettings(settings);
 }
 } // namespace protocol
 } // namespace fosd

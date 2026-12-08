@@ -17,6 +17,9 @@ public:
     void applyResult(const core::CalculationResultPtr &result);
 
     void setDeformationScale(double scale);
+    double deformationScale() const {
+        return m_scale;
+    }
     void resetDeformation();
     void clear();
 

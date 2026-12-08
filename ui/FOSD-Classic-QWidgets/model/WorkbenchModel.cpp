@@ -99,7 +99,10 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
     connect(m_visualization.get(), &visualization::VisualizationControl::keyPointsChanged, this,
             &WorkbenchModel::dataChanged);
     connect(m_visualization.get(), &visualization::VisualizationControl::displayedPointsChanged,
-            this, &WorkbenchModel::dataChanged);
+            this, [this] {
+                syncCalculationExternalPoints();
+                emit dataChanged();
+            });
     connect(m_visualization.get(), &visualization::VisualizationControl::displayedPointsUpdated,
             this, &WorkbenchModel::dataChanged);
     connect(m_visualization.get(), &visualization::VisualizationControl::keyPointShapeChanged,

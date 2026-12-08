@@ -64,6 +64,10 @@ bool validateCoreSection(const QString &group, const ConfigSection &values, bool
         if (archive.convert(values.value("sensorAddresses"), order.sensorAddresses))
             return validateParameter(order, ready, error);
         ok = false;
+    } else if (group == "protocol.imuFilter") {
+        const int window = values["movingAverageWindow"].toInt();
+        const double alpha = values["lowPassAlpha"].toDouble();
+        ok = window >= 1 && window <= 64 && std::isfinite(alpha) && alpha > 0.0 && alpha <= 1.0;
     } else if (group == "storage") {
         const int flags = values["dataTypes"].toInt();
         ok = QSet<int>{0, 1}.contains(values["format"].toInt()) && flags > 0 &&
@@ -152,6 +156,18 @@ bool validateParameter(const Calculation::ImuMountingOrder &v, bool, QString *er
     const bool ok = v.isValid();
     if (error)
         *error = ok ? QString() : QStringLiteral("IMU mounting order must contain each address from 80 to 87 exactly once");
+    return ok;
+}
+
+template <>
+bool validateParameter(const protocol::ImuFilterSettings &v, bool, QString *error) {
+    const bool ok = v.movingAverageWindow >= 1 && v.movingAverageWindow <= 64 &&
+                    std::isfinite(v.lowPassAlpha) && v.lowPassAlpha > 0.0 &&
+                    v.lowPassAlpha <= 1.0;
+    if (error)
+        *error = ok ? QString()
+                    : QStringLiteral(
+                          "IMU filter requires movingAverageWindow in [1, 64] and lowPassAlpha in (0, 1]");
     return ok;
 }
 

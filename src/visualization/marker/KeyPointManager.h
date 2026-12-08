@@ -47,6 +47,9 @@ public:
     KeyPointStyle selectionStyle() const {
         return m_selectionStyle;
     }
+    void setResult(const core::CalculationResultPtr &result);
+    void setDeformationScale(double scale);
+    std::array<double, 3> displayPosition(const DisplayedPointDefinition &point) const;
     void updatePositions();
     void setVisible(bool visible);
 
@@ -66,6 +69,8 @@ private:
     vtkRenderer *m_renderer = nullptr; // Borrowed; Control outlives this manager.
     vtkPolyData *m_displayMesh = nullptr;
     core::ModelDataPtr m_model;
+    core::CalculationResultPtr m_result;
+    double m_deformationScale = 1.0;
     QVector<KeyPointDefinition> m_keyDefinitions;
     QSet<vtkIdType> m_keyIds;
     QVector<DisplayedPointDefinition> m_displayedDefinitions;

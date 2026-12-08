@@ -117,6 +117,18 @@ void ParameterCodec<Calculation::ImuMountingOrder>::fields(
     archive.field("sensorAddresses", value.sensorAddresses);
 }
 
+QString ParameterCodec<protocol::ImuFilterSettings>::section() {
+    return QStringLiteral("protocol.imuFilter");
+}
+
+void ParameterCodec<protocol::ImuFilterSettings>::fields(ParameterArchive &archive,
+                                                         protocol::ImuFilterSettings &value) {
+    archive.field("movingAverageEnabled", value.movingAverageEnabled);
+    archive.field("movingAverageWindow", value.movingAverageWindow);
+    archive.field("lowPassEnabled", value.lowPassEnabled);
+    archive.field("lowPassAlpha", value.lowPassAlpha);
+}
+
 QString ParameterCodec<storage::StorageConfiguration>::section() {
     return "storage";
 }

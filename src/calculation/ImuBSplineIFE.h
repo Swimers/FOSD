@@ -27,6 +27,7 @@ public:
     ~ImuBSplineIFE() override;
 
     // Reference and target use the same layout and body-to-world convention.
+    // Relative normals are computed via R_rel = R_ref^T * R_cur, n = R_rel * [0;0;1].
     // A rejected reference leaves the previous reference usable.
     bool setReferenceFrame(const core::ImuFrame &frame);
     NodeDofs calculateFrameDofs(const core::ImuFrame &frame) const;
@@ -34,14 +35,15 @@ public:
     QString IFEId() const override;
     // Packed [w,x,y,z] quaternions in ascending bus address order. Empty on failure.
     NodeDofs calculateDofs(const Strain &measurements) const override;
-    // Returns (0,0,z_current-z_reference) in metres. Invalid queries return nonfinite z.
+    // Returns (0,0,z_relative) in metres. Invalid queries return nonfinite z.
     Displacement calculateDisplacement(const Point3D &point,
                                        const NodeDofs &nodeDofs) const override;
 
 private:
     struct SurfaceSolver;
+    struct ReferenceState;
     std::unique_ptr<const SurfaceSolver> m_solver;
-    NodeDofs m_reference;
+    std::unique_ptr<ReferenceState> m_reference;
 };
 
 } // namespace Calculation

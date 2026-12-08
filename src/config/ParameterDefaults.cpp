@@ -16,6 +16,7 @@ ConfigData defaultCoreParameters() {
     defaults["communication.serial"] = parameterSection(communication::SerialConfig());
     defaults["communication.udp"] = parameterSection(communication::UdpConfig());
     defaults["communication.tcp"] = parameterSection(communication::TcpConfig());
+    defaults["protocol.imuFilter"] = parameterSection(protocol::ImuFilterSettings());
     defaults["calculation"] = parameterSection(Calculation::CalculationConfiguration());
     defaults["calculation.imu"] = parameterSection(Calculation::ImuMountingOrder());
     defaults["storage"] = parameterSection(storage::StorageConfiguration());
@@ -34,7 +35,7 @@ ConfigData defaultCoreParameters() {
 }
 
 bool validateCoreDefaults(const ConfigData &data, QString *error) {
-    if (data.size() != 16) {
+    if (data.size() != 17) {
         if (error)
             *error = "Invalid default section count";
         return false;
@@ -44,6 +45,7 @@ bool validateCoreDefaults(const ConfigData &data, QString *error) {
     return validateDefaultSection<communication::SerialConfig>(data, error) &&
            validateDefaultSection<communication::UdpConfig>(data, error) &&
            validateDefaultSection<communication::TcpConfig>(data, error) &&
+           validateDefaultSection<protocol::ImuFilterSettings>(data, error) &&
            validateDefaultSection<Calculation::CalculationConfiguration>(data, error) &&
            validateDefaultSection<Calculation::ImuMountingOrder>(data, error) &&
            validateDefaultSection<storage::StorageConfiguration>(data, error) &&

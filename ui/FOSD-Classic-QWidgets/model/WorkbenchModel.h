@@ -10,6 +10,12 @@ namespace fosd {
 namespace application {
 enum class DisplayState { Stopped, Running, Paused };
 enum class RecordingState { Stopped, Starting, Recording, Stopping };
+struct DisplayedPointImportResult {
+    int importedCount = 0;
+    int modelPointCount = 0;
+    int pickedPointCount = 0;
+    int externalPointCount = 0;
+};
 struct WorkbenchState {
     bool hasModel = false, solving = true, configurationPending = false, modelPending = false;
     bool fbgConfigured = false, imuConnected = false, imuFrameAvailable = false, imuReferenceReady = false;
@@ -82,6 +88,9 @@ class WorkbenchModel final : public QObject {
     bool updateKeyPointsInBox(const std::array<double, 3> &first,
                               const std::array<double, 3> &second, bool add);
     bool upsertDisplayedPoint(const visualization::DisplayedPointDefinition &point);
+    bool importDisplayedPointsFromCsv(const QString &filePath,
+                                      DisplayedPointImportResult *summary = nullptr,
+                                      QString *error = nullptr);
     bool setDisplayedPointImuAddress(vtkIdType id, quint8 address);
     bool removeDisplayedPoints(const QVector<vtkIdType> &ids);
     bool displayAllKeyPoints();
@@ -188,12 +197,14 @@ class WorkbenchModel final : public QObject {
     bool tryCaptureImuReferenceForModel();
     bool canSolveImu() const;
     void refreshImuMarkerOrientations();
+    void syncCalculationExternalPoints();
     std::unique_ptr<protocol::ProtocolControl> m_protocol;
     std::unique_ptr<Calculation::CalculationControl> m_calculation;
     std::unique_ptr<visualization::VisualizationControl> m_visualization;
     Calculation::CalculationConfiguration m_configuration, m_pendingConfiguration;
     core::FrameSnapshotPtr m_frame;
     core::FrameSnapshotPtr m_imuFrame, m_pendingImuFrame;
+    core::PointMap m_syncedExternalPoints;
     QHash<quint8, visualization::KeyPointOrientation> m_imuMarkerOrientations;
     QTimer m_imuMarkerTimer;
     core::CalibratedDataPtr m_hardware;

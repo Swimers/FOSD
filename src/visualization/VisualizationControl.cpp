@@ -82,6 +82,7 @@ VisualizationControl::VisualizationControl(QObject *parent, vtkRenderWindow *ren
     VisualizationRuntimeSettings runtime;
     if (parameters.initialize(&runtime, &parameterError)) {
         m_deformation->setDeformationScale(runtime.deformationScale);
+        m_keyPoints->setDeformationScale(runtime.deformationScale);
         m_refreshTimer->setInterval(runtime.refreshIntervalMs);
     } else QMetaObject::invokeMethod(this, "errorOccurred", Qt::QueuedConnection, Q_ARG(QString, parameterError));
     m_interactorStyle->setCameraLocked(m_scene->cameraSettings().locked);
@@ -251,6 +252,8 @@ void VisualizationControl::setExpectedModelRevision(quint64 revision) {
     if (revision != m_expectedModelRevision) {
         m_picker->clearSelection();
         m_picker->setResult({});
+        m_keyPoints->setResult({});
+        m_keyPoints->updatePositions();
         m_colorResult.reset();
         m_customField = PointScalarField();
         m_colors->clear(m_deformation->displayMesh(), m_deformation->mapper());
@@ -284,6 +287,7 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
     }
     m_deformation->applyResult(result);
     m_picker->setResult(result);
+    m_keyPoints->setResult(result);
     m_keyPoints->updatePositions();
     m_picker->refreshSelection();
     m_colorResult = result;
@@ -305,6 +309,7 @@ void VisualizationControl::setDeformationScale(double scale) {
     if (!std::isfinite(scale))
         return;
     m_deformation->setDeformationScale(scale);
+    m_keyPoints->setDeformationScale(scale);
     m_keyPoints->updatePositions();
     m_picker->refreshSelection();
     emit displayedPointsUpdated();
@@ -316,6 +321,7 @@ void VisualizationControl::resetDeformation() {
     m_lastResultRevision = 0;
     m_deformation->resetDeformation();
     m_picker->setResult({});
+    m_keyPoints->setResult({});
     m_keyPoints->updatePositions();
     m_picker->refreshSelection();
     m_colorResult.reset();
@@ -553,7 +559,13 @@ QVector<PickedPointInfo> VisualizationControl::displayedPointInfos() const {
         info.pointId = point.pointId;
         if (point.source == DisplayedPointSource::External) {
             info.originalPositionMm = point.positionMm;
-            info.displayPositionMm = point.positionMm;
+            info.displayPositionMm = m_keyPoints->displayPosition(point);
+            if (m_colorResult) {
+                const auto delta = m_colorResult->externalDisplacementMap.constFind(point.pointId);
+                if (delta != m_colorResult->externalDisplacementMap.constEnd() && delta->size() == 3)
+                    for (int axis = 0; axis < 3; ++axis)
+                        info.displacementMm[axis] = (*delta)[axis];
+            }
         } else {
             const auto raw = model->value(point.pointId);
             for (int axis = 0; axis < 3; ++axis)

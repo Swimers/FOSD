@@ -10,12 +10,16 @@ namespace {
 
 constexpr int SensorsX = 4;
 constexpr int SensorsY = 2;
-constexpr int ControlsX = 4;
+constexpr int PatchesX = SensorsX / 2;
+constexpr int PatchesY = SensorsY / 2;
+constexpr int ControlsX = PatchesX + 2;
+constexpr int ControlsY = PatchesY + 2;
 constexpr double OriginX = 50.0;
 constexpr double OriginY = 110.0;
 constexpr double Spacing = 200.0;
 constexpr double MinimumNz = 0.10;
 static_assert(SensorsX * SensorsY == core::ImuCount, "Expected eight IMU addresses");
+static_assert(ControlsX * ControlsY == 12, "Paper uniform bi-quadratic B-spline uses 12 controls");
 
 using Row = ImuBSplineSurface::ControlHeights;
 constexpr int Anchor = std::tuple_size<Row>::value;
@@ -24,40 +28,64 @@ using Vector = std::array<double, SystemSize>;
 using Matrix = std::array<Vector, SystemSize>;
 using Tuple = std::array<double, 3>;
 
-struct Basis {
-    Tuple values;
-    Tuple derivatives;
+struct QuadBasis {
+    Tuple values{};
+    Tuple derivatives{};
+    Tuple second{};
 };
 
-Basis basis(double t) {
-    const double s = t * 0.5;
-    return {{0.5 * (1.0 - s) * (1.0 - s), 0.5 + s * (1.0 - s), 0.5 * s * s},
-            {0.5 * (s - 1.0), 0.5 - s, 0.5 * s}};
+// Yamaura et al. (CAD 63, 2015), Sec. 3.1--3.4 uniform quadratic basis on t in [0, 2].
+QuadBasis quadBasis2(double t) {
+    QuadBasis out;
+    out.values = {{0.5 - 0.5 * t + 0.125 * t * t, 0.5 + 0.5 * t - 0.25 * t * t, 0.125 * t * t}};
+    out.derivatives = {{-0.5 + 0.25 * t, 0.5 - 0.5 * t, 0.25 * t}};
+    out.second = {{0.25, -0.5, 0.25}};
+    return out;
 }
 
-Row tensor(int patch, const Tuple &x, const Tuple &y) {
+Row patchTensor(int pu, int pv, const Tuple &x, const Tuple &y) {
     Row row{};
     for (int j = 0; j < 3; ++j)
         for (int i = 0; i < 3; ++i)
-            row[j * ControlsX + patch + i] = x[i] * y[j];
+            row[(pv + j) * ControlsX + (pu + i)] = x[i] * y[j];
     return row;
 }
 
-void accumulate(Matrix &matrix, const Row &row) {
+void accumulate(Matrix &matrix, const Row &row, double weight = 1.0) {
     for (int i = 0; i < Anchor; ++i)
         for (int j = 0; j < Anchor; ++j)
-            matrix[i][j] += row[i] * row[j];
+            matrix[i][j] += weight * row[i] * row[j];
 }
 
-Matrix anchoredMatrix() {
+Matrix anchoredMatrix(double lambda) {
     Matrix matrix{};
-    const auto corner = tensor(0, basis(0.0).values, basis(0.0).values);
-    for (int i = 0; i < Anchor; ++i)
-        matrix[i][Anchor] = matrix[Anchor][i] = corner[i];
+    // Paper Sec. 3.2: h(0, 0) = (h00 + h10 + h01 + h11) / 4 = z0 = 0.
+    for (int index : {0, 1, ControlsX, ControlsX + 1})
+        matrix[index][Anchor] = matrix[Anchor][index] = 1.0;
+
+    if (lambda > 0.0) {
+        const double g = std::sqrt(3.0 / 5.0);
+        const std::array<double, 3> nodes{{-g, 0.0, g}};
+        const std::array<double, 3> weights{{5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0}};
+        for (int pv = 0; pv < PatchesY; ++pv) {
+            for (int pu = 0; pu < PatchesX; ++pu) {
+                for (int iv = 0; iv < 3; ++iv) {
+                    const auto by = quadBasis2(1.0 + nodes[iv]);
+                    for (int iu = 0; iu < 3; ++iu) {
+                        const auto bx = quadBasis2(1.0 + nodes[iu]);
+                        const double w = lambda * weights[iu] * weights[iv];
+                        accumulate(matrix, patchTensor(pu, pv, bx.second, by.values), w);
+                        accumulate(matrix, patchTensor(pu, pv, bx.derivatives, by.derivatives),
+                                   2.0 * w);
+                        accumulate(matrix, patchTensor(pu, pv, bx.values, by.second), w);
+                    }
+                }
+            }
+        }
+    }
     return matrix;
 }
 
-// Use partial pivoting for the small, indefinite constrained least-squares system.
 class SurfaceSystem {
 public:
     explicit SurfaceSystem(const Matrix &matrix) : m_lu(matrix) {
@@ -119,24 +147,38 @@ struct SensorRows {
 
 std::array<SensorRows, core::ImuCount> buildSensorRows() {
     std::array<SensorRows, core::ImuCount> rows{};
-    for (int i = 0; i < core::ImuCount; ++i) {
-        const int column = i % SensorsX;
-        const int patch = column / 2;
-        const auto x = basis(0.5 + column % 2);
-        const auto y = basis(0.5 + i / SensorsX);
-        rows[i] = {tensor(patch, x.derivatives, y.values), tensor(patch, x.values, y.derivatives)};
+    for (int index = 0; index < core::ImuCount; ++index) {
+        const int ix = index % SensorsX;
+        const int iy = index / SensorsX;
+        const int pu = ix / 2;
+        const int pv = iy / 2;
+        const auto x = quadBasis2(0.5 + double(ix % 2));
+        const auto y = quadBasis2(0.5 + double(iy % 2));
+        rows[index] = {patchTensor(pu, pv, x.derivatives, y.values),
+                       patchTensor(pu, pv, x.values, y.derivatives)};
     }
     return rows;
 }
 
+// Matches MATLAB absoluteNormal(q, "bodyToWorld"): n = R * [0; 0; 1], normalized with n(3) >= 0.
 bool upwardNormal(const core::ImuQuaternionSample &sample, Tuple &normal) {
     const auto &q = sample.quaternionWxyz;
-    const double length = std::sqrt(std::inner_product(q.begin(), q.end(), q.begin(), 0.0));
+    double lengthSquared = 0.0;
+    for (double component : q) {
+        if (!std::isfinite(component))
+            return false;
+        lengthSquared += component * component;
+    }
+    const double length = std::sqrt(lengthSquared);
     if (!std::isfinite(length) || length <= 1e-8)
         return false;
     const double w = q[0] / length, x = q[1] / length, y = q[2] / length, z = q[3] / length;
-    // Third column of the body-to-world rotation matrix.
     normal = {{2.0 * (x * z + y * w), 2.0 * (y * z - x * w), 1.0 - 2.0 * (x * x + y * y)}};
+    const double norm = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+    if (!std::isfinite(norm) || norm <= 1e-12)
+        return false;
+    for (double &component : normal)
+        component /= norm;
     if (normal[2] < 0.0)
         for (double &component : normal)
             component = -component;
@@ -151,12 +193,12 @@ bool ImuBSplineSurface::containsXY(double xMm, double yMm) {
 }
 
 bool ImuBSplineSurface::fit(const core::ImuFrame &frame, ControlHeights &heightsMm,
-                           const ImuMountingOrder &order) {
-    if (!order.isValid())
+                            const ImuMountingOrder &order, double lambda) {
+    if (!order.isValid() || !std::isfinite(lambda) || lambda < 0.0)
         return false;
     static const auto rows = buildSensorRows();
-    static const SurfaceSystem regularSystem([] {
-        auto matrix = anchoredMatrix();
+    static const SurfaceSystem zeroLambdaRegularSystem([] {
+        auto matrix = anchoredMatrix(0.0);
         for (const auto &row : rows) {
             accumulate(matrix, row.du);
             accumulate(matrix, row.dv);
@@ -179,21 +221,25 @@ bool ImuBSplineSurface::fit(const core::ImuFrame &frame, ControlHeights &heights
 
     Vector rhs{};
     bool allRegular = true;
+    int regularCount = 0;
     for (int i = 0; i < core::ImuCount; ++i) {
         const auto &n = normals[i];
         if (n[2] < MinimumNz) {
             allRegular = false;
             continue;
         }
+        ++regularCount;
         const double du = -Spacing * n[0] / n[2];
         const double dv = -Spacing * n[1] / n[2];
         for (int j = 0; j < Anchor; ++j)
             rhs[j] += rows[i].du[j] * du + rows[i].dv[j] * dv;
     }
-    if (allRegular)
-        return regularSystem.solve(rhs, heightsMm);
+    if (regularCount == 0)
+        return false;
+    if (allRegular && lambda == 0.0)
+        return zeroLambdaRegularSystem.solve(rhs, heightsMm);
 
-    auto matrix = anchoredMatrix();
+    auto matrix = anchoredMatrix(lambda);
     for (int i = 0; i < core::ImuCount; ++i) {
         const auto &n = normals[i];
         const auto &row = rows[i];
@@ -201,7 +247,7 @@ bool ImuBSplineSurface::fit(const core::ImuFrame &frame, ControlHeights &heights
             accumulate(matrix, row.du);
             accumulate(matrix, row.dv);
         } else {
-            // At near-vertical surfaces, constrain the slope ratio without dividing by nz.
+            // Paper Eq. (17): at near-vertical surfaces, constrain slope ratio without dividing by nz.
             Row tangent{};
             for (int j = 0; j < Anchor; ++j)
                 tangent[j] = n[1] * row.du[j] - n[0] * row.dv[j];
@@ -216,9 +262,15 @@ double ImuBSplineSurface::heightMm(double xMm, double yMm, const ControlHeights 
         return std::numeric_limits<double>::quiet_NaN();
     const double u = (xMm - OriginX) / Spacing;
     const double v = (yMm - OriginY) / Spacing;
-    const int patch = u < 2.0 ? 0 : 1;
-    const auto weights = tensor(patch, basis(u - 2.0 * patch).values, basis(v).values);
-    return std::inner_product(weights.begin(), weights.end(), heightsMm.begin(), 0.0);
+    const int pu = std::max(0, std::min(PatchesX - 1, int(std::floor(u / 2.0))));
+    const int pv = std::max(0, std::min(PatchesY - 1, int(std::floor(v / 2.0))));
+    const auto bx = quadBasis2(u - 2.0 * double(pu)).values;
+    const auto by = quadBasis2(v - 2.0 * double(pv)).values;
+    double z = 0.0;
+    for (int j = 0; j < 3; ++j)
+        for (int i = 0; i < 3; ++i)
+            z += heightsMm[size_t((pv + j) * ControlsX + (pu + i))] * bx[i] * by[j];
+    return z;
 }
 
 } // namespace Calculation

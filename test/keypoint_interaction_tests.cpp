@@ -561,6 +561,76 @@ private slots:
         QCOMPARE(manager.displayedPoints().size(), 1); // External display survives key edits.
         QCOMPARE(renderer->GetViewProps()->GetNumberOfItems(), 2);
     }
+
+    void externalPointsFollowDeformationAndScale() {
+        QTemporaryDir directory;
+        QFile file(directory.filePath("plate.stl"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("solid t\nfacet normal 0 0 1\nouter loop\nvertex 50 110 0\n"
+                   "vertex 250 110 0\nvertex 250 310 0\nendloop\nendfacet\nendsolid t\n");
+        file.close();
+
+        VisualizationControl control;
+        QVERIFY(control.loadModel(file.fileName()));
+        control.setExpectedModelRevision(5);
+
+        auto inDomain = display(5000);
+        inDomain.source = DisplayedPointSource::External;
+        inDomain.positionMm = {{150.0, 210.0, 2.0}};
+        auto outOfDomain = display(5001);
+        outOfDomain.source = DisplayedPointSource::External;
+        outOfDomain.positionMm = {{2000.0, 3000.0, 4.0}};
+        QVERIFY(control.setDisplayedPoints({inDomain, outOfDomain}));
+
+        // 1. Displacement mode with scaling.
+        core::CalculationResult disp;
+        disp.revision = 1;
+        disp.modelRevision = 5;
+        disp.geometrySource = core::GeometrySource::Displacement;
+        disp.displacementMap = {{0, {0, 0, 1}}, {1, {0, 0, 2}}, {2, {0, 0, 3}}};
+        disp.externalDisplacementMap = {{5000, {1.5, -2.0, 10.0}}};
+        disp.externalDeformedModel = {{5000, {151.5, 208.0, 12.0}}};
+        control.applyResult(std::make_shared<const core::CalculationResult>(disp));
+
+        auto infos = control.displayedPointInfos();
+        QCOMPARE(infos.size(), 2);
+        QCOMPARE(infos[0].originalPositionMm[2], 2.0);
+        QCOMPARE(infos[0].displacementMm[2], 10.0);
+        QCOMPARE(infos[0].displayPositionMm[0], 151.5);
+        QCOMPARE(infos[0].displayPositionMm[1], 208.0);
+        QCOMPARE(infos[0].displayPositionMm[2], 12.0);
+        QCOMPARE(infos[1].displayPositionMm[0], 2000.0);
+        QCOMPARE(infos[1].displacementMm[2], 0.0);
+
+        control.setDeformationScale(2.0);
+        infos = control.displayedPointInfos();
+        QCOMPARE(infos[0].displayPositionMm[0], 153.0);
+        QCOMPARE(infos[0].displayPositionMm[1], 206.0);
+        QCOMPARE(infos[0].displayPositionMm[2], 22.0);
+        QCOMPARE(infos[0].displacementMm[2], 10.0); // Unscaled physical displacement.
+
+        // 2. Direct surface mode uses externalDeformedModel directly.
+        core::CalculationResult surface;
+        surface.revision = 2;
+        surface.modelRevision = 5;
+        surface.geometrySource = core::GeometrySource::SurfacePositions;
+        surface.deformedModel = {{0, {50, 110, 0}}, {1, {250, 110, 5}}, {2, {250, 310, 8}}};
+        surface.externalDeformedModel = {{5000, {150.0, 210.0, 17.25}}};
+        control.applyResult(std::make_shared<const core::CalculationResult>(surface));
+        infos = control.displayedPointInfos();
+        QCOMPARE(infos[0].displayPositionMm[0], 150.0);
+        QCOMPARE(infos[0].displayPositionMm[1], 210.0);
+        QCOMPARE(infos[0].displayPositionMm[2], 17.25);
+        QCOMPARE(infos[1].displayPositionMm[2], 4.0);
+
+        // 3. Reset deformation returns external markers to their fixed coordinates.
+        control.resetDeformation();
+        infos = control.displayedPointInfos();
+        QCOMPARE(infos[0].displayPositionMm[0], 150.0);
+        QCOMPARE(infos[0].displayPositionMm[1], 210.0);
+        QCOMPARE(infos[0].displayPositionMm[2], 2.0);
+        QCOMPARE(infos[0].displacementMm[2], 0.0);
+    }
 };
 QTEST_GUILESS_MAIN(KeyPointInteractionTests)
 #include "keypoint_interaction_tests.moc"

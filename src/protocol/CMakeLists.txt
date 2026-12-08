@@ -11,6 +11,8 @@ add_library(fosd_protocol STATIC
     ProtocolControl.cpp
     ImuPoller.h
     ImuPoller.cpp
+    ImuFilter.h
+    ImuFilter.cpp
     ModbusRtu.h
     ModbusRtu.cpp
 )
@@ -27,4 +29,5 @@ target_link_libraries(fosd_protocol
         Qt5::Core
         fosd_core
         fosd_communication
+        fosd_parameters
 )

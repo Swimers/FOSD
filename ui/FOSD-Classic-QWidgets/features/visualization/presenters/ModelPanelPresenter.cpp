@@ -28,14 +28,26 @@ bool ModelPanelPresenter::localAction(const QString &action, const QVariantMap &
 }
 
 bool ModelPanelPresenter::prepareAction(const QString &action, QVariantMap &fields) {
-    if (!m_host || action != "pbtn_ModelLoad")
+    if (!m_host)
         return true;
-    const bool save = false;
-    const QString path =
-        m_host->chooseFile(save, tr("选择文件"), tr("STL 模型 (*.stl);;所有文件 (*)"));
-    if (path.isEmpty())
-        return false;
-    fields["filePath"] = path;
+    if (action == "pbtn_ModelLoad") {
+        const QString path =
+            m_host->chooseFile(false, tr("选择文件"), tr("STL 模型 (*.stl);;所有文件 (*)"));
+        if (path.isEmpty())
+            return false;
+        fields["filePath"] = path;
+        return true;
+    }
+    if (m_panel == PanelId::KeyPointSelect && action == "pbtn_ImportCsv") {
+        if (!text(fields, "filePath").isEmpty())
+            return true;
+        const QString path =
+            m_host->chooseFile(false, tr("选择关键点 CSV 文件"), tr("CSV 文件 (*.csv);;所有文件 (*)"));
+        if (path.isEmpty())
+            return false;
+        fields["filePath"] = path;
+        return true;
+    }
     return true;
 }
 
@@ -264,6 +276,25 @@ bool ModelPanelPresenter::markerAction(const QString &action, const QVariantMap 
             success = view.setDisplayedPoints({});
         else if (action == "pbtn_DisplayAllKeys") {
             success = view.displayAllKeyPoints();
+        } else if (action == "pbtn_ImportCsv") {
+            const QString filePath = text(fields, "filePath");
+            if (filePath.isEmpty()) {
+                message = tr("请选择要导入的 CSV 文件");
+                return false;
+            }
+            application::DisplayedPointImportResult summary;
+            QString importError;
+            success = view.importDisplayedPointsFromCsv(filePath, &summary, &importError);
+            if (success) {
+                message = tr("已导入 %1 个点（模型关键点 %2、坐标拾取 %3、模型外固定点 %4）")
+                              .arg(summary.importedCount)
+                              .arg(summary.modelPointCount)
+                              .arg(summary.pickedPointCount)
+                              .arg(summary.externalPointCount);
+            } else {
+                message = importError.isEmpty() ? tr("CSV 批量导入失败") : importError;
+            }
+            return success;
         } else if (action == "cbox_KeyPointID") {
             vtkIdType id = -1;
             success = pointId(text(fields, action), &id) && model && model->contains(id);

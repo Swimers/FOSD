@@ -1,4 +1,5 @@
 #include "FOSD-Classic-QWidgets/model/WorkbenchModel.h"
+#include "FOSD-Classic-QWidgets/application/IWorkbenchView.h"
 #include "FOSD-Classic-QWidgets/features/visualization/presenters/ModelPanelPresenter.h"
 #include "FOSD-Classic-QWidgets/features/visualization/presenters/VisualizationPresenter.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dviewdockpanel.h"
@@ -16,6 +17,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <cmath>
 #include <vtkAutoInit.h>
 VTK_MODULE_INIT(vtkRenderingOpenGL2);
 VTK_MODULE_INIT(vtkRenderingFreeType);
@@ -260,6 +262,187 @@ private slots:
         QCOMPARE(runtime.keyPointShape(), KeyPointShape::Sphere);
         QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSplineSurface));
         QCOMPARE(runtime.keyPointShape(), KeyPointShape::Cube);
+    }
+
+    void externalPointUpdatesThroughWorkbenchPipeline() {
+        using Calculation::ReconstructionMethod;
+        QTemporaryDir directory;
+        QFile file(directory.filePath("plate.stl"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("solid t\nfacet normal 0 0 1\nouter loop\nvertex 50 110 0\n"
+                   "vertex 250 110 0\nvertex 250 310 0\nendloop\nendfacet\nendsolid t\n");
+        file.close();
+
+        application::WorkbenchModel runtime;
+        KeyPointSelectView display;
+        ModelPanelPresenter displayPresenter(PanelId::KeyPointSelect, &display);
+        displayPresenter.setModel(&runtime);
+        QVERIFY(runtime.loadModel(file.fileName()));
+        QTRY_VERIFY(!runtime.state().modelPending);
+        QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSplineSurface));
+
+        // Add external point ID 5000 at (150, 210, 0) through the UI presenter.
+        auto *source = display.findChild<QComboBox *>("cbox_PointSource");
+        auto *table = display.findChild<QTableWidget *>("tablew_PointPara");
+        QVERIFY(source && table);
+        source->setCurrentIndex(1);
+        displayPresenter.execute("cbox_PointSource");
+        display.findChild<QLineEdit *>("edit_ExternalPointID")->setText("5000");
+        display.findChild<QLineEdit *>("edit_ExternalX")->setText("150");
+        display.findChild<QLineEdit *>("edit_ExternalY")->setText("210");
+        display.findChild<QLineEdit *>("edit_ExternalZ")->setText("0");
+        display.findChild<QPushButton *>("pbtn_AddPoint")->click();
+        QTRY_COMPARE(runtime.displayedPoints().size(), 1);
+
+        // Submit an inclined IMU frame (uniform slope dz/dx = 0.2 => z(150,210) = 0.2 * 100 = 20 mm).
+        core::ImuFrame frame;
+        frame.sequence = 1;
+        const double pitchRad = std::atan(-0.2);
+        const std::array<double, 4> q{{std::cos(pitchRad / 2.0), 0.0, std::sin(pitchRad / 2.0), 0.0}};
+        for (int i = 0; i < core::ImuCount; ++i) {
+            frame.samples[i].address = quint8(core::ImuFirstAddress + i);
+            frame.samples[i].quaternionWxyz = q;
+            frame.samples[i].receivedAtUtc = QDateTime::currentDateTimeUtc();
+        }
+        core::FrameSnapshot snapshot;
+        snapshot.protocolId = QStringLiteral("wit-modbus-rtu");
+        snapshot.revision = 1;
+        snapshot.receivedAtUtc = QDateTime::currentDateTimeUtc();
+        snapshot.data = std::make_shared<const core::ImuFrame>(frame);
+
+        QSignalSpy results(&runtime.calculation(), &Calculation::CalculationControl::resultReady);
+        runtime.calculation().submitFrame(std::make_shared<const core::FrameSnapshot>(snapshot));
+        QTRY_COMPARE(results.size(), 1);
+        const auto result = runtime.calculation().dataModel()->latest();
+        QVERIFY(result && result->externalDeformedModel.contains(5000));
+        QVERIFY(std::abs(result->externalDeformedModel[5000][2] - 20.0) < 1e-6);
+
+        runtime.visualization().applyResult(result);
+        const auto infos = runtime.displayedPointInfos();
+        QCOMPARE(infos.size(), 1);
+        QVERIFY(std::abs(infos[0].displayPositionMm[2] - 20.0) < 1e-6);
+
+        display.findChild<QRadioButton *>("radioButton")->click();
+        QTRY_COMPARE(table->item(0, 3)->text(), QString("20.00"));
+    }
+
+    void csvBatchImportAndPicking() {
+        struct StubHost final : IWorkbenchView {
+            QString fileToChoose;
+            IView *panelView(PanelId) const override { return nullptr; }
+            void selectPage(int) override {}
+            void showPanel(PanelId) override {}
+            void closePanel(PanelId) override {}
+            void windowAction(PanelId, WindowAction) override {}
+            void applyTheme(bool) override {}
+            QString chooseFile(bool, const QString &, const QString &) override {
+                return fileToChoose;
+            }
+        };
+
+        QTemporaryDir directory;
+        QFile stl(directory.filePath("plate.stl"));
+        QVERIFY(stl.open(QIODevice::WriteOnly));
+        stl.write("solid t\nfacet normal 0 0 1\nouter loop\nvertex 50 110 0\n"
+                  "vertex 250 110 0\nvertex 250 310 0\nendloop\nendfacet\nendsolid t\n");
+        stl.close();
+
+        application::WorkbenchModel runtime;
+        KeyPointSelectView display;
+        StubHost host;
+        ModelPanelPresenter displayPresenter(PanelId::KeyPointSelect, &display, &host);
+        displayPresenter.setModel(&runtime);
+        QVERIFY(runtime.loadModel(stl.fileName()));
+        QTRY_VERIFY(!runtime.state().modelPending);
+
+        // Clear key points first to prove CSV import restores pickable key-point membership.
+        QVERIFY(runtime.setKeyPoints({}));
+        QVERIFY(runtime.keyPoints().isEmpty());
+
+        // 1. Mixed UTF-8 BOM CSV with model ID, coordinate nearest-vertex pick, and external points.
+        const QString mixedCsvPath = directory.filePath("mixed.csv");
+        {
+            QFile csv(mixedCsvPath);
+            QVERIFY(csv.open(QIODevice::WriteOnly));
+            csv.write("\xEF\xBB\xBF"
+                      "# Sample batch keypoint import\n"
+                      "ID,来源,名称,X(mm),Y(mm),Z(mm),IMU,方块边长,拾取半径\n"
+                      "0,model,origin-node,,,,0x50,10,\n"
+                      ",pick,picked-corner,248.5,111.5,0.2,0x51,12,5\n"
+                      "5000,external,IMU-0,150,210,0,0x52,14,\n"
+                      ",external,auto-ext,350,210,0,,16,\n");
+        }
+        host.fileToChoose = mixedCsvPath;
+        auto *importBtn = display.findChild<QPushButton *>("pbtn_ImportCsv");
+        auto *table = display.findChild<QTableWidget *>("tablew_PointPara");
+        QVERIFY(importBtn && table);
+        QSignalSpy finished(&displayPresenter, &PanelPresenter::actionFinished);
+        importBtn->click();
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY2(finished.last()[1].toBool(), qPrintable(finished.last()[2].toString()));
+        QCOMPARE(runtime.displayedPoints().size(), 4);
+        QCOMPARE(table->rowCount(), 4);
+        // Model point 0 and picked nearest vertex 1 are now in keyPoints and pickable!
+        QVERIFY(runtime.visualization().selectPoint(0).valid);
+        QVERIFY(runtime.visualization().selectPoint(1).valid);
+        const auto pts = runtime.displayedPoints();
+        QCOMPARE(pts[0].pointId, vtkIdType(0));
+        QCOMPARE(pts[0].source, visualization::DisplayedPointSource::Model);
+        QCOMPARE(pts[0].label, QString("origin-node"));
+        QCOMPARE(pts[0].imuAddress, quint8(0x50));
+        QCOMPARE(pts[1].pointId, vtkIdType(1));
+        QCOMPARE(pts[1].source, visualization::DisplayedPointSource::Model);
+        QCOMPARE(pts[1].label, QString("picked-corner"));
+        QCOMPARE(pts[1].imuAddress, quint8(0x51));
+        QCOMPARE(pts[2].pointId, vtkIdType(5000));
+        QCOMPARE(pts[2].source, visualization::DisplayedPointSource::External);
+        QCOMPARE(pts[2].positionMm[0], 150.0);
+        QCOMPARE(pts[2].positionMm[1], 210.0);
+        QCOMPARE(pts[2].cubeSideLengthMm, 14.0);
+        QCOMPARE(pts[2].imuAddress, quint8(0x52));
+        QCOMPARE(pts[3].source, visualization::DisplayedPointSource::External);
+        QVERIFY(pts[3].pointId >= 5001);
+
+        // 2. Legacy Excel trackingpoint CSV format with trailing commas picks nearest vertex.
+        const QString legacyCsvPath = directory.filePath("legacy.csv");
+        {
+            QFile csv(legacyCsvPath);
+            QVERIFY(csv.open(QIODevice::WriteOnly));
+            csv.write("ID,名称, X(mm), Y(mm), Z(mm),,,,,,,\n"
+                      "1,top-right,251,309,0,,,,,,,\n");
+        }
+        application::DisplayedPointImportResult summary;
+        QString error;
+        QVERIFY2(runtime.importDisplayedPointsFromCsv(legacyCsvPath, &summary, &error),
+                 qPrintable(error));
+        QCOMPARE(summary.importedCount, 1);
+        QCOMPARE(summary.pickedPointCount, 1);
+        QCOMPARE(runtime.displayedPoints().size(), 5);
+        QCOMPARE(runtime.displayedPoints().last().pointId, vtkIdType(2));
+        QCOMPARE(runtime.displayedPoints().last().label, QString("top-right"));
+
+        // 3. Tolerance violation and invalid IMU roll back atomically without mutating state.
+        const QString badTolPath = directory.filePath("bad_tol.csv");
+        {
+            QFile csv(badTolPath);
+            QVERIFY(csv.open(QIODevice::WriteOnly));
+            csv.write("source,x,y,z,max_distance\n"
+                      "pick,999,999,0,5\n");
+        }
+        QVERIFY(!runtime.importDisplayedPointsFromCsv(badTolPath, &summary, &error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(runtime.displayedPoints().size(), 5);
+
+        const QString badImuPath = directory.filePath("bad_imu.csv");
+        {
+            QFile csv(badImuPath);
+            QVERIFY(csv.open(QIODevice::WriteOnly));
+            csv.write("id,source,x,y,z,imu\n"
+                      "5010,external,150,210,0,0x99\n");
+        }
+        QVERIFY(!runtime.importDisplayedPointsFromCsv(badImuPath, &summary, &error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(runtime.displayedPoints().size(), 5);
     }
 };
 

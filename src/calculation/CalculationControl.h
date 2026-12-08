@@ -39,6 +39,7 @@ public slots:
     void setImuReference(const fosd::core::FrameSnapshotPtr &snapshot);
     void setModel(const fosd::core::ModelData &model);
     void clearModel();
+    void setExternalPoints(const fosd::core::PointMap &points);
     void processFrame(const fosd::core::FrameSnapshotPtr &snapshot);
 private slots:
     void pollLatest();
@@ -66,6 +67,7 @@ private:
     ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;
     StrainCalibration *m_calibration = nullptr;
     core::ModelDataPtr m_model;
+    core::PointMap m_externalPoints;
     core::FrameSnapshotPtr m_seenFrame;
     quint64 m_modelRevision = 0;
     quint64 m_configurationRevision = 0;
@@ -98,6 +100,9 @@ public:
     void setRunning(bool enabled);
     void setModel(const core::ModelData &model);
     void clearModel();
+    // Register external displayed points (ID -> original {x,y,z} in mm) so
+    // each solved frame also evaluates their deformed coordinates/displacements.
+    void setExternalPoints(const core::PointMap &points);
     // Replay/manual input when constructed without a repository. Complete,
     // immutable snapshots only; do not combine replay with automatic polling.
     void submitFrame(const core::FrameSnapshotPtr &snapshot);
@@ -126,6 +131,7 @@ signals:
     void requestSetImuReference(const fosd::core::FrameSnapshotPtr &snapshot);
     void requestSetModel(const fosd::core::ModelData &model);
     void requestClearModel();
+    void requestSetExternalPoints(const fosd::core::PointMap &points);
     void requestRunning(bool enabled);
     void runningChanged(bool enabled);
     void requestFrame(const fosd::core::FrameSnapshotPtr &snapshot);

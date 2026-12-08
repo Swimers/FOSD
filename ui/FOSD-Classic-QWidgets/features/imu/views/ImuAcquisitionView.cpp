@@ -1,5 +1,7 @@
 #include "ImuAcquisitionView.h"
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -9,6 +11,7 @@
 #include <QSerialPortInfo>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QtMath>
@@ -52,6 +55,13 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
       m_refresh(new QPushButton(tr("刷新串口"), this)),
       m_start(new QPushButton(tr("开始采集"), this)),
       m_stop(new QPushButton(tr("停止采集"), this)), m_status(new QLabel(this)),
+      m_movingAverageEnabled(new QCheckBox(tr("均值滤波"), this)),
+      m_movingAverageWindow(new QSpinBox(this)),
+      m_lowPassEnabled(new QCheckBox(tr("低通滤波"), this)),
+      m_lowPassAlpha(new QDoubleSpinBox(this)),
+      m_resetFilter(new QPushButton(tr("恢复默认"), this)),
+      m_applyFilter(new QPushButton(tr("应用滤波"), this)),
+      m_filterStatus(new QLabel(this)),
       m_recordingButton(new QPushButton(this)), m_recordingPath(new QLineEdit(this)),
       m_recordingStatus(new QLabel(this)),
       m_resetMountingOrder(new QPushButton(tr("恢复默认顺序"), this)),
@@ -87,6 +97,39 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     connectionLayout->addLayout(controls);
     connectionLayout->addWidget(m_status);
     layout->addWidget(connection);
+
+    auto *filter = new QGroupBox(tr("IMU 数据滤波（采集后 → 重构与显示前）"), this);
+    auto *filterLayout = new QVBoxLayout(filter);
+    auto *filterControls = new QHBoxLayout;
+    m_movingAverageEnabled->setObjectName(QStringLiteral("check_ImuMovingAverage"));
+    m_movingAverageWindow->setObjectName(QStringLiteral("spin_ImuMovingAverageWindow"));
+    m_movingAverageWindow->setRange(1, 64);
+    m_movingAverageWindow->setSuffix(tr(" 帧"));
+    m_movingAverageWindow->setToolTip(tr("滑动均值滤波窗口长度（1～64 帧）"));
+    m_lowPassEnabled->setObjectName(QStringLiteral("check_ImuLowPass"));
+    m_lowPassAlpha->setObjectName(QStringLiteral("spin_ImuLowPassAlpha"));
+    m_lowPassAlpha->setRange(0.01, 1.00);
+    m_lowPassAlpha->setSingleStep(0.05);
+    m_lowPassAlpha->setDecimals(2);
+    m_lowPassAlpha->setToolTip(tr("一阶低通平滑系数 α（0.01～1.00，越小滤波越平滑）"));
+    m_resetFilter->setObjectName(QStringLiteral("pbtn_ImuFilterReset"));
+    m_applyFilter->setObjectName(QStringLiteral("pbtn_ImuFilterApply"));
+    m_filterStatus->setObjectName(QStringLiteral("label_ImuFilterStatus"));
+    m_filterStatus->setTextFormat(Qt::PlainText);
+    m_filterStatus->setWordWrap(true);
+    filterControls->addWidget(m_movingAverageEnabled);
+    filterControls->addWidget(new QLabel(tr("窗口"), filter));
+    filterControls->addWidget(m_movingAverageWindow);
+    filterControls->addSpacing(12);
+    filterControls->addWidget(m_lowPassEnabled);
+    filterControls->addWidget(new QLabel(tr("系数 α"), filter));
+    filterControls->addWidget(m_lowPassAlpha);
+    filterControls->addStretch(1);
+    filterControls->addWidget(m_resetFilter);
+    filterControls->addWidget(m_applyFilter);
+    filterLayout->addLayout(filterControls);
+    filterLayout->addWidget(m_filterStatus);
+    layout->addWidget(filter);
 
     auto *mounting = new QGroupBox(tr("IMU 安装顺序标定"), this);
     auto *mountingLayout = new QVBoxLayout(mounting);
@@ -190,6 +233,25 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
         updateMountingOrderControls();
         emit mountingOrderRequested(mountingOrderDraft());
     });
+    connect(m_movingAverageEnabled, &QCheckBox::toggled, this,
+            [this] { updateFilterControls(); });
+    connect(m_movingAverageWindow, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this] { updateFilterControls(); });
+    connect(m_lowPassEnabled, &QCheckBox::toggled, this,
+            [this] { updateFilterControls(); });
+    connect(m_lowPassAlpha, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            [this] { updateFilterControls(); });
+    connect(m_resetFilter, &QPushButton::clicked, this, [this] {
+        setFilterDraft(FilterSettings{});
+        updateFilterControls();
+    });
+    connect(m_applyFilter, &QPushButton::clicked, this, [this] {
+        m_filterState = FilterState::Saving;
+        updateFilterControls();
+        emit filterSettingsRequested(filterDraft());
+    });
+    setFilterDraft(FilterSettings{});
+    updateFilterControls();
     setMountingOrderDraft(defaultMountingOrder());
     updateMountingOrderControls();
     setRecordingState(false, false, {}, {});
@@ -259,6 +321,80 @@ void ImuAcquisitionView::showMountingOrderError(const QString &message) {
     m_mountingOrderState = MountingOrderState::Editing;
     updateMountingOrderControls(loading ? tr("加载安装顺序失败：%1").arg(message)
                                        : tr("保存安装顺序失败：%1").arg(message));
+}
+
+ImuAcquisitionView::FilterSettings ImuAcquisitionView::filterDraft() const {
+    FilterSettings settings;
+    settings.movingAverageEnabled = m_movingAverageEnabled->isChecked();
+    settings.movingAverageWindow = m_movingAverageWindow->value();
+    settings.lowPassEnabled = m_lowPassEnabled->isChecked();
+    settings.lowPassAlpha = m_lowPassAlpha->value();
+    return settings;
+}
+
+void ImuAcquisitionView::setFilterDraft(const FilterSettings &settings) {
+    const QSignalBlocker blockMaEnable(m_movingAverageEnabled);
+    const QSignalBlocker blockMaWindow(m_movingAverageWindow);
+    const QSignalBlocker blockLpEnable(m_lowPassEnabled);
+    const QSignalBlocker blockLpAlpha(m_lowPassAlpha);
+    m_movingAverageEnabled->setChecked(settings.movingAverageEnabled);
+    m_movingAverageWindow->setValue(settings.movingAverageWindow);
+    m_lowPassEnabled->setChecked(settings.lowPassEnabled);
+    m_lowPassAlpha->setValue(settings.lowPassAlpha);
+}
+
+void ImuAcquisitionView::updateFilterControls(const QString &message) {
+    const auto draft = filterDraft();
+    const bool editing = m_filterState == FilterState::Editing;
+    const bool changed = draft != m_appliedFilterSettings;
+    m_movingAverageEnabled->setEnabled(editing);
+    m_movingAverageWindow->setEnabled(editing && draft.movingAverageEnabled);
+    m_lowPassEnabled->setEnabled(editing);
+    m_lowPassAlpha->setEnabled(editing && draft.lowPassEnabled);
+    m_resetFilter->setEnabled(editing && draft != FilterSettings{});
+    m_applyFilter->setEnabled(editing && changed);
+
+    if (!message.isEmpty()) {
+        m_filterStatus->setText(message);
+    } else if (m_filterState == FilterState::Loading) {
+        m_filterStatus->setText(tr("正在加载滤波配置…"));
+    } else if (m_filterState == FilterState::Saving) {
+        m_filterStatus->setText(tr("正在保存并应用滤波配置…"));
+    } else if (changed) {
+        m_filterStatus->setText(tr("滤波参数有待应用的修改。"));
+    } else {
+        QStringList stages;
+        if (m_appliedFilterSettings.movingAverageEnabled &&
+            m_appliedFilterSettings.movingAverageWindow > 1)
+            stages.append(tr("均值滤波(%1 帧)").arg(m_appliedFilterSettings.movingAverageWindow));
+        if (m_appliedFilterSettings.lowPassEnabled && m_appliedFilterSettings.lowPassAlpha < 1.0)
+            stages.append(tr("低通滤波(α=%1)")
+                              .arg(m_appliedFilterSettings.lowPassAlpha, 0, 'f', 2));
+        m_filterStatus->setText(stages.isEmpty()
+                                    ? tr("当前滤波：直通（未启用滤波）")
+                                    : tr("当前滤波链路：%1").arg(stages.join(tr(" → "))));
+    }
+}
+
+void ImuAcquisitionView::setFilterSettings(const FilterSettings &settings) {
+    m_appliedFilterSettings = settings;
+    setFilterDraft(settings);
+    if (m_filterState == FilterState::Loading)
+        m_filterState = FilterState::Editing;
+    updateFilterControls();
+}
+
+void ImuAcquisitionView::filterSettingsAccepted(bool changed) {
+    m_filterState = FilterState::Editing;
+    updateFilterControls(changed ? tr("滤波参数已保存并生效，滤波状态已重置。")
+                                 : tr("滤波参数已保存。"));
+}
+
+void ImuAcquisitionView::showFilterSettingsError(const QString &message) {
+    const bool loading = m_filterState == FilterState::Loading;
+    m_filterState = FilterState::Editing;
+    updateFilterControls(loading ? tr("加载滤波配置失败：%1").arg(message)
+                                 : tr("保存滤波配置失败：%1").arg(message));
 }
 
 void ImuAcquisitionView::setRecordingState(bool recording, bool pending, const QString &path,

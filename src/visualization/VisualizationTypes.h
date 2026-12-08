@@ -67,7 +67,8 @@ struct KeyPointAxesSettings {
     std::array<double, 3> initialEulerDegrees{{0.0, 0.0, 0.0}};
 };
 
-// Model points follow the deformed mesh; external points keep fixed world coordinates.
+// Model points follow the deformed mesh; external points follow calculated deformation when
+// inside the active reconstruction domain and fall back to their fixed coordinates otherwise.
 // An external ID must not identify a vertex in the current model.
 struct DisplayedPointDefinition {
     vtkIdType pointId = -1;

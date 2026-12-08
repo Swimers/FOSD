@@ -1,9 +1,14 @@
 #include "ParameterTestIsolation.h"
+#include "config/ParameterStore.h"
+#include "protocol/ImuFilter.h"
 #include "protocol/ImuPoller.h"
 #include "protocol/ModbusRtu.h"
 #include "protocol/ProtocolControl.h"
 #include <QSignalSpy>
+#include <QtMath>
 #include <QtTest>
+#include <cmath>
+#include <limits>
 
 using namespace fosd;
 using protocol::detail::ImuPoller;
@@ -15,6 +20,22 @@ QByteArray quaternionReply(quint8 address) {
                                               QByteArray::fromHex("084000e00020008000"));
 }
 
+core::ImuQuaternionSample rollSample(quint8 address, double rollDegrees, double sign = 1.0) {
+    core::ImuQuaternionSample sample;
+    sample.address = address;
+    const double halfRad = qDegreesToRadians(rollDegrees) * 0.5;
+    sample.quaternionWxyz = {{sign * std::cos(halfRad), sign * std::sin(halfRad), 0.0, 0.0}};
+    sample.receivedAtUtc = QDateTime::currentDateTimeUtc();
+    return sample;
+}
+
+double rollDegreesOf(const core::ImuQuaternionSample &sample) {
+    const auto &q = sample.quaternionWxyz;
+    const double norm = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+    const double w = q[0] / norm, x = q[1] / norm, y = q[2] / norm, z = q[3] / norm;
+    return qRadiansToDegrees(std::atan2(2.0 * (w*x + y*z), 1.0 - 2.0 * (x*x + y*y)));
+}
+
 } // namespace
 
 class ImuAcquisitionTests : public QObject {
@@ -24,6 +45,8 @@ private slots:
     void wireFormatAndFraming();
     void completeRoundProducesOrderedSamples();
     void invalidRoundIsDroppedAndNextRoundRecovers();
+    void imuFilterMovingAverageAndLowPass();
+    void imuFilterSettingsPersistAndValidate();
     void failedImuStartDoesNotAffectLegacyFrames();
     void serialLoopbackPublishesSnapshotAndReleasesPort();
 };
@@ -133,6 +156,114 @@ void ImuAcquisitionTests::invalidRoundIsDroppedAndNextRoundRecovers() {
     QCOMPARE(errors.at(2).at(0).value<quint8>(), quint8(0x57));
     QCOMPARE(samples.mid(0, 5), (QVector<quint8>{0x51, 0x52, 0x53, 0x55, 0x56}));
     QCOMPARE(samples.size(), 5 + core::ImuCount);
+}
+
+void ImuAcquisitionTests::imuFilterMovingAverageAndLowPass() {
+    // 1. Moving average reduces alternating jitter and aligns antipodal -q flips.
+    protocol::ImuFilterSettings maOnly;
+    maOnly.movingAverageEnabled = true;
+    maOnly.movingAverageWindow = 4;
+    maOnly.lowPassEnabled = false;
+    protocol::ImuQuaternionFilter filter(maOnly);
+
+    const std::array<double, 4> jitter{{-10.0, 10.0, -10.0, 10.0}};
+    core::ImuQuaternionSample out;
+    for (size_t i = 0; i < jitter.size(); ++i) {
+        const double sign = (i % 2 == 0) ? 1.0 : -1.0; // Flip q <-> -q every frame
+        out = filter.filterSample(rollSample(0x50, jitter[i], sign));
+    }
+    QVERIFY(std::abs(rollDegreesOf(out)) < 1e-6);
+
+    // Independent channel state: 0x51 is unaffected by 0x50 history.
+    const auto otherChannel = filter.filterSample(rollSample(0x51, 25.0));
+    QVERIFY(std::abs(rollDegreesOf(otherChannel) - 25.0) < 1e-6);
+
+    // 2. First-order low-pass step response converges monotonically via SLERP.
+    protocol::ImuFilterSettings lpOnly;
+    lpOnly.movingAverageEnabled = false;
+    lpOnly.lowPassEnabled = true;
+    lpOnly.lowPassAlpha = 0.25;
+    filter.setSettings(lpOnly);
+
+    const auto init = filter.filterSample(rollSample(0x50, 0.0));
+    QVERIFY(std::abs(rollDegreesOf(init)) < 1e-6);
+    const auto step1 = filter.filterSample(rollSample(0x50, 40.0, -1.0)); // antipodal target
+    QVERIFY(std::abs(rollDegreesOf(step1) - 10.0) < 1e-4);
+    double prev = rollDegreesOf(step1);
+    for (int i = 0; i < 30; ++i) {
+        const double current = rollDegreesOf(filter.filterSample(rollSample(0x50, 40.0)));
+        QVERIFY(current >= prev - 1e-9);
+        QVERIFY(current <= 40.0 + 1e-6);
+        prev = current;
+    }
+    QVERIFY(std::abs(prev - 40.0) < 0.05);
+
+    // 3. Cascaded moving average + low-pass attenuates high-frequency spikes.
+    protocol::ImuFilterSettings cascade;
+    cascade.movingAverageEnabled = true;
+    cascade.movingAverageWindow = 5;
+    cascade.lowPassEnabled = true;
+    cascade.lowPassAlpha = 0.3;
+    filter.setSettings(cascade);
+
+    for (int i = 0; i < 5; ++i)
+        filter.filterSample(rollSample(0x50, 0.0));
+    const double spikeOut = rollDegreesOf(filter.filterSample(rollSample(0x50, 30.0)));
+    QVERIFY(spikeOut > 0.5 && spikeOut < 5.0);
+
+    // 4. Bypass mode passes raw sample through unchanged.
+    protocol::ImuFilterSettings bypass;
+    bypass.movingAverageEnabled = false;
+    bypass.lowPassEnabled = false;
+    filter.setSettings(bypass);
+    const auto raw = rollSample(0x50, 17.5);
+    const auto passthrough = filter.filterSample(raw);
+    QCOMPARE(passthrough.quaternionWxyz, raw.quaternionWxyz);
+}
+
+void ImuAcquisitionTests::imuFilterSettingsPersistAndValidate() {
+    ParameterTestIsolation settings;
+    settings.reset();
+    {
+        protocol::ProtocolControl protocol;
+        QSignalSpy available(&protocol, &protocol::ProtocolControl::imuFilterSettingsAvailable);
+        QSignalSpy accepted(&protocol, &protocol::ProtocolControl::imuFilterSettingsAccepted);
+        QSignalSpy errors(&protocol, &protocol::ProtocolControl::imuFilterSettingsError);
+        QTRY_VERIFY(available.count() >= 1);
+
+        protocol::ImuFilterSettings invalid;
+        invalid.movingAverageWindow = 0;
+        protocol.setImuFilterSettings(invalid);
+        QTRY_COMPARE(errors.count(), 1);
+        QCOMPARE(accepted.count(), 0);
+
+        invalid.movingAverageWindow = 5;
+        invalid.lowPassAlpha = 1.5;
+        protocol.setImuFilterSettings(invalid);
+        QTRY_COMPARE(errors.count(), 2);
+
+        invalid.lowPassAlpha = std::numeric_limits<double>::quiet_NaN();
+        protocol.setImuFilterSettings(invalid);
+        QTRY_COMPARE(errors.count(), 3);
+
+        protocol::ImuFilterSettings custom;
+        custom.movingAverageEnabled = true;
+        custom.movingAverageWindow = 8;
+        custom.lowPassEnabled = true;
+        custom.lowPassAlpha = 0.2;
+        protocol.setImuFilterSettings(custom);
+        QTRY_COMPARE(accepted.count(), 1);
+        QCOMPARE(accepted.first().first().toBool(), true);
+        QCOMPARE(protocol.imuFilterSettings(), custom);
+
+        protocol::ImuFilterSettings persisted;
+        QVERIFY(config::ParameterStore().read(&persisted, true));
+        QCOMPARE(persisted, custom);
+    }
+
+    protocol::ProtocolControl restarted;
+    QCOMPARE(restarted.imuFilterSettings().movingAverageWindow, 8);
+    QVERIFY(std::abs(restarted.imuFilterSettings().lowPassAlpha - 0.2) < 1e-9);
 }
 
 void ImuAcquisitionTests::failedImuStartDoesNotAffectLegacyFrames() {

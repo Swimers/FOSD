@@ -46,6 +46,32 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
             [imu](const fosd::protocol::ProtocolError &error) {
                 imu->showError(error.imuAddress, error.message);
             });
+    const auto toViewFilter = [](const fosd::protocol::ImuFilterSettings &s) {
+        ImuAcquisitionView::FilterSettings view;
+        view.movingAverageEnabled = s.movingAverageEnabled;
+        view.movingAverageWindow = s.movingAverageWindow;
+        view.lowPassEnabled = s.lowPassEnabled;
+        view.lowPassAlpha = s.lowPassAlpha;
+        return view;
+    };
+    imu->setFilterSettings(toViewFilter(protocol->imuFilterSettings()));
+    connect(imu, &ImuAcquisitionView::filterSettingsRequested, protocol,
+            [protocol](const ImuAcquisitionView::FilterSettings &view) {
+                fosd::protocol::ImuFilterSettings settings;
+                settings.movingAverageEnabled = view.movingAverageEnabled;
+                settings.movingAverageWindow = view.movingAverageWindow;
+                settings.lowPassEnabled = view.lowPassEnabled;
+                settings.lowPassAlpha = view.lowPassAlpha;
+                protocol->setImuFilterSettings(settings);
+            });
+    connect(protocol, &ProtocolControl::imuFilterSettingsAvailable, imu,
+            [imu, toViewFilter](const fosd::protocol::ImuFilterSettings &settings) {
+                imu->setFilterSettings(toViewFilter(settings));
+            });
+    connect(protocol, &ProtocolControl::imuFilterSettingsAccepted, imu,
+            &ImuAcquisitionView::filterSettingsAccepted);
+    connect(protocol, &ProtocolControl::imuFilterSettingsError, imu,
+            &ImuAcquisitionView::showFilterSettingsError);
     connect(imu, &ImuAcquisitionView::mountingOrderRequested, calculation,
             [calculation](const ImuAcquisitionView::MountingOrder &addresses) {
                 ImuMountingOrder order;

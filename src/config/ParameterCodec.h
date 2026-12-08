@@ -208,6 +208,14 @@ template <> struct ParameterCodec<Calculation::ImuMountingOrder> {
 template <>
 bool validateParameter(const Calculation::ImuMountingOrder &v, bool ready, QString *error);
 
+template <> struct ParameterCodec<protocol::ImuFilterSettings> {
+    static QString section();
+    static void fields(ParameterArchive &archive, protocol::ImuFilterSettings &value);
+};
+
+template <>
+bool validateParameter(const protocol::ImuFilterSettings &v, bool ready, QString *error);
+
 template <> struct ParameterCodec<storage::StorageConfiguration> {
     static QString section();
     static void fields(ParameterArchive &archive, storage::StorageConfiguration &value);

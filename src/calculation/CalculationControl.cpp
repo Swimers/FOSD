@@ -176,6 +176,24 @@ void CalculationWorker::clearModel() {
     m_seenFrame.reset();
 }
 
+void CalculationWorker::setExternalPoints(const core::PointMap &points) {
+    for (auto point = points.constBegin(); point != points.constEnd(); ++point) {
+        const auto &xyz = point.value();
+        if (point.key() < 0 || xyz.size() != 3 || !std::isfinite(xyz[0]) ||
+            !std::isfinite(xyz[1]) || !std::isfinite(xyz[2])) {
+            reportError(QStringLiteral("externalPoints"),
+                        QStringLiteral(
+                            "External point %1 requires a nonnegative ID and three finite coordinates")
+                            .arg(qlonglong(point.key())));
+            return;
+        }
+    }
+    if (points == m_externalPoints)
+        return;
+    m_externalPoints = points;
+    m_seenFrame.reset();
+}
+
 void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     if (m_stopping)
         return;
@@ -290,6 +308,29 @@ void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
         result.displacementMap.insert(point.key(), delta);
         result.deformedModel.insert(point.key(), deformed);
     }
+    for (auto point = m_externalPoints.constBegin(); point != m_externalPoints.constEnd();
+         ++point) {
+        const auto &xyz = point.value();
+        Point3D position;
+        position.x = xyz[0];
+        position.y = xyz[1];
+        position.z = xyz[2];
+        const Displacement displacement = algorithm.calculateDisplacement(position, dofs);
+        QVector<double> delta(3), deformed(3);
+        bool finite = true;
+        for (int axis = 0; axis < 3; ++axis) {
+            delta[axis] = displacement[size_t(axis)] * 1000.0;
+            deformed[axis] = xyz[axis] + delta[axis];
+            if (!std::isfinite(delta[axis]) || !std::isfinite(deformed[axis])) {
+                finite = false;
+                break;
+            }
+        }
+        if (finite) {
+            result.externalDisplacementMap.insert(point.key(), delta);
+            result.externalDeformedModel.insert(point.key(), deformed);
+        }
+    }
     // Publish only after every point succeeded. Never deform the previous result.
     const auto published = m_output->publish(std::move(result));
     emit resultReady(published);
@@ -321,6 +362,13 @@ void CalculationWorker::publishSurfaceResult(const core::FrameSnapshotPtr &snaps
             return;
         }
         result.deformedModel.insert(point.key(), {xyz[0], xyz[1], z});
+    }
+    for (auto point = m_externalPoints.constBegin(); point != m_externalPoints.constEnd();
+         ++point) {
+        const auto &xyz = point.value();
+        const double z = ImuBSplineSurface::heightMm(xyz[0], xyz[1], heights);
+        if (std::isfinite(z))
+            result.externalDeformedModel.insert(point.key(), {xyz[0], xyz[1], z});
     }
     emit resultReady(m_output->publish(std::move(result)));
 }
@@ -370,6 +418,8 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
             &detail::CalculationWorker::setModel, Qt::QueuedConnection);
     connect(this, &CalculationControl::requestClearModel, m_worker,
             &detail::CalculationWorker::clearModel, Qt::QueuedConnection);
+    connect(this, &CalculationControl::requestSetExternalPoints, m_worker,
+            &detail::CalculationWorker::setExternalPoints, Qt::QueuedConnection);
     connect(this, &CalculationControl::requestFrame, m_worker,
             &detail::CalculationWorker::processFrame, Qt::QueuedConnection);
 
@@ -443,6 +493,10 @@ void CalculationControl::setRawPointMap(const core::PointMap &rawPointMap) {
 
 void CalculationControl::clearModel() {
     emit requestClearModel();
+}
+
+void CalculationControl::setExternalPoints(const core::PointMap &points) {
+    emit requestSetExternalPoints(points);
 }
 
 void CalculationControl::submitFrame(const core::FrameSnapshotPtr &snapshot) {

@@ -12,10 +12,12 @@ constexpr int SamplesY = 2;
 constexpr int PatchesX = SamplesX / 2;
 constexpr int PatchesY = SamplesY / 2;
 constexpr int ControlsX = PatchesX + 2;
-constexpr int ControlCount = ControlsX * (PatchesY + 2);
+constexpr int ControlsY = PatchesY + 2;
+constexpr int ControlCount = ControlsX * ControlsY;
 constexpr int SystemSize = ControlCount + 1;
 constexpr int QuaternionSize = 4;
 static_assert(SamplesX * SamplesY == core::ImuCount, "The spline needs a 4x2 IMU grid");
+static_assert(ControlCount == 12, "Paper uniform bi-quadratic B-spline for 4x2 grid uses 12 controls");
 
 double sampleCoordinate(double positionMm, double firstSensorMm, double spacingMm) {
     return (positionMm - firstSensorMm) / spacingMm + 0.5;
@@ -26,29 +28,31 @@ bool insideDomain(double u, double v) {
 }
 
 using Vector3 = std::array<double, 3>;
+using Matrix3 = std::array<Vector3, 3>;
 using Row = std::array<double, ControlCount>;
 using SystemVector = std::array<double, SystemSize>;
 using SystemMatrix = std::array<SystemVector, SystemSize>;
 
-struct Basis {
-    Vector3 value;
-    Vector3 first;
+struct QuadBasis {
+    Vector3 value{};
+    Vector3 first{};
+    Vector3 second{};
 };
 
-Basis quadraticBasis(double t) {
-    return {{0.5 - t / 2.0 + t * t / 8.0, 0.5 + t / 2.0 - t * t / 4.0, t * t / 8.0},
-            {-0.5 + t / 4.0, 0.5 - t / 2.0, t / 4.0}};
+// Yamaura et al. (CAD 63, 2015), Sec. 3.1--3.4 uniform quadratic basis on t in [0, 2].
+QuadBasis quadBasis2(double t) {
+    QuadBasis out;
+    out.value = {{0.5 - 0.5 * t + 0.125 * t * t, 0.5 + 0.5 * t - 0.25 * t * t, 0.125 * t * t}};
+    out.first = {{-0.5 + 0.25 * t, 0.5 - 0.5 * t, 0.25 * t}};
+    out.second = {{0.25, -0.5, 0.25}};
+    return out;
 }
 
-int controlIndex(int patchX, int patchY, int i, int j) {
-    return patchX + i + ControlsX * (patchY + j);
-}
-
-Row tensorRow(int patchX, int patchY, const Vector3 &basisX, const Vector3 &basisY) {
+Row patchTensorRow(int pu, int pv, const Vector3 &bu, const Vector3 &bv) {
     Row row{};
     for (int j = 0; j < 3; ++j)
         for (int i = 0; i < 3; ++i)
-            row[controlIndex(patchX, patchY, i, j)] = basisX[i] * basisY[j];
+            row[(pu + i) + ControlsX * (pv + j)] = bu[i] * bv[j];
     return row;
 }
 
@@ -58,32 +62,29 @@ void addOuterProduct(SystemMatrix &matrix, const Row &row, double weight) {
             matrix[i][j] += weight * row[i] * row[j];
 }
 
+// Paper Eq. (19)--(20): exact 3-point Gauss-Legendre integration of h_uu^2 + 2*h_uv^2 + h_vv^2.
 void addFairing(SystemMatrix &matrix, double lambda) {
-    if (lambda == 0.0)
+    if (lambda <= 0.0)
         return;
     const double g = std::sqrt(3.0 / 5.0);
-    const std::array<double, 3> nodes{{1.0 - g, 1.0, 1.0 + g}};
+    const std::array<double, 3> nodes{{-g, 0.0, g}};
     const std::array<double, 3> weights{{5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0}};
-    const Vector3 second{{0.25, -0.5, 0.25}};
-    // Paper Eq. (19): integrate h_uu^2 + 2*h_uv^2 + h_vv^2 on each patch.
-    for (int patchY = 0; patchY < PatchesY; ++patchY) {
-        for (int patchX = 0; patchX < PatchesX; ++patchX) {
-            for (int j = 0; j < 3; ++j) {
-                const auto v = quadraticBasis(nodes[j]);
-                for (int i = 0; i < 3; ++i) {
-                    const auto u = quadraticBasis(nodes[i]);
-                    const double weight = lambda * weights[i] * weights[j];
-                    addOuterProduct(matrix, tensorRow(patchX, patchY, second, v.value), weight);
-                    addOuterProduct(matrix, tensorRow(patchX, patchY, u.first, v.first), 2.0 * weight);
-                    addOuterProduct(matrix, tensorRow(patchX, patchY, u.value, second), weight);
+    for (int pv = 0; pv < PatchesY; ++pv) {
+        for (int pu = 0; pu < PatchesX; ++pu) {
+            for (int iv = 0; iv < 3; ++iv) {
+                const auto bv = quadBasis2(1.0 + nodes[iv]);
+                for (int iu = 0; iu < 3; ++iu) {
+                    const auto bu = quadBasis2(1.0 + nodes[iu]);
+                    const double w = lambda * weights[iu] * weights[iv];
+                    addOuterProduct(matrix, patchTensorRow(pu, pv, bu.second, bv.value), w);
+                    addOuterProduct(matrix, patchTensorRow(pu, pv, bu.first, bv.first), 2.0 * w);
+                    addOuterProduct(matrix, patchTensorRow(pu, pv, bu.value, bv.second), w);
                 }
             }
         }
     }
 }
 
-// The paper's anchored KKT system is only 13x13. Pivoted LU handles the
-// indefinite matrix and lets regular frames reuse one factorization.
 class Factorization {
 public:
     void factor(SystemMatrix matrix) {
@@ -154,16 +155,36 @@ Strain flattenFrame(const core::ImuFrame &frame) {
     return measurements;
 }
 
-bool normalFromQuaternion(const double *q, Vector3 &normal) {
+bool rotationFromQuaternionWxyz(const double *q, Matrix3 &rotm) {
     double magnitudeSquared = 0.0;
-    for (int i = 0; i < QuaternionSize; ++i)
+    for (int i = 0; i < QuaternionSize; ++i) {
+        if (!std::isfinite(q[i]))
+            return false;
         magnitudeSquared += q[i] * q[i];
+    }
     const double magnitude = std::sqrt(magnitudeSquared);
     if (!std::isfinite(magnitude) || magnitude <= 1e-8)
         return false;
     const double w = q[0] / magnitude, x = q[1] / magnitude;
     const double y = q[2] / magnitude, z = q[3] / magnitude;
-    normal = {{2.0 * (x * z + y * w), 2.0 * (y * z - x * w), 1.0 - 2.0 * (x * x + y * y)}};
+    rotm = {{{{1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)}},
+             {{2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)}},
+             {{2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)}}}};
+    return true;
+}
+
+// Matches MATLAB relativeNormal(qReference, qCurrent, "bodyToWorld"):
+// Rrelative = R0.' * R1, n = Rrelative * [0; 0; 1], normalized with n(3) >= 0.
+bool relativeNormalFromRotations(const Matrix3 &r0, const Matrix3 &r1, Vector3 &normal) {
+    const Vector3 z1{{r1[0][2], r1[1][2], r1[2][2]}};
+    normal = {{r0[0][0] * z1[0] + r0[1][0] * z1[1] + r0[2][0] * z1[2],
+               r0[0][1] * z1[0] + r0[1][1] * z1[1] + r0[2][1] * z1[2],
+               r0[0][2] * z1[0] + r0[1][2] * z1[1] + r0[2][2] * z1[2]}};
+    const double norm = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+    if (!std::isfinite(norm) || norm <= 1e-12)
+        return false;
+    for (double &component : normal)
+        component /= norm;
     if (normal[2] < 0.0)
         for (double &component : normal)
             component = -component;
@@ -171,6 +192,10 @@ bool normalFromQuaternion(const double *q, Vector3 &normal) {
 }
 
 } // namespace
+
+struct ImuBSplineIFE::ReferenceState {
+    std::array<Matrix3, core::ImuCount> rotations{};
+};
 
 struct ImuBSplineIFE::SurfaceSolver {
     explicit SurfaceSolver(const Settings &settings) : settings(settings) {
@@ -190,53 +215,79 @@ struct ImuBSplineIFE::SurfaceSolver {
         if (enabled < 4)
             return;
 
-        // Paper Sec. 3.2: h(0,0) is the mean of the four corner controls.
-        for (int j = 0; j < 2; ++j) {
-            for (int i = 0; i < 2; ++i) {
-                const int index = controlIndex(0, 0, i, j);
-                baseMatrix[index][ControlCount] = baseMatrix[ControlCount][index] = 1.0;
-            }
-        }
+        // Paper Sec. 3.2: KKT anchor h(0,0) = (h00 + h10 + h01 + h11) / 4 = z0 = 0.
+        for (int index : {0, 1, ControlsX, ControlsX + 1})
+            baseMatrix[index][ControlCount] = baseMatrix[ControlCount][index] = 1.0;
+
         addFairing(baseMatrix, settings.lambda);
         auto regularMatrix = baseMatrix;
         for (int index = 0; index < core::ImuCount; ++index) {
-            quaternionOffset[index] = QuaternionSize *
-                (settings.mountingOrder.sensorAddresses[index] - core::ImuFirstAddress);
-            const int i = index % SamplesX, j = index / SamplesX;
-            const auto u = quadraticBasis(0.5 + i % 2);
-            const auto v = quadraticBasis(0.5 + j % 2);
-            slopeU[index] = tensorRow(i / 2, j / 2, u.first, v.value);
-            slopeV[index] = tensorRow(i / 2, j / 2, u.value, v.first);
-            addOuterProduct(regularMatrix, slopeU[index], settings.weights[index]);
-            addOuterProduct(regularMatrix, slopeV[index], settings.weights[index]);
+            quaternionOffset[index] =
+                QuaternionSize * (settings.mountingOrder.sensorAddresses[index] - core::ImuFirstAddress);
+            const int ix = index % SamplesX;
+            const int iy = index / SamplesX;
+            const int pu = ix / 2;
+            const int pv = iy / 2;
+            const double u = 0.5 + double(ix % 2);
+            const double v = 0.5 + double(iy % 2);
+            const auto bu = quadBasis2(u);
+            const auto bv = quadBasis2(v);
+            slopeU[index] = patchTensorRow(pu, pv, bu.first, bv.value);
+            slopeV[index] = patchTensorRow(pu, pv, bu.value, bv.first);
+            if (settings.weights[index] > 0.0) {
+                addOuterProduct(regularMatrix, slopeU[index], settings.weights[index]);
+                addOuterProduct(regularMatrix, slopeV[index], settings.weights[index]);
+            }
         }
         regular.factor(regularMatrix);
         valid = true;
     }
 
-    NodeDofs fit(const Strain &measurements) const {
+    bool extractReference(const Strain &measurements, ReferenceState &out) const {
+        if (!valid || measurements.size() != core::ImuCount * QuaternionSize)
+            return false;
+        for (int index = 0; index < core::ImuCount; ++index) {
+            if (settings.weights[index] == 0.0) {
+                out.rotations[index] = {{{{1.0, 0.0, 0.0}}, {{0.0, 1.0, 0.0}}, {{0.0, 0.0, 1.0}}}};
+                continue;
+            }
+            if (!rotationFromQuaternionWxyz(measurements.data() + quaternionOffset[index],
+                                            out.rotations[index]))
+                return false;
+        }
+        return true;
+    }
+
+    NodeDofs fitRelative(const ReferenceState &reference, const Strain &measurements) const {
         if (!valid || measurements.size() != core::ImuCount * QuaternionSize)
             return {};
 
         SystemVector rhs{};
         std::array<Vector3, core::ImuCount> normals{};
         bool allRegular = true;
+        int regularCount = 0;
         for (int index = 0; index < core::ImuCount; ++index) {
             const double weight = settings.weights[index];
             if (weight == 0.0)
                 continue;
+            Matrix3 rCurrent{};
+            if (!rotationFromQuaternionWxyz(measurements.data() + quaternionOffset[index], rCurrent))
+                return {};
             auto &n = normals[index];
-            if (!normalFromQuaternion(measurements.data() + quaternionOffset[index], n))
+            if (!relativeNormalFromRotations(reference.rotations[index], rCurrent, n))
                 return {};
             if (n[2] < settings.minimumAbsNz) {
                 allRegular = false;
                 continue;
             }
+            ++regularCount;
             const double bu = -weight * (settings.spacingXMm / 1000.0) * n[0] / n[2];
             const double bv = -weight * (settings.spacingYMm / 1000.0) * n[1] / n[2];
             for (int i = 0; i < ControlCount; ++i)
                 rhs[i] += slopeU[index][i] * bu + slopeV[index][i] * bv;
         }
+        if (regularCount == 0)
+            return {};
         if (allRegular)
             return regular.solve(rhs);
 
@@ -284,10 +335,10 @@ bool ImuBSplineIFE::Settings::containsXY(double xMm, double yMm) const {
 QString ImuBSplineIFE::IFEId() const { return QStringLiteral("IMU.BSpline"); }
 
 bool ImuBSplineIFE::setReferenceFrame(const core::ImuFrame &frame) {
-    auto reference = m_solver->fit(flattenFrame(frame));
-    if (reference.empty())
+    std::unique_ptr<ReferenceState> reference(new ReferenceState);
+    if (!m_solver->extractReference(flattenFrame(frame), *reference))
         return false;
-    m_reference.swap(reference);
+    m_reference = std::move(reference);
     return true;
 }
 
@@ -296,13 +347,9 @@ NodeDofs ImuBSplineIFE::calculateFrameDofs(const core::ImuFrame &frame) const {
 }
 
 NodeDofs ImuBSplineIFE::calculateDofs(const Strain &measurements) const {
-    if (m_reference.empty())
+    if (!m_reference)
         return {};
-    auto current = m_solver->fit(measurements);
-    // The shared spline basis is linear in the controls, so evaluate only the difference.
-    for (size_t i = 0; i < current.size(); ++i)
-        current[i] -= m_reference[i];
-    return current;
+    return m_solver->fitRelative(*m_reference, measurements);
 }
 
 Displacement ImuBSplineIFE::calculateDisplacement(const Point3D &point, const NodeDofs &dofs) const {
@@ -312,14 +359,16 @@ Displacement ImuBSplineIFE::calculateDisplacement(const Point3D &point, const No
     if (dofs.size() != ControlCount || !insideDomain(u, v))
         return {{0.0, 0.0, std::numeric_limits<double>::quiet_NaN()}};
 
-    const int patchX = std::min(int(u / 2.0), PatchesX - 1);
-    const int patchY = std::min(int(v / 2.0), PatchesY - 1);
-    const auto basisX = quadraticBasis(u - 2.0 * patchX);
-    const auto basisY = quadraticBasis(v - 2.0 * patchY);
+    const int pu = std::max(0, std::min(PatchesX - 1, int(std::floor(u / 2.0))));
+    const int pv = std::max(0, std::min(PatchesY - 1, int(std::floor(v / 2.0))));
+    const double ul = u - 2.0 * double(pu);
+    const double vl = v - 2.0 * double(pv);
+    const auto bu = quadBasis2(ul).value;
+    const auto bv = quadBasis2(vl).value;
     double dz = 0.0;
     for (int j = 0; j < 3; ++j)
         for (int i = 0; i < 3; ++i)
-            dz += dofs[controlIndex(patchX, patchY, i, j)] * basisX.value[i] * basisY.value[j];
+            dz += dofs[size_t((pu + i) + ControlsX * (pv + j))] * bu[i] * bv[j];
     return {{0.0, 0.0, dz}};
 }
 

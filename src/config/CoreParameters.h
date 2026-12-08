@@ -80,6 +80,24 @@ struct ImuMountingOrder {
     bool isValid() const;
 };
 } // namespace Calculation
+namespace protocol {
+struct ImuFilterSettings {
+    bool movingAverageEnabled = true;
+    int movingAverageWindow = 5;
+    bool lowPassEnabled = true;
+    double lowPassAlpha = 0.3;
+
+    bool operator==(const ImuFilterSettings &other) const {
+        return movingAverageEnabled == other.movingAverageEnabled &&
+               movingAverageWindow == other.movingAverageWindow &&
+               lowPassEnabled == other.lowPassEnabled &&
+               lowPassAlpha == other.lowPassAlpha;
+    }
+    bool operator!=(const ImuFilterSettings &other) const {
+        return !(*this == other);
+    }
+};
+} // namespace protocol
 namespace storage {
 using PointId = core::PointId;
 enum class StorageFormat { Csv, SQLite };

@@ -25,6 +25,8 @@ struct CalculationResult {
     QVector<double> nodeDofs;
     PointMap displacementMap; // {dx,dy,dz}, millimetres. Empty for direct surfaces.
     ModelData deformedModel;  // Final vertex coordinates in millimetres, before display scaling.
+    PointMap externalDisplacementMap; // {dx,dy,dz} in mm for external displayed points inside domain.
+    ModelData externalDeformedModel;  // Final coordinates in mm for external displayed points.
     GeometrySource geometrySource = GeometrySource::Displacement;
 };
 using CalculationResultPtr = std::shared_ptr<const CalculationResult>;
