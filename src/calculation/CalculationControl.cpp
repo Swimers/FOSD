@@ -1,6 +1,7 @@
 #include "CalculationControl.h"
 #include "config/ParameterStore.h"
 #include "HYYIFE.h"
+#include "Wing3FbgIFE.h"
 #include "ImuBSplineSurface.h"
 #include <QTimer>
 #include <algorithm>
@@ -96,11 +97,12 @@ void CalculationWorker::configure(const CalculationConfiguration &configuration)
     }
     QString persistError;
     if (!config::ParameterStore().write(configuration, true, &persistError)) { reportError("configuration", persistError); return; }
-    if (m_method != ReconstructionMethod::HyyIfe) {
+    if (isImuMethod(m_method)) {
         m_method = ReconstructionMethod::HyyIfe;
         m_output->clear();
     }
     m_algorithm = std::move(algorithm);
+    m_wing3Algorithm.reset(new Wing3FbgIFE);
     m_calibration->setCalibrationStrainData(configuration.strainCalibration);
     m_calibration->setCalibrationChannelData(configuration.channelCalibration);
     m_seenFrame.reset();
@@ -119,7 +121,7 @@ void CalculationWorker::setImuMountingOrder(const ImuMountingOrder &order) {
         m_imuMountingOrder = order;
         m_imuMountingOrderReady = true;
         m_imuDisplacementAlgorithm.reset();
-        if (m_method != ReconstructionMethod::HyyIfe)
+        if (isImuMethod(m_method))
             selectReconstructionMethod(m_method);
     }
     emit imuMountingOrderAvailable(m_imuMountingOrder);
@@ -158,11 +160,13 @@ void CalculationWorker::setModel(const core::ModelData &model) {
 }
 
 void CalculationWorker::pollLatest() {
-    const bool imu = m_method != ReconstructionMethod::HyyIfe;
+    const bool imu = isImuMethod(m_method);
     const auto &input = imu ? m_imuInput : m_input;
+    const IFrameIFE *fbgAlgorithm =
+        m_method == ReconstructionMethod::Wing3FbgIfe ? m_wing3Algorithm.get() : m_algorithm.get();
     const bool ready = imu ? m_imuMountingOrderReady &&
                              (m_method == ReconstructionMethod::ImuBSplineSurface || m_imuDisplacementAlgorithm)
-                           : bool(m_algorithm);
+                           : bool(fbgAlgorithm);
     if (m_stopping || !m_running || !input || !ready)
         return;
     const auto snapshot = input->latest();
@@ -198,7 +202,7 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     if (m_stopping)
         return;
     const quint64 revision = snapshot ? snapshot->revision : 0;
-    if (m_method != ReconstructionMethod::HyyIfe) {
+    if (isImuMethod(m_method)) {
         if (!m_imuMountingOrderReady) {
             reportError(QStringLiteral("solve"), QStringLiteral("Set a valid IMU mounting order first"), revision);
             return;
@@ -231,7 +235,9 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         publishResult(snapshot, *m_imuDisplacementAlgorithm, dofs);
         return;
     }
-    if (!m_algorithm) {
+    const IFrameIFE *activeAlgorithm =
+        m_method == ReconstructionMethod::Wing3FbgIfe ? m_wing3Algorithm.get() : m_algorithm.get();
+    if (!activeAlgorithm) {
         reportError(QStringLiteral("solve"), QStringLiteral("Set a valid configuration first"),
                     revision);
         return;
@@ -273,7 +279,15 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     // Hardware calibration does not require an imported geometric model.
     if (!m_model)
         return;
-    publishResult(snapshot, *m_algorithm, m_algorithm->calculateDofs(strains), strains);
+    const auto dofs = activeAlgorithm->calculateDofs(strains);
+    if (dofs.empty()) {
+        reportError(QStringLiteral("solve"),
+                    QStringLiteral("Could not solve FBG deformation for %1")
+                        .arg(activeAlgorithm->IFEId()),
+                    revision);
+        return;
+    }
+    publishResult(snapshot, *activeAlgorithm, dofs, strains);
 }
 
 void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,

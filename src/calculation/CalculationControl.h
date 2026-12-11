@@ -20,7 +20,12 @@ struct CalculationError {
     quint64 sourceRevision = 0;
 };
 using IFEFactory = std::function<std::unique_ptr<IFrameIFE>()>;
-enum class ReconstructionMethod { HyyIfe, ImuBSpline, ImuBSplineSurface };
+enum class ReconstructionMethod { HyyIfe, Wing3FbgIfe, ImuBSpline, ImuBSplineSurface };
+
+inline bool isImuMethod(ReconstructionMethod method) {
+    return method == ReconstructionMethod::ImuBSpline ||
+           method == ReconstructionMethod::ImuBSplineSurface;
+}
 
 namespace detail {
 class CalculationWorker final : public QObject {
@@ -62,6 +67,7 @@ private:
     std::shared_ptr<core::CalculationRepository> m_output;
     IFEFactory m_factory;
     std::unique_ptr<IFrameIFE> m_algorithm;
+    std::unique_ptr<IFrameIFE> m_wing3Algorithm;
     std::unique_ptr<ImuBSplineIFE> m_imuDisplacementAlgorithm;
     ImuMountingOrder m_imuMountingOrder;
     ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;

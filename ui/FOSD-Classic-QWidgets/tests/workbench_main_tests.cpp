@@ -109,7 +109,7 @@ private slots:
     QVERIFY(methods && capture && status && start && pause && stop && reset && pointStatus);
     QVERIFY(scale && scalar && scalarField && realScale && metric && metricValue);
     QVERIFY(coordinates && pointTable);
-    QCOMPARE(methods->count(), 3);
+    QCOMPARE(methods->count(), 4);
     QCOMPARE(methods->currentIndex(), 0);
     QVERIFY(capture->isHidden());
     QVERIFY(!capture->isEnabled());
@@ -135,7 +135,7 @@ private slots:
         methods->setCurrentIndex(index);
         return QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, index));
     };
-    QVERIFY(select(1));
+    QVERIFY(select(2));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSpline);
     QVERIFY(capture->isVisible());
     QVERIFY(!capture->isEnabled() && !model.result());
@@ -182,7 +182,7 @@ private slots:
     QTRY_VERIFY(model.result());
     QCOMPARE(model.result()->algorithmId, QStringLiteral("HYY.IFE"));
 
-    QVERIFY(select(1));
+    QVERIFY(select(2));
     QVERIFY(capture->isVisible());
     QVERIFY(model.state().imuReferenceReady);
     protocol.imuStateChanged(ConnectionState::Closed);
@@ -233,6 +233,10 @@ private slots:
     QCOMPARE(pointTable->item(0, 3)->text(), QStringLiteral("--"));
 
     QVERIFY(select(1));
+    QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::Wing3FbgIfe);
+    QVERIFY(capture->isHidden());
+
+    QVERIFY(select(2));
     QVERIFY(!model.result() && !model.state().solving && capture->isVisible());
     QVERIFY(scale->isEnabled() && scalar->isEnabled() && scalarField->isEnabled());
     QVERIFY(realScale->isHidden() && model.scalarColorSettings().enabled);

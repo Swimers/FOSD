@@ -36,6 +36,7 @@
             <item>
               <widget class="QComboBox" name="cbox_ReconstructionMethod">
                 <item><property name="text"><string>FBG · IFE</string></property></item>
+                <item><property name="text"><string>FBG · 三通道机翼 IFE</string></property></item>
                 <item><property name="text"><string>IMU · B 样条位移</string></property></item>
                 <item><property name="text"><string>IMU · B 样条直接曲面</string></property></item>
               </widget>

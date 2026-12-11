@@ -1,0 +1,7 @@
+add_executable(Wing3FbgSimulator main.cpp)
+target_link_libraries(Wing3FbgSimulator PRIVATE fosd_calculation fosd_protocol Qt5::Network)
+set_target_properties(Wing3FbgSimulator PROPERTIES WIN32_EXECUTABLE OFF)
+if(FOSD_BUILD_TESTS)
+    add_test(NAME test_wing3_fbg_pipeline COMMAND Wing3FbgSimulator --self-test)
+    set_tests_properties(test_wing3_fbg_pipeline PROPERTIES TIMEOUT 60)
+endif()

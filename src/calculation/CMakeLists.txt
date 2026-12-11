@@ -6,6 +6,8 @@ add_library(fosd_calculation STATIC
     StrainCalibration.h
     HYYIFE.cpp
     HYYIFE.h
+    Wing3FbgIFE.cpp
+    Wing3FbgIFE.h
     ImuBSplineIFE.cpp
     ImuBSplineIFE.h
     ImuBSplineSurface.cpp

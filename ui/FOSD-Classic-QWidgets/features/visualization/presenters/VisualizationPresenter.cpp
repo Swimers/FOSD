@@ -14,9 +14,9 @@ namespace ui {
 namespace classic {
 namespace {
 using Calculation::ReconstructionMethod;
-constexpr std::array<ReconstructionMethod, 3> ReconstructionMethods{{
-    ReconstructionMethod::HyyIfe, ReconstructionMethod::ImuBSpline,
-    ReconstructionMethod::ImuBSplineSurface}};
+constexpr std::array<ReconstructionMethod, 4> ReconstructionMethods{{
+    ReconstructionMethod::HyyIfe, ReconstructionMethod::Wing3FbgIfe,
+    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface}};
 constexpr const char *MarkerAxisControls[] = {
     "ckbox_MarkerAxisX", "ckbox_MarkerAxisY", "ckbox_MarkerAxisZ"};
 constexpr const char *MarkerAngleControls[] = {
@@ -215,7 +215,7 @@ void VisualizationPresenter::refresh() {
     auto s = m_model->state();
     if (m_panel == PanelId::Visualization) {
         const bool running = s.display == application::DisplayState::Running;
-        const bool imu = s.reconstructionMethod != ReconstructionMethod::HyyIfe;
+        const bool imu = Calculation::isImuMethod(s.reconstructionMethod);
         const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
         const auto method = std::find(ReconstructionMethods.begin(), ReconstructionMethods.end(),
                                       s.reconstructionMethod);

@@ -1,6 +1,7 @@
 #include "ParameterTestIsolation.h"
 #include "calculation/CalculationControl.h"
 #include "calculation/ImuBSplineSurface.h"
+#include "calculation/Wing3FbgIFE.h"
 #include "protocol/ProtocolControl.h"
 #include "protocol/MPWavelengthParser.h"
 #include "communication/PacketDecoders.h"
@@ -214,6 +215,7 @@ private slots:
     void workerTraversesWholeModel();
     void failuresPreservePreviousResult();
     void defaultHyyPipeline();
+    void wing3FbgCantileverReconstruction();
     void imuSplineDisplacement();
     void imuSplineSteepNormalAndFairing();
     void imuMountingOrderAppliesToBothModesAndPersists();
@@ -928,6 +930,111 @@ void CalculationTests::defaultHyyPipeline() {
     control.submitFrame(frame(1001, 3));
     QTRY_COMPARE(results.count(), 3);
     QCOMPARE(control.dataModel()->latest()->modelRevision, quint64(2));
+    QCOMPARE(errors.count(), 0);
+}
+
+void CalculationTests::wing3FbgCantileverReconstruction() {
+    Wing3FbgIFE wing;
+    QVERIFY(wing.isValid());
+    QCOMPARE(wing.IFEId(), QStringLiteral("FBG.Wing3"));
+    QCOMPARE(wing.settings().wingLengthMm, 1600.0);
+    QCOMPARE(wing.settings().sensorPositionsMm[0], 480.0);
+    QCOMPARE(wing.settings().sensorPositionsMm[1], 800.0);
+    QCOMPARE(wing.settings().sensorPositionsMm[2], 1120.0);
+    QCOMPARE(wing.settings().neutralDistanceMm[0], -32.0);
+
+    // Strictly 3 channels only.
+    QVERIFY(wing.calculateDofs({}).empty());
+    QVERIFY(wing.calculateDofs({1e-4, 1e-4}).empty());
+    QVERIFY(wing.calculateDofs({1e-4, 1e-4, 1e-4, 1e-4}).empty());
+    QVERIFY(wing.calculateDofs(Strain(12, 1e-4)).empty());
+    QVERIFY(wing.calculateDofs({1e-4, std::numeric_limits<double>::quiet_NaN(), 1e-4}).empty());
+
+    // Exact Euler-Bernoulli cantilever tip-load: w''(x) = k0 * (1 - x / L), lower surface zf = -0.032 m.
+    const double L = 1.6;
+    const double k0 = 0.01;
+    const double zf = -0.032;
+    const Strain tipLoadStrain{
+        -zf * k0 * (1.0 - 0.48 / L),
+        -zf * k0 * (1.0 - 0.80 / L),
+        -zf * k0 * (1.0 - 1.12 / L),
+    };
+    const auto dofs = wing.calculateDofs(tipLoadStrain);
+    QCOMPARE(dofs.size(), size_t(Wing3FbgIFE::DofCount));
+    for (double xMm : {0.0, 320.0, 480.0, 800.0, 1120.0, 1280.0, 1600.0}) {
+        const double xM = xMm / 1000.0;
+        const double exactW = k0 * (0.5 * xM * xM - (xM * xM * xM) / (6.0 * L));
+        const double exactSlope = k0 * (xM - 0.5 * xM * xM / L);
+        for (double zMm : {-32.0, 0.0, 32.0}) {
+            const auto disp = wing.calculateDisplacement({xMm, 50.0, zMm}, dofs);
+            QVERIFY(std::abs(disp[0] - (-(zMm / 1000.0) * exactSlope)) < 1e-12);
+            QCOMPARE(disp[1], 0.0);
+            QVERIFY(std::abs(disp[2] - exactW) < 1e-12);
+        }
+    }
+    const auto outOfSpan = wing.calculateDisplacement({1601.0, 0.0, 0.0}, dofs);
+    QCOMPARE(outOfSpan[0], 0.0);
+    QCOMPARE(outOfSpan[1], 0.0);
+    QCOMPARE(outOfSpan[2], 0.0);
+
+    // Uniform distributed lift: w''(x) = k0 * (1 - x / L)^2 => exact tip w(L) = k0 * L^2 / 4.
+    const Strain uniformLiftStrain{
+        -zf * k0 * 0.7 * 0.7,
+        -zf * k0 * 0.5 * 0.5,
+        -zf * k0 * 0.3 * 0.3,
+    };
+    const auto uniformDofs = wing.calculateDofs(uniformLiftStrain);
+    const double exactUniformTipW = 0.25 * k0 * L * L;
+    const double reconUniformTipW = wing.calculateDisplacement({1600.0, 0.0, 0.0}, uniformDofs)[2];
+    QVERIFY(std::abs(reconUniformTipW - exactUniformTipW) / exactUniformTipW < 0.04);
+
+    // Constant curvature mode (enforceZeroTipMoment = false) reproduces w(x) = 0.5 * k0 * x^2 exactly.
+    Wing3FbgIFE::Settings freeTipSettings;
+    freeTipSettings.enforceZeroTipMoment = false;
+    Wing3FbgIFE freeTipWing(freeTipSettings);
+    const auto constDofs = freeTipWing.calculateDofs({-zf * k0, -zf * k0, -zf * k0});
+    const double tipW = freeTipWing.calculateDisplacement({1600.0, 0.0, 0.0}, constDofs)[2];
+    QVERIFY(std::abs(tipW - 0.5 * k0 * L * L) < 1e-12);
+
+    // End-to-end CalculationControl integration with 3-channel wavelength frame.
+    CalculationControl control;
+    QSignalSpy configured(&control, &CalculationControl::configurationAccepted);
+    QSignalSpy results(&control, &CalculationControl::resultReady);
+    QSignalSpy errors(&control, &CalculationControl::errorOccurred);
+    CalculationConfiguration config;
+    config.strainCalibration.originalWavelength = {1550.0, 1555.0, 1560.0};
+    config.strainCalibration.calibrationFactor = 0.00075;
+    config.strainCalibration.A = 1.0;
+    config.strainCalibration.B = 0.0;
+    config.channelCalibration.channelIndices = {0, 1, 2};
+    config.channelCalibration.calibrationFactors = {1.0, 1.0, 1.0};
+    const core::ModelData wingMesh{{1, {0.0, 0.0, 0.0}}, {2, {1600.0, 0.0, 0.0}}};
+    control.selectReconstructionMethod(ReconstructionMethod::Wing3FbgIfe);
+    control.setConfiguration(config);
+    control.setModel(wingMesh);
+    QTRY_COMPARE(configured.count(), 1);
+
+    core::WavelengthFrame wl;
+    wl.recordCount = 3;
+    for (int i = 0; i < 3; ++i) {
+        core::WavelengthRecord rec;
+        rec.channel = 1;
+        rec.sensor = quint8(i + 1);
+        rec.wavelength = float(config.strainCalibration.originalWavelength[size_t(i)] +
+                               tipLoadStrain[size_t(i)] / config.strainCalibration.calibrationFactor);
+        wl.records.append(rec);
+    }
+    core::FrameSnapshot snap;
+    snap.protocolId = QStringLiteral("mp.wavelength");
+    snap.revision = 1;
+    snap.data = std::make_shared<const core::WavelengthFrame>(std::move(wl));
+    control.submitFrame(std::make_shared<const core::FrameSnapshot>(std::move(snap)));
+    QTRY_COMPARE(results.count(), 1);
+    const auto published = control.dataModel()->latest();
+    QCOMPARE(published->algorithmId, QStringLiteral("FBG.Wing3"));
+    QCOMPARE(published->displacementMap[1][2], 0.0);
+    const double expectedTipMm = 1000.0 * k0 * L * L / 3.0;
+    QVERIFY(std::abs(published->displacementMap[2][2] - expectedTipMm) < 1e-2);
     QCOMPARE(errors.count(), 0);
 }
 
