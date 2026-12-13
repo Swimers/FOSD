@@ -166,6 +166,13 @@ void WorkbenchView::initializeWindowGeometry() {
     resize(16 * units, 9 * units);
     move(available.left() + qMax(0, (available.width() - width()) / 2),
          available.top() + qMax(0, (available.height() - height()) / 2));
+    if (auto *visualization = qobject_cast<QMainWindow *>(panelWidget(PanelId::Visualization))) {
+        if (auto *modelDock = m_docks.value(int(PanelId::ModelPanel))) {
+            const int fontBased = qMax(240, fontMetrics().averageCharWidth() * 34);
+            const int dockWidth = qBound(240, qMin(fontBased, width() / 4), 340);
+            visualization->resizeDocks({modelDock}, {dockWidth}, Qt::Horizontal);
+        }
+    }
 }
 
 void WorkbenchView::setModelAvailable(bool available) {

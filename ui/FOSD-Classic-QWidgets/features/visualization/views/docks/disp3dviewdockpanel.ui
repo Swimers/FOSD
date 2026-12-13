@@ -56,18 +56,6 @@
           </item>
           <item>
             <widget class="QCheckBox" name="cbox_XOZGrid">
-              <property name="minimumSize">
-                <size>
-                  <width>40</width>
-                  <height>0</height>
-                </size>
-              </property>
-              <property name="maximumSize">
-                <size>
-                  <width>40</width>
-                  <height>16777215</height>
-                </size>
-              </property>
               <property name="text">
                 <string>XOZ</string>
               </property>
@@ -75,18 +63,6 @@
           </item>
           <item>
             <widget class="QCheckBox" name="cbox_XOYGrid">
-              <property name="minimumSize">
-                <size>
-                  <width>40</width>
-                  <height>0</height>
-                </size>
-              </property>
-              <property name="maximumSize">
-                <size>
-                  <width>40</width>
-                  <height>16777215</height>
-                </size>
-              </property>
               <property name="text">
                 <string>XOY</string>
               </property>
@@ -94,18 +70,6 @@
           </item>
           <item>
             <widget class="QCheckBox" name="cbox_ZOYGrid">
-              <property name="minimumSize">
-                <size>
-                  <width>40</width>
-                  <height>0</height>
-                </size>
-              </property>
-              <property name="maximumSize">
-                <size>
-                  <width>40</width>
-                  <height>16777215</height>
-                </size>
-              </property>
               <property name="text">
                 <string>ZOY</string>
               </property>
@@ -175,12 +139,6 @@
           </item>
           <item>
             <widget class="QPushButton" name="pbtn_SwitchView">
-              <property name="maximumSize">
-                <size>
-                  <width>40</width>
-                  <height>16777215</height>
-                </size>
-              </property>
               <property name="text">
                 <string>切换</string>
               </property>

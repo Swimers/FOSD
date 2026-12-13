@@ -56,11 +56,7 @@ private:
     QColor m_checkedColor;  // 选中颜色
     QColor m_disabledColor; // 不可用颜色
     QColor m_thumbColor;    // 拇指颜色
-    qreal m_radius;         // 圆角
-    qreal m_nX;             // x点坐标
-    qreal m_nY;             // y点坐标
-    qint16 m_nHeight;       // 高度
-    qint16 m_nMargin;       // 外边距
+    qreal m_progress;       // 滑块归一化位置 [0.0, 1.0]
     QTimer m_timer;         // 定时器
 };
 

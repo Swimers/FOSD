@@ -105,9 +105,9 @@ QDockWidget::title { background: #ffffff; padding: 7px 9px; border-bottom: 1px s
 QDockWidget::close-button, QDockWidget::float-button { padding: 2px; }
 QDockWidget::close-button:hover, QDockWidget::float-button:hover { background: #e6eef9; }
 QStatusBar { background: #ffffff; color: #52647d; border-top: 1px solid #cbd5e1; }
-QStatusBar { font-family: "Consolas", "Microsoft YaHei UI", monospace; }
+QStatusBar { font-family: "Consolas", "Microsoft YaHei UI", monospace; font-size: 12px; }
 QStatusBar::item { border: none; }
-QStatusBar QLabel { padding: 3px 6px; font-family: "Consolas", "Microsoft YaHei UI", monospace; }
+QStatusBar QLabel { padding: 3px 6px; font-family: "Consolas", "Microsoft YaHei UI", monospace; font-size: 12px; }
 QScrollArea { border: none; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }

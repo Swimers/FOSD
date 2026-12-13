@@ -85,12 +85,6 @@
               </item>
               <item>
                 <widget class="QLabel" name="label_12">
-                  <property name="font">
-                    <font>
-                      <family>Agency FB</family>
-                      <pointsize>14</pointsize>
-                    </font>
-                  </property>
                   <property name="text">
                     <string>设定立方体</string>
                   </property>
@@ -103,12 +97,6 @@
                 <layout class="QHBoxLayout" name="horizontalLayout_4">
                   <item>
                     <widget class="QLabel" name="label_4">
-                      <property name="font">
-                        <font>
-                          <family>Agency FB</family>
-                          <pointsize>12</pointsize>
-                        </font>
-                      </property>
                       <property name="text">
                         <string>对角点-1：</string>
                       </property>
@@ -141,12 +129,6 @@
                 <layout class="QHBoxLayout" name="horizontalLayout_6">
                   <item>
                     <widget class="QLabel" name="label_11">
-                      <property name="font">
-                        <font>
-                          <family>Agency FB</family>
-                          <pointsize>12</pointsize>
-                        </font>
-                      </property>
                       <property name="text">
                         <string>对角点-2：</string>
                       </property>

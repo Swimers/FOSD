@@ -15,12 +15,6 @@
         <layout class="QHBoxLayout" name="horizontalLayout">
           <item>
             <widget class="QPushButton" name="pbtn_ModelLoad">
-              <property name="maximumSize">
-                <size>
-                  <width>240</width>
-                  <height>23</height>
-                </size>
-              </property>
               <property name="text">
                 <string>模型导入</string>
               </property>
@@ -30,12 +24,6 @@
             <widget class="QPushButton" name="pbtn_ModelClear">
               <property name="enabled">
                 <bool>false</bool>
-              </property>
-              <property name="maximumSize">
-                <size>
-                  <width>40</width>
-                  <height>16777215</height>
-                </size>
               </property>
               <property name="text">
                 <string>清除</string>
@@ -186,12 +174,6 @@
                 </item>
                 <item>
                   <widget class="QPushButton" name="pbtn_ScalarClear">
-                    <property name="maximumSize">
-                      <size>
-                        <width>40</width>
-                        <height>16777215</height>
-                      </size>
-                    </property>
                     <property name="text">
                       <string>清除</string>
                     </property>

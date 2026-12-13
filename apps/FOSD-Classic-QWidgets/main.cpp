@@ -1,13 +1,82 @@
 #include "FOSD-Classic-QWidgets/application/ClassicWorkbench.h"
 #include <QApplication>
+#include <QCoreApplication>
 #include <QStyleFactory>
 #include <QSurfaceFormat>
 #include <QVTKOpenGLNativeWidget.h>
 #include <vtkAutoInit.h>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 VTK_MODULE_INIT(vtkRenderingOpenGL2);
 VTK_MODULE_INIT(vtkRenderingFreeType);
 VTK_MODULE_INIT(vtkInteractionStyle);
+
+#ifdef Q_OS_WIN
+namespace {
+double queryWindowsDisplayScale() {
+    UINT dpiX = 96;
+    UINT dpiY = 96;
+    POINT cursorPos{};
+    HMONITOR monitor = nullptr;
+    if (GetCursorPos(&cursorPos))
+        monitor = MonitorFromPoint(cursorPos, MONITOR_DEFAULTTONEAREST);
+    if (!monitor)
+        monitor = MonitorFromWindow(nullptr, MONITOR_DEFAULTTOPRIMARY);
+
+    if (monitor) {
+        if (HMODULE shcore = LoadLibraryW(L"Shcore.dll")) {
+            using GetDpiForMonitorFn = HRESULT(WINAPI *)(HMONITOR, int, UINT *, UINT *);
+            auto getDpiForMonitor =
+                reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(shcore, "GetDpiForMonitor"));
+            if (getDpiForMonitor &&
+                SUCCEEDED(getDpiForMonitor(monitor, 0 /* MDT_EFFECTIVE_DPI */, &dpiX, &dpiY)) &&
+                dpiX > 0) {
+                FreeLibrary(shcore);
+                return static_cast<double>(dpiX) / 96.0;
+            }
+            FreeLibrary(shcore);
+        }
+    }
+
+    if (HDC dc = GetDC(nullptr)) {
+        const int logPixels = GetDeviceCaps(dc, LOGPIXELSX);
+        ReleaseDC(nullptr, dc);
+        if (logPixels > 0)
+            return static_cast<double>(logPixels) / 96.0;
+    }
+    return 1.0;
+}
+
+void configureHighDpiEnvironment() {
+    // Respect explicit user overrides if already configured in the environment.
+    if (!qEnvironmentVariableIsEmpty("QT_SCALE_FACTOR") ||
+        !qEnvironmentVariableIsEmpty("QT_SCREEN_SCALE_FACTORS")) {
+        return;
+    }
+    // Disable Qt 5.12's integer-rounding auto scaling (125% -> 1x, 150% -> 2x)
+    // and apply the exact Windows fractional scale factor while normalizing
+    // logical font DPI to 96 so point-sized fonts are never double-scaled.
+    qputenv("QT_AUTO_SCREEN_SCALE_FACTOR", "0");
+    const double scale = qBound(1.0, queryWindowsDisplayScale(), 3.0);
+    if (qAbs(scale - 1.0) >= 0.01) {
+        qputenv("QT_SCALE_FACTOR", QByteArray::number(scale, 'f', 4));
+    }
+    if (qEnvironmentVariableIsEmpty("QT_FONT_DPI")) {
+        qputenv("QT_FONT_DPI", "96");
+    }
+}
+} // namespace
+#endif
+
 int main(int argc, char *argv[]) {
+#ifdef Q_OS_WIN
+    configureHighDpiEnvironment();
+#else
+    QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+#endif
+    QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
     QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
     QApplication app(argc, argv);
     app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));

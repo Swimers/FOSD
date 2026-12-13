@@ -1,20 +1,19 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QMouseEvent>
+#include <QFontMetrics>
+#include <QtGlobal>
 #include "FOSD-Classic-QWidgets/controls/switchcontrol.h"
 
 SwitchControl::SwitchControl(QWidget *parent)
-    : QWidget(parent), m_nHeight(16), m_bChecked(false), m_radius(8.0), m_nMargin(3),
-      m_checkedColor(0, 150, 136), m_thumbColor(Qt::white), m_disabledColor(190, 190, 190),
-      m_background(Qt::black) {
-    // 鼠标滑过光标形状 - 手型
+    : QWidget(parent), m_bChecked(false),
+      m_background(Qt::black), m_checkedColor(0, 150, 136),
+      m_disabledColor(190, 190, 190), m_thumbColor(Qt::white),
+      m_progress(0.0) {
     setCursor(Qt::PointingHandCursor);
-
-    // 连接信号槽
     connect(&m_timer, SIGNAL(timeout()), this, SLOT(onTimeout()));
 }
 
-// 绘制开关
 void SwitchControl::paintEvent(QPaintEvent *event) {
     Q_UNUSED(event);
 
@@ -22,40 +21,51 @@ void SwitchControl::paintEvent(QPaintEvent *event) {
     painter.setPen(Qt::NoPen);
     painter.setRenderHint(QPainter::Antialiasing);
 
-    QPainterPath path;
     QColor background;
     QColor thumbColor;
     qreal dOpacity;
-    if (isEnabled()) {    // 可用状态
-        if (m_bChecked) { // 打开状态
+    if (isEnabled()) {
+        if (m_bChecked) {
             background = m_checkedColor;
             thumbColor = m_checkedColor;
             dOpacity = 0.600;
-        } else { //关闭状态
+        } else {
             background = m_background;
             thumbColor = m_thumbColor;
             dOpacity = 0.800;
         }
-    } else { // 不可用状态
+    } else {
         background = m_background;
         dOpacity = 0.260;
         thumbColor = m_disabledColor;
     }
-    // 绘制大椭圆
+
+    const qreal h = qMax<qreal>(4.0, height());
+    const qreal w = qMax<qreal>(h, width());
+    const qreal margin = qMax<qreal>(2.0, h * 0.14);
+    const qreal trackHeight = qMax<qreal>(2.0, h - 2.0 * margin);
+    const qreal trackRadius = trackHeight / 2.0;
+
+    QPainterPath path;
     painter.setBrush(background);
     painter.setOpacity(dOpacity);
-    path.addRoundedRect(
-        QRectF(m_nMargin, m_nMargin, width() - 2 * m_nMargin, height() - 2 * m_nMargin), m_radius,
-        m_radius);
+    path.addRoundedRect(QRectF(margin, margin, w - 2.0 * margin, trackHeight), trackRadius,
+                        trackRadius);
     painter.drawPath(path.simplified());
 
-    // 绘制小椭圆
+    const qreal thumbDiameter = qMax<qreal>(4.0, h - 2.0);
+    const qreal thumbRadius = thumbDiameter / 2.0;
+    const qreal minCenterX = thumbRadius + 1.0;
+    const qreal maxCenterX = qMax(minCenterX, w - thumbRadius - 1.0);
+    const qreal centerX = minCenterX + (maxCenterX - minCenterX) * qBound(0.0, m_progress, 1.0);
+    const qreal centerY = h / 2.0;
+
     painter.setBrush(thumbColor);
     painter.setOpacity(1.0);
-    painter.drawEllipse(QRectF(m_nX - (m_nHeight / 2), m_nY - (m_nHeight / 2), height(), height()));
+    painter.drawEllipse(QRectF(centerX - thumbRadius, centerY - thumbRadius, thumbDiameter,
+                               thumbDiameter));
 }
 
-// 鼠标按下事件
 void SwitchControl::mousePressEvent(QMouseEvent *event) {
     if (isEnabled()) {
         if (event->buttons() & Qt::LeftButton) {
@@ -66,10 +76,9 @@ void SwitchControl::mousePressEvent(QMouseEvent *event) {
     }
 }
 
-// 鼠标释放事件 - 切换开关状态、发射toggled()信号
 void SwitchControl::mouseReleaseEvent(QMouseEvent *event) {
     if (isEnabled()) {
-        if ((event->type() == QMouseEvent::MouseButtonRelease) &&
+        if ((event->type() == QEvent::MouseButtonRelease) &&
             (event->button() == Qt::LeftButton)) {
             event->accept();
             m_bChecked = !m_bChecked;
@@ -81,59 +90,60 @@ void SwitchControl::mouseReleaseEvent(QMouseEvent *event) {
     }
 }
 
-// 大小改变事件
 void SwitchControl::resizeEvent(QResizeEvent *event) {
-    m_nX = m_nHeight / 2;
-    m_nY = m_nHeight / 2;
+    if (!m_timer.isActive()) {
+        m_progress = m_bChecked ? 1.0 : 0.0;
+    }
     QWidget::resizeEvent(event);
 }
 
-// 默认大小
 QSize SwitchControl::sizeHint() const {
     return minimumSizeHint();
 }
 
-// 最小大小
 QSize SwitchControl::minimumSizeHint() const {
-    return QSize(2 * (m_nHeight + m_nMargin), m_nHeight + 2 * m_nMargin);
+    const int baseHeight = qMax(16, fontMetrics().height());
+    const int margin = qMax(2, baseHeight / 6);
+    return QSize(2 * (baseHeight + margin), baseHeight + 2 * margin);
 }
 
-// 切换状态 - 滑动
 void SwitchControl::onTimeout() {
+    constexpr qreal step = 0.15;
     if (m_bChecked) {
-        m_nX += 1;
-        if (m_nX >= width() - m_nHeight)
+        m_progress = qMin(1.0, m_progress + step);
+        if (m_progress >= 1.0)
             m_timer.stop();
     } else {
-        m_nX -= 1;
-        if (m_nX <= m_nHeight / 2)
+        m_progress = qMax(0.0, m_progress - step);
+        if (m_progress <= 0.0)
             m_timer.stop();
     }
     update();
 }
 
-// 返回开关状态 - 打开：true 关闭：false
 bool SwitchControl::isToggled() const {
     return m_bChecked;
 }
 
-// 设置开关状态
 void SwitchControl::setToggle(bool checked) {
     m_bChecked = checked;
+    if (!isVisible()) {
+        m_timer.stop();
+        m_progress = checked ? 1.0 : 0.0;
+        update();
+        return;
+    }
     m_timer.start(10);
 }
 
-// 设置背景颜色
 void SwitchControl::setBackgroundColor(QColor color) {
     m_background = color;
 }
 
-// 设置选中颜色
 void SwitchControl::setCheckedColor(QColor color) {
     m_checkedColor = color;
 }
 
-// 设置不可用颜色
 void SwitchControl::setDisbaledColor(QColor color) {
     m_disabledColor = color;
 }

@@ -12,14 +12,9 @@
     </property>
     <property name="minimumSize">
       <size>
-        <width>960</width>
-        <height>680</height>
+        <width>880</width>
+        <height>560</height>
       </size>
-    </property>
-    <property name="font">
-      <font>
-        <pointsize>11</pointsize>
-      </font>
     </property>
     <layout class="QHBoxLayout" name="layout_ConnectionColumns" stretch="0,1,0">
       <property name="spacing">
