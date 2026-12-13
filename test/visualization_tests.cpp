@@ -233,6 +233,90 @@ private slots:
         QCOMPARE(control.scalarColorRange().dataMaximum, 0.0); // Stale model revision rejected.
         QVERIFY(errors.count() >= 2);
     }
+    void colorMappingSurvivesResetUnloadAndReload() {
+        ScalarColorMapper coloring;
+        ScalarColorSettings s;
+        s.enabled = true;
+        s.field = ScalarField::DisplacementX;
+        s.mappingMode = ScalarMappingMode::Normalized;
+        QVERIFY(coloring.setSettings(s));
+
+        auto data1 = mesh();
+        auto mapper1 = vtkSmartPointer<vtkPolyDataMapper>::New();
+        mapper1->SetInputData(data1);
+        QVERIFY(coloring.applyResult(result(), data1, mapper1));
+        QVERIFY(mapper1->GetScalarVisibility());
+        QCOMPARE(data1->GetPointData()->GetScalars(), colors(data1));
+        const vtkMTimeType firstLutMTime = mapper1->GetLookupTable()->GetMTime();
+
+        // Clear and re-apply on the same mesh/mapper (simulates resetDeformation).
+        coloring.clear(data1, mapper1);
+        QVERIFY(!mapper1->GetScalarVisibility());
+        QVERIFY(!colors(data1));
+        QVERIFY(!data1->GetPointData()->GetScalars());
+        QVERIFY(coloring.applyResult(result(), data1, mapper1));
+        QVERIFY(mapper1->GetScalarVisibility());
+        QCOMPARE(data1->GetPointData()->GetScalars(), colors(data1));
+        QVERIFY(mapper1->GetLookupTable()->GetMTime() > firstLutMTime);
+
+        // Apply on a brand-new mesh/mapper (simulates unloadModel + loadModel / reloadModel).
+        auto data2 = mesh();
+        auto mapper2 = vtkSmartPointer<vtkPolyDataMapper>::New();
+        mapper2->SetInputData(data2);
+        const vtkMTimeType beforeReloadLutMTime = mapper1->GetLookupTable()->GetMTime();
+        QVERIFY(coloring.applyResult(result(), data2, mapper2));
+        QVERIFY(mapper2->GetScalarVisibility());
+        QCOMPARE(data2->GetPointData()->GetScalars(), colors(data2));
+        QVERIFY(mapper2->GetLookupTable()->GetMTime() > beforeReloadLutMTime);
+
+        // End-to-end VisualizationControl lifecycle: reset, unload+reload, direct reload.
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile file(directory.filePath("model.stl"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("solid test\nfacet normal 0 0 1\nouter loop\nvertex 100 0 0\nvertex 700 50 "
+                   "0\nvertex 1300 0 0\nendloop\nendfacet\nendsolid test\n");
+        file.close();
+        auto makeResult = [](quint64 revision, quint64 modelRevision, double scale) {
+            core::CalculationResult r;
+            r.revision = revision;
+            r.modelRevision = modelRevision;
+            r.displacementMap.insert(0, {-2.0 * scale, 0.0, 0.0});
+            r.displacementMap.insert(1, {0.0, 0.0, 0.0});
+            r.displacementMap.insert(2, {2.0 * scale, 0.0, 0.0});
+            return std::make_shared<const core::CalculationResult>(r);
+        };
+
+        VisualizationControl control;
+        QSignalSpy errors(&control, &VisualizationControl::errorOccurred);
+        QVERIFY(control.loadModel(file.fileName()));
+        control.setExpectedModelRevision(1);
+        control.setScalarField(ScalarField::DisplacementX);
+        control.setScalarColoringEnabled(true);
+        control.applyResult(makeResult(1, 1, 1.0));
+        QCOMPARE(control.scalarColorRange().dataMinimum, -2.0);
+        QCOMPARE(control.scalarColorRange().dataMaximum, 2.0);
+
+        control.resetDeformation();
+        QCOMPARE(control.scalarColorRange().dataMaximum, 0.0);
+        control.applyResult(makeResult(1, 1, 1.5));
+        QCOMPARE(control.scalarColorRange().dataMinimum, -3.0);
+        QCOMPARE(control.scalarColorRange().dataMaximum, 3.0);
+
+        control.unloadModel();
+        QVERIFY(control.loadModel(file.fileName()));
+        control.setExpectedModelRevision(2);
+        control.applyResult(makeResult(2, 2, 2.0));
+        QCOMPARE(control.scalarColorRange().dataMinimum, -4.0);
+        QCOMPARE(control.scalarColorRange().dataMaximum, 4.0);
+
+        QVERIFY(control.loadModel(file.fileName()));
+        control.setExpectedModelRevision(3);
+        control.applyResult(makeResult(3, 3, 2.5));
+        QCOMPARE(control.scalarColorRange().dataMinimum, -5.0);
+        QCOMPARE(control.scalarColorRange().dataMaximum, 5.0);
+        QCOMPARE(errors.count(), 0);
+    }
 };
 QTEST_GUILESS_MAIN(VisualizationTests)
 #include "visualization_tests.moc"

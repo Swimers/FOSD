@@ -206,16 +206,27 @@ bool ScalarColorMapper::applyField(const PointScalarField &field,
         }
     }
 
+    const bool mapperNeedsReset =
+        !mapper->GetScalarVisibility() || mapper->GetLookupTable() != m_lookupTable.GetPointer();
+
     m_lookupTable->SetNumberOfTableValues(256);                              // 生成 256 级离散色阶
     m_lookupTable->SetHueRange(m_settings.hueStart, m_settings.hueEnd);      // 色相插值区间，默认蓝→红
     m_lookupTable->SetTableRange(range.lookupMinimum, range.lookupMaximum);  // 数值→颜色的映射范围
-    m_lookupTable->Build();                                                  // 按以上参数重建色表
+    if (mapperNeedsReset) {
+        m_lookupTable->Modified();
+        m_lookupTable->ForceBuild();                                         // 切换/恢复着色时强制重建色表并推进 MTime
+    } else
+        m_lookupTable->Build();                                              // 按以上参数重建色表
 
-    mesh->GetPointData()->RemoveArray(rawName);     // 先删同名数组，避免重复累积
-    mesh->GetPointData()->RemoveArray(mappedName);
-    mesh->GetPointData()->AddArray(raw);            // 原始物理值，供图例/取值使用
-    mesh->GetPointData()->AddArray(mapped);         // 变换后的值，实际驱动着色
+    auto *pointData = mesh->GetPointData();
+    pointData->RemoveArray(rawName);     // 先删同名数组，避免重复累积
+    pointData->RemoveArray(mappedName);
+    pointData->AddArray(raw);            // 原始物理值，供图例/取值使用
+    pointData->AddArray(mapped);         // 变换后的值，实际驱动着色
+    pointData->SetActiveScalars(mappedName);
+    pointData->Modified();
 
+    mapper->ClearColorArrays();                             // 清除旧色坐标/纹理缓存，避免 VTK 8.2 复用过期状态
     mapper->SetLookupTable(m_lookupTable);                  // 绑定色表
     mapper->SetScalarModeToUsePointFieldData();             // 标量取自点数据数组
     mapper->SelectColorArray(mappedName);                   // 选用变换后的那份数组
@@ -234,11 +245,17 @@ bool ScalarColorMapper::applyField(const PointScalarField &field,
 }
 
 void ScalarColorMapper::clear(vtkPolyData *mesh, vtkPolyDataMapper *mapper) {
-    if (mapper)
+    if (mapper) {
         mapper->ScalarVisibilityOff();  // 关闭mapper映射
+        mapper->ClearColorArrays();     // 清除内部色坐标与映射缓存
+        mapper->Modified();
+    }
     if (mesh) {
-        mesh->GetPointData()->RemoveArray(rawName);     
-        mesh->GetPointData()->RemoveArray(mappedName);  
+        auto *pointData = mesh->GetPointData();
+        pointData->RemoveArray(rawName);
+        pointData->RemoveArray(mappedName);
+        pointData->SetScalars(nullptr);
+        pointData->Modified();
         mesh->Modified();
     }
      

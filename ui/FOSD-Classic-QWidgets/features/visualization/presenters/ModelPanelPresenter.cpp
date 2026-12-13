@@ -166,6 +166,12 @@ bool ModelPanelPresenter::handleAction(const QString &action, const QVariantMap 
         success = view.setScalarColorSettings(settings);
         if (!success)
             message = tr("颜色映射范围或参数无效");
+        else if (a == "pbtn_ScalarSet")
+            message = view.displayedResult()
+                          ? tr("颜色映射已生效")
+                          : tr("颜色映射已开启，请点击开始显示后生效");
+        else if (a == "pbtn_ScalarClear")
+            message = tr("已清除颜色映射");
     } else
         return false;
     return success;

@@ -114,7 +114,7 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
     connect(m_visualization.get(), &visualization::VisualizationControl::scalarColorSettingsChanged,
             this, [this](const visualization::ScalarColorSettings &) { emit dataChanged(); });
     connect(m_visualization.get(), &visualization::VisualizationControl::errorOccurred, this,
-            &WorkbenchModel::notice);
+            [this](const QString &message) { notice(tr("可视化失败：%1").arg(message)); });
     m_baselineTimer.setInterval(100);
     connect(&m_baselineTimer, &QTimer::timeout, this, [this] {
         if (m_baselineClock.isValid() && m_baselineClock.elapsed() > m_baselineTimeout) {
