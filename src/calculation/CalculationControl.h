@@ -1,7 +1,7 @@
 #pragma once
 #include "config/CoreParameters.h"
 #include "IFrameIFE.h"
-#include "ImuBSplineIFE.h"
+#include "imu/ImuBSplineIFE.h"
 #include "StrainCalibration.h"
 #include "core/Datamodel/CalculationRepository.h"
 #include "core/Datamodel/FrameRepository.h"

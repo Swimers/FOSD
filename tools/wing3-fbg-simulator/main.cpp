@@ -1,5 +1,5 @@
 #include "calculation/CalculationControl.h"
-#include "calculation/Wing3FbgIFE.h"
+#include "calculation/fbg/Wing3FbgIFE.h"
 #include "protocol/ProtocolControl.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>

@@ -1,8 +1,8 @@
 #include "ParameterTestIsolation.h"
 #include "config/ParameterStore.h"
-#include "protocol/ImuFilter.h"
-#include "protocol/ImuPoller.h"
-#include "protocol/ModbusRtu.h"
+#include "protocol/imu/ImuFilter.h"
+#include "protocol/imu/ImuPoller.h"
+#include "protocol/imu/ModbusRtu.h"
 #include "protocol/ProtocolControl.h"
 #include <QSignalSpy>
 #include <QtMath>

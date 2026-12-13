@@ -1,6 +1,6 @@
 #include "IFrameParser.h"
-#include "MPWavelengthParser.h"
-#include "JCSWavelengthParser.h"
+#include "parsers/MPWavelengthParser.h"
+#include "parsers/JCSWavelengthParser.h"
 
 namespace fosd {
 namespace protocol {

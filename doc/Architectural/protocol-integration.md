@@ -27,7 +27,7 @@ core 不包含通信对象、socket 类型或协议解析算法。仓库仅前�
 
 - [ProtocolControl.h](../src/protocol/ProtocolControl.h)：解析门面、通知信号、共享仓库入口。
 - [IFrameParser.h](../src/protocol/IFrameParser.h)：协议扩展接口。
-- [MPWavelengthParser.cpp](../src/protocol/MPWavelengthParser.cpp)：当前 MP 波长解析实现。
+- [MPWavelengthParser.cpp](../src/protocol/parsers/MPWavelengthParser.cpp)：当前 MP 波长解析实现。
 - [FrameData.h](../src/core/Datamodel/FrameData.h)：数据结构与只读指针类型。
 - [FrameRepository.h](../src/core/Datamodel/FrameRepository.h)：仓库读取接口。
 

@@ -1,8 +1,8 @@
 #include "CalculationControl.h"
 #include "config/ParameterStore.h"
-#include "HYYIFE.h"
-#include "Wing3FbgIFE.h"
-#include "ImuBSplineSurface.h"
+#include "fbg/HYYIFE.h"
+#include "fbg/Wing3FbgIFE.h"
+#include "imu/ImuBSplineSurface.h"
 #include <QTimer>
 #include <algorithm>
 #include <cmath>

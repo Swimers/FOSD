@@ -4,14 +4,14 @@ add_library(fosd_calculation STATIC
     CalculationControl.h
     StrainCalibration.cpp
     StrainCalibration.h
-    HYYIFE.cpp
-    HYYIFE.h
-    Wing3FbgIFE.cpp
-    Wing3FbgIFE.h
-    ImuBSplineIFE.cpp
-    ImuBSplineIFE.h
-    ImuBSplineSurface.cpp
-    ImuBSplineSurface.h
+    fbg/HYYIFE.cpp
+    fbg/HYYIFE.h
+    fbg/Wing3FbgIFE.cpp
+    fbg/Wing3FbgIFE.h
+    imu/ImuBSplineIFE.cpp
+    imu/ImuBSplineIFE.h
+    imu/ImuBSplineSurface.cpp
+    imu/ImuBSplineSurface.h
 )
 
 # Consumers include these headers as "calculation/CalculationControl.h", so the

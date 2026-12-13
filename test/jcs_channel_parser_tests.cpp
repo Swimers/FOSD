@@ -1,4 +1,4 @@
-#include "protocol/JCSChannelParser.h"
+#include "protocol/parsers/JCSChannelParser.h"
 #include <QtEndian>
 #include <QtTest>
 

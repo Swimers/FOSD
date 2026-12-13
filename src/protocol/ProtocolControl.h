@@ -1,6 +1,6 @@
 #pragma once
 #include "IFrameParser.h"
-#include "ImuFilter.h"
+#include "imu/ImuFilter.h"
 #include "communication/ConnectControl.h"
 #include "core/Datamodel/FrameRepository.h"
 #include "core/Datamodel/ImuFrame.h"

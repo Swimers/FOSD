@@ -1,4 +1,4 @@
-#include "protocol/JCSWavelengthParser.h"
+#include "protocol/parsers/JCSWavelengthParser.h"
 #include <QtTest>
 #include <cmath>
 

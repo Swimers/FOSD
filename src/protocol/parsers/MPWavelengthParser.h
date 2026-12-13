@@ -1,12 +1,9 @@
-#ifndef JCSWAVELENGTHPARSER_H
-#define JCSWAVELENGTHPARSER_H
-
 #pragma once
-#include "IFrameParser.h"
+#include "protocol/IFrameParser.h"
 
 namespace fosd {
 namespace protocol {
-class JCSWavelengthParser final : public IFrameParser {
+class MPWavelengthParser final : public IFrameParser {
 public:
     QString protocolId() const override;
     bool matches(const QByteArray &packet) const override;
@@ -15,5 +12,3 @@ public:
 
 } // namespace protocol
 } // namespace fosd
-
-#endif

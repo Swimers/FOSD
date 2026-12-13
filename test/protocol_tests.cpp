@@ -3,7 +3,7 @@
 #include "communication/PacketDecoders.h"
 #include "communication/Serialport.h"
 #include "protocol/ProtocolControl.h"
-#include "protocol/MPWavelengthParser.h"
+#include "protocol/parsers/MPWavelengthParser.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QSignalSpy>

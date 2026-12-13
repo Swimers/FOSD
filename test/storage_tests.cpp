@@ -5,7 +5,7 @@
 #include "calculation/CalculationControl.h"
 #include "core/Datamodel/ImuFrame.h"
 #include "protocol/ProtocolControl.h"
-#include "protocol/MPWavelengthParser.h"
+#include "protocol/parsers/MPWavelengthParser.h"
 #include <QFile>
 #include <QSignalSpy>
 #include <QSqlError>

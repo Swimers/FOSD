@@ -4,7 +4,7 @@
 
 ## 对应物理模型参数
 
-与 `src/calculation/Wing3FbgIFE.h` 默认配置严格一致：
+与 `src/calculation/fbg/Wing3FbgIFE.h` 默认配置严格一致：
 
 * 展向范围：`x ∈ [0, 1600] mm`（`L = 1.6 m`），固定端在原点 `x = 0 mm`
 * 3 个 FBG 位置：机翼五等分后的中间三段中心 `480 mm / 800 mm / 1120 mm`（通道 `CH1`，传感器 `1 / 2 / 3`）

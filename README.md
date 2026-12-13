@@ -169,7 +169,7 @@ STL 顶点坐标按毫米解释，并与 IMU 安装坐标系对齐。当前重�
 
 换装传感器后，在 **IMU 采集 → IMU 安装顺序标定** 中，按 X、Y 坐标为每个安装位置选择实际的 Modbus 地址（`0x50`–`0x57`），每个地址使用一次。点击 **保存并应用** 后，重构会立即使用新映射，并写入本地 `config/parameters.ini` 的 `[calculation.imu]` 节。**恢复默认顺序** 会填回按地址递增的排列，仍需点击 **保存并应用**。相对位移和直接曲面共用映射，换序后请重新采集相对位移参考帧。 [安装顺序配置示例](doc/Architectural/calculation-integration.md#imu-安装顺序标定)
 
-B 样条由四元数估计测点法向，在固定的 X/Y 网格上拟合高度场，并将当前曲面与参考曲面的高度差 `Δz = z_t − z_0` 叠加到 STL 原高度。输出为模型坐标系的相对 Z 位移。 [C++ 求解器](src/calculation/ImuBSplineIFE.cpp) · [MATLAB 参考实现](doc/IMU/reconstruct_bspline_paper_from_normals.m)
+B 样条由四元数估计测点法向，在固定的 X/Y 网格上拟合高度场，并将当前曲面与参考曲面的高度差 `Δz = z_t − z_0` 叠加到 STL 原高度。输出为模型坐标系的相对 Z 位移。 [C++ 求解器](src/calculation/imu/ImuBSplineIFE.cpp) · [MATLAB 参考实现](doc/IMU/reconstruct_bspline_paper_from_normals.m)
 
 ## 配置与本地数据
 

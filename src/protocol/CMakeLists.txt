@@ -1,20 +1,20 @@
 add_library(fosd_protocol STATIC
     IFrameParser.h
     IFrameParser.cpp
-    MPWavelengthParser.h
-    MPWavelengthParser.cpp
-    JCSWavelengthParser.h
-    JCSWavelengthParser.cpp
-    JCSChannelParser.h
-    JCSChannelParser.cpp
     ProtocolControl.h
     ProtocolControl.cpp
-    ImuPoller.h
-    ImuPoller.cpp
-    ImuFilter.h
-    ImuFilter.cpp
-    ModbusRtu.h
-    ModbusRtu.cpp
+    parsers/MPWavelengthParser.h
+    parsers/MPWavelengthParser.cpp
+    parsers/JCSWavelengthParser.h
+    parsers/JCSWavelengthParser.cpp
+    parsers/JCSChannelParser.h
+    parsers/JCSChannelParser.cpp
+    imu/ImuPoller.h
+    imu/ImuPoller.cpp
+    imu/ImuFilter.h
+    imu/ImuFilter.cpp
+    imu/ModbusRtu.h
+    imu/ModbusRtu.cpp
 )
 
 # Consumers include these headers as "protocol/ProtocolControl.h", so the

@@ -1,5 +1,5 @@
 #include "FOSD-Classic-QWidgets/model/WorkbenchModel.h"
-#include "calculation/ImuBSplineSurface.h"
+#include "calculation/imu/ImuBSplineSurface.h"
 #include <QFileInfo>
 #include <algorithm>
 #include <cmath>

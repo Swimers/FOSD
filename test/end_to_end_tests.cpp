@@ -1,7 +1,7 @@
 #include "ParameterTestIsolation.h"
 #include "calculation/CalculationControl.h"
-#include "calculation/HYYIFE.h"
-#include "protocol/MPWavelengthParser.h"
+#include "calculation/fbg/HYYIFE.h"
+#include "protocol/parsers/MPWavelengthParser.h"
 #include "protocol/ProtocolControl.h"
 #include <QFile>
 #include <QSet>

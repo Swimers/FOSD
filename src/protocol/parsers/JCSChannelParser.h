@@ -1,6 +1,6 @@
 #pragma once
 
-#include "IFrameParser.h"
+#include "protocol/IFrameParser.h"
 
 namespace fosd {
 namespace protocol {

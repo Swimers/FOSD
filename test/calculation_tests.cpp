@@ -1,9 +1,9 @@
 #include "ParameterTestIsolation.h"
 #include "calculation/CalculationControl.h"
-#include "calculation/ImuBSplineSurface.h"
-#include "calculation/Wing3FbgIFE.h"
+#include "calculation/imu/ImuBSplineSurface.h"
+#include "calculation/fbg/Wing3FbgIFE.h"
 #include "protocol/ProtocolControl.h"
-#include "protocol/MPWavelengthParser.h"
+#include "protocol/parsers/MPWavelengthParser.h"
 #include "communication/PacketDecoders.h"
 #include <QElapsedTimer>
 #include <QSignalSpy>
