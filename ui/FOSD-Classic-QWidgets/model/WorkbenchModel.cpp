@@ -1,5 +1,7 @@
 #include "FOSD-Classic-QWidgets/model/WorkbenchModel.h"
 #include "calculation/imu/ImuBSplineSurface.h"
+#include <QCoreApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <algorithm>
 #include <cmath>
@@ -142,10 +144,133 @@ WorkbenchModel::~WorkbenchModel() {
 }
 void WorkbenchModel::initialize() {
     m_visualization->setfreshFPS(40);
+    if (!originalModel())
+        syncModelForMethod(m_method, true);
     emit stateChanged();
     emit configurationChanged();
     emit dataChanged();
-    notice(tr("就绪：连接设备，采样置零后加载模型。"));
+    if (originalModel() && m_modelAutoLoaded && !m_loadedModelPath.isEmpty()) {
+        notice(tr("就绪：已自动加载当前算法对应模型（%1）。")
+                   .arg(QFileInfo(m_loadedModelPath).fileName()));
+    } else {
+        notice(tr("就绪：连接设备，采样置零后加载模型。"));
+    }
+}
+
+bool WorkbenchModel::loadModel(const QString &path) {
+    return loadModelInternal(path, false);
+}
+
+bool WorkbenchModel::loadModelInternal(const QString &path, bool autoLoaded) {
+    const QFileInfo info(path);
+    const QString canonical = info.exists() ? info.canonicalFilePath() : QString();
+    m_inManagedModelLoad = true;
+    const bool ok = m_visualization->loadModel(path);
+    m_inManagedModelLoad = false;
+    if (!ok)
+        return false;
+    m_loadedModelPath =
+        canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : canonical;
+    m_modelAutoLoaded = autoLoaded;
+    return true;
+}
+
+QString WorkbenchModel::configuredModelPath(ReconstructionMethod method) {
+    Calculation::ReconstructionModelSettings models;
+    QString error;
+    if (!m_parameters.initialize(&models, &error))
+        m_parameters.read(&models, false, &error);
+    switch (method) {
+    case ReconstructionMethod::HyyIfe:
+        return models.hyyIfe;
+    case ReconstructionMethod::Wing3FbgIfe:
+        return models.wing3FbgIfe;
+    case ReconstructionMethod::ImuBSpline:
+        return models.imuBSpline;
+    case ReconstructionMethod::ImuBSplineSurface:
+        return models.imuBSplineSurface;
+    }
+    return QString();
+}
+
+QString WorkbenchModel::resolveModelPath(const QString &configuredPath) {
+    const QString trimmed = configuredPath.trimmed();
+    if (trimmed.isEmpty())
+        return QString();
+
+    const auto checkCandidate = [](const QString &candidate) -> QString {
+        const QFileInfo info(candidate);
+        return (info.exists() && info.isFile()) ? info.canonicalFilePath() : QString();
+    };
+
+    const QFileInfo direct(trimmed);
+    if (direct.isAbsolute())
+        return checkCandidate(trimmed);
+
+    const bool bareName = !trimmed.contains('/') && !trimmed.contains('\\');
+    const auto checkBaseDir = [&](const QDir &base) -> QString {
+        QString hit = checkCandidate(base.filePath(trimmed));
+        if (!hit.isEmpty())
+            return hit;
+        if (bareName) {
+            hit = checkCandidate(base.filePath(QStringLiteral("data/Model/") + trimmed));
+            if (!hit.isEmpty())
+                return hit;
+        }
+        return QString();
+    };
+
+    if (!qEnvironmentVariableIsEmpty("FOSD_MODEL_ROOT"))
+        return checkBaseDir(QDir(qEnvironmentVariable("FOSD_MODEL_ROOT")));
+
+    if (qEnvironmentVariableIsSet("FOSD_CONFIG_FILE")) {
+        const QFileInfo configInfo(qEnvironmentVariable("FOSD_CONFIG_FILE"));
+        return checkBaseDir(configInfo.dir());
+    }
+
+    QStringList bases;
+    const QString appDir = QCoreApplication::applicationDirPath();
+    if (!appDir.isEmpty())
+        bases.append(appDir);
+    bases.append(QFileInfo(config::ParameterStore::runtimePath()).dir().absolutePath());
+    bases.append(QDir::currentPath());
+    if (!appDir.isEmpty()) {
+        QDir parent(appDir);
+        for (int depth = 0; depth < 5 && parent.cdUp(); ++depth)
+            bases.append(parent.absolutePath());
+    }
+    bases.removeDuplicates();
+    for (const QString &base : bases) {
+        const QString hit = checkBaseDir(QDir(base));
+        if (!hit.isEmpty())
+            return hit;
+    }
+    return QString();
+}
+
+bool WorkbenchModel::syncModelForMethod(ReconstructionMethod method, bool startup) {
+    const QString rawPath = configuredModelPath(method).trimmed();
+    if (rawPath.isEmpty())
+        return true;
+
+    const QString resolved = resolveModelPath(rawPath);
+    if (!resolved.isEmpty()) {
+        if (originalModel() && !m_loadedModelPath.isEmpty() &&
+            QString::compare(m_loadedModelPath, resolved, Qt::CaseInsensitive) == 0) {
+            m_modelAutoLoaded = true;
+            return true;
+        }
+        return loadModelInternal(resolved, true);
+    }
+
+    const bool isolatedConfig = qEnvironmentVariableIsSet("FOSD_CONFIG_FILE") &&
+                                qEnvironmentVariableIsEmpty("FOSD_MODEL_ROOT");
+    const bool hadAutoModel = m_modelAutoLoaded && bool(originalModel());
+    if (hadAutoModel)
+        clearModel();
+    if ((!isolatedConfig || hadAutoModel) && (!startup || !originalModel()))
+        notice(tr("模型加载失败：未找到解算算法对应的模型文件 %1").arg(rawPath));
+    return false;
 }
 bool WorkbenchModel::attach(vtkRenderWindow *window) {
     return m_visualization->attach(window);
@@ -317,6 +442,10 @@ void WorkbenchModel::resultReady(const core::CalculationResultPtr &result) {
 }
 
 void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
+    if (!m_inManagedModelLoad) {
+        m_loadedModelPath.clear();
+        m_modelAutoLoaded = false;
+    }
     const Calculation::ImuBSplineIFE::Settings imuSettings;
     m_imuModelSupported = std::all_of(model->cbegin(), model->cend(), [&](const QVector<double> &xyz) {
         return xyz.size() == 3 && imuSettings.containsXY(xyz[0], xyz[1]);
@@ -617,6 +746,7 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
     m_solving = imu ? canSolveImu() && !m_modelPending : m_fbgSolving;
     clearReconstructionResult();
     m_calculation->setRunning(m_solving);
+    syncModelForMethod(m_method, false);
     emit stateChanged();
     return true;
 }
@@ -712,6 +842,8 @@ bool WorkbenchModel::setRecording(bool enabled, const QString &path, QString *er
     return true;
 }
 void WorkbenchModel::clearModel() {
+    m_loadedModelPath.clear();
+    m_modelAutoLoaded = false;
     m_visualization->setResultRepository(nullptr);
     m_visualization->unloadModel();
     m_calculation->clearModel();

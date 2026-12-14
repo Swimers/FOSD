@@ -64,6 +64,9 @@ bool validateCoreSection(const QString &group, const ConfigSection &values, bool
         if (archive.convert(values.value("sensorAddresses"), order.sensorAddresses))
             return validateParameter(order, ready, error);
         ok = false;
+    } else if (group == "calculation.models") {
+        ok = values.contains("hyyIfe") && values.contains("wing3FbgIfe") &&
+             values.contains("imuBSpline") && values.contains("imuBSplineSurface");
     } else if (group == "protocol.imuFilter") {
         const int window = values["movingAverageWindow"].toInt();
         const double alpha = values["lowPassAlpha"].toDouble();
@@ -157,6 +160,12 @@ bool validateParameter(const Calculation::ImuMountingOrder &v, bool, QString *er
     if (error)
         *error = ok ? QString() : QStringLiteral("IMU mounting order must contain each address from 80 to 87 exactly once");
     return ok;
+}
+
+template <>
+bool validateParameter(const Calculation::ReconstructionModelSettings &v, bool ready, QString *error) {
+    return validateCoreSection(ParameterCodec<Calculation::ReconstructionModelSettings>::section(),
+                               parameterSection(v), ready, error);
 }
 
 template <>

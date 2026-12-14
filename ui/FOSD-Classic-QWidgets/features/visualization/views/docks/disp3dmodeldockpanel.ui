@@ -15,8 +15,11 @@
         <layout class="QHBoxLayout" name="horizontalLayout">
           <item>
             <widget class="QPushButton" name="pbtn_ModelLoad">
+              <property name="toolTip">
+                <string>默认随解算算法自动加载对应模型；可点击此处临时替换为其他 STL 模型</string>
+              </property>
               <property name="text">
-                <string>模型导入</string>
+                <string>替换模型</string>
               </property>
             </widget>
           </item>

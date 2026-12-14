@@ -1357,12 +1357,133 @@ private slots:
   qunsetenv("FOSD_CONFIG_FILE");
  }
  void classicComposition() {
+ ParameterTestIsolation isolated; isolated.reset();
  ClassicWorkbench w; w.show(); QVERIFY(QTest::qWaitForWindowExposed(&w));
  QVERIFY(w.renderHost()->surface()->findChild<QVTKOpenGLNativeWidget *>());
  QVERIFY(!w.findChild<QAction *>("actionPlateValidation"));
  QVERIFY(!w.findChild<QAction *>("actionTrackingPoints"));
  w.selectPage(1);
  QTRY_VERIFY(w.panelWidget(fosd::ui::classic::PanelId::Visualization)->findChild<QStatusBar *>("statusBar_SelectedPoint")->isVisible());
+ }
+ void autoLoadAndSwitchAlgorithmModels() {
+  using namespace fosd;
+  using Calculation::ReconstructionMethod;
+  using ui::classic::PanelId;
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  QVERIFY(QDir(dir.path()).mkpath("data/Model"));
+
+  const QString wingStl = dir.filePath("data/Model/LeftWing2_new.stl");
+  const QString imuStl = dir.filePath("data/Model/imu_flat_reference_800x400mm.stl");
+  const QString overrideStl = dir.filePath("override_wing.stl");
+
+  auto writeStl = [](const QString &filePath, int triangles) {
+   QFile f(filePath);
+   if (!f.open(QIODevice::WriteOnly))
+    return false;
+   f.write("solid m\n");
+   for (int i = 0; i < triangles; ++i) {
+    const QByteArray tri = QString(
+        "facet normal 0 0 1\nouter loop\n"
+        "vertex %1 100 0\nvertex %2 100 0\nvertex %1 200 0\n"
+        "endloop\nendfacet\n")
+        .arg(100 + i * 50)
+        .arg(130 + i * 50)
+        .toUtf8();
+    f.write(tri);
+   }
+   f.write("endsolid m\n");
+   f.close();
+   return true;
+  };
+  QVERIFY(writeStl(wingStl, 1));      // 3 unique vertices
+  QVERIFY(writeStl(imuStl, 2));       // 6 unique vertices
+  QVERIFY(writeStl(overrideStl, 3));  // 9 unique vertices
+
+  struct RestoreEnv {
+   QByteArray oldConfig;
+   bool hadConfig;
+   ~RestoreEnv() {
+    if (hadConfig)
+     qputenv("FOSD_CONFIG_FILE", oldConfig);
+    else
+     qunsetenv("FOSD_CONFIG_FILE");
+   }
+  } restore{qgetenv("FOSD_CONFIG_FILE"), qEnvironmentVariableIsSet("FOSD_CONFIG_FILE")};
+  qputenv("FOSD_CONFIG_FILE", dir.filePath("parameters.ini").toUtf8());
+
+  TestWindow w;
+  w.show();
+  w.selectPage(1);
+  QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+  auto &model = w.model();
+  auto *page = w.panelWidget(PanelId::Visualization);
+  auto *methods = page->findChild<QComboBox *>("cbox_ReconstructionMethod");
+  auto *hint = page->findChild<QWidget *>("widget_ModelPlaceholder");
+  auto *modelPanel = w.panelWidget(PanelId::ModelPanel);
+  auto *replaceBtn = modelPanel->findChild<QPushButton *>("pbtn_ModelLoad");
+  QVERIFY(methods && hint && replaceBtn);
+  QCOMPARE(replaceBtn->text(), QString::fromUtf8("替换模型"));
+
+  // 1. Startup auto-loads LeftWing2_new.stl for default method HyyIfe.
+  QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+  QCOMPARE(QFileInfo(model.loadedModelPath()).canonicalFilePath(),
+           QFileInfo(wingStl).canonicalFilePath());
+  QVERIFY(model.isModelAutoLoaded());
+  QCOMPARE(model.originalModel()->size(), 3);
+  QTRY_VERIFY(!hint->isVisible());
+
+  QSignalSpy loadedSpy(&model.visualization(), &visualization::VisualizationControl::modelLoaded);
+  auto select = [methods](int index) {
+   methods->setCurrentIndex(index);
+   return QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, index));
+  };
+
+  // 2. Switching HyyIfe -> Wing3FbgIfe reuses LeftWing2_new.stl without reloading.
+  QVERIFY(select(1));
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::Wing3FbgIfe);
+  QCOMPARE(loadedSpy.count(), 0);
+  QCOMPARE(model.originalModel()->size(), 3);
+
+  // 3. Switching Wing3FbgIfe -> ImuBSpline auto-loads imu_flat_reference_800x400mm.stl.
+  QVERIFY(select(2));
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSpline);
+  QCOMPARE(loadedSpy.count(), 1);
+  QTRY_VERIFY(!model.state().modelPending);
+  QCOMPARE(QFileInfo(model.loadedModelPath()).canonicalFilePath(),
+           QFileInfo(imuStl).canonicalFilePath());
+  QCOMPARE(model.originalModel()->size(), 6);
+
+  // 4. Switching ImuBSpline -> ImuBSplineSurface reuses imu_flat_reference_800x400mm.stl.
+  QVERIFY(select(3));
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSplineSurface);
+  QCOMPARE(loadedSpy.count(), 1);
+  QCOMPARE(model.originalModel()->size(), 6);
+
+  // 5. Optional manual override via "替换模型" replaces current model, and switching back
+  //    to HyyIfe automatically loads LeftWing2_new.stl again.
+  w.selectedFile = overrideStl;
+  replaceBtn->click();
+  QCOMPARE(loadedSpy.count(), 2);
+  QTRY_VERIFY(!model.state().modelPending);
+  QVERIFY(!model.isModelAutoLoaded());
+  QCOMPARE(model.originalModel()->size(), 9);
+
+  QVERIFY(select(0));
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
+  QCOMPARE(loadedSpy.count(), 3);
+  QTRY_VERIFY(!model.state().modelPending);
+  QVERIFY(model.isModelAutoLoaded());
+  QCOMPARE(model.originalModel()->size(), 3);
+
+  // 6. If the target algorithm's mapped model file is missing, unload the mismatched auto model.
+  QVERIFY(QFile::remove(imuStl));
+  QSignalSpy noticeSpy(&model, &application::WorkbenchModel::messageChanged);
+  QVERIFY(select(2));
+  QVERIFY(!model.state().hasModel);
+  QTRY_VERIFY(hint->isVisible());
+  QVERIFY(noticeSpy.count() > 0);
  }};
 int main(int argc,char **argv) { QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat()); QApplication a(argc,argv); WorkbenchMainTests t; return QTest::qExec(&t,argc,argv); }
 #include "workbench_main_tests.moc"

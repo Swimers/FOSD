@@ -77,9 +77,11 @@ class WorkbenchModel final : public QObject {
               const communication::Endpoint &peer = {}) {
         m_protocol->communication().send(c, bytes, peer);
     }
-    bool loadModel(const QString &path) {
-        return m_visualization->loadModel(path);
-    }
+    bool loadModel(const QString &path);
+    QString loadedModelPath() const { return m_loadedModelPath; }
+    bool isModelAutoLoaded() const { return m_modelAutoLoaded; }
+    QString configuredModelPath(Calculation::ReconstructionMethod method);
+    static QString resolveModelPath(const QString &configuredPath);
 
     void clearModel();
     bool selectAllKeyPoints();
@@ -198,6 +200,8 @@ class WorkbenchModel final : public QObject {
     bool canSolveImu() const;
     void refreshImuMarkerOrientations();
     void syncCalculationExternalPoints();
+    bool loadModelInternal(const QString &path, bool autoLoaded);
+    bool syncModelForMethod(Calculation::ReconstructionMethod method, bool startup);
     std::unique_ptr<protocol::ProtocolControl> m_protocol;
     std::unique_ptr<Calculation::CalculationControl> m_calculation;
     std::unique_ptr<visualization::VisualizationControl> m_visualization;
@@ -214,6 +218,7 @@ class WorkbenchModel final : public QObject {
     QVector<double> m_baselineSum;
     QString m_baselineIdentity, m_activeIdentity, m_pendingIdentity, m_lastNotice;
     QString m_recordingPath, m_recordingError;
+    QString m_loadedModelPath;
     QElapsedTimer m_baselineClock;
     QTimer m_baselineTimer;
     quint64 m_baselineRevision = 0, m_runStartFrameRevision = 0, m_modelRevision = 0,
@@ -223,6 +228,7 @@ class WorkbenchModel final : public QObject {
     bool m_fbgConfigured = false, m_fbgSolving = true, m_imuConnected = false,
          m_imuReferenceReady = false, m_imuReferencePending = false, m_imuModelSupported = false;
     bool m_imuSurfaceModelSupported = false, m_captureImuOnModelLoad = false;
+    bool m_modelAutoLoaded = false, m_inManagedModelLoad = false;
     Calculation::ReconstructionMethod m_method = Calculation::ReconstructionMethod::HyyIfe;
     QQueue<quint64> m_modelRequests;
     communication::ConnectionState m_states[3] = {communication::ConnectionState::Closed,

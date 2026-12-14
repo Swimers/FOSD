@@ -6,12 +6,11 @@
 
 | configure 预设 | 构建目录 | 应用目标及范围 |
 | --- | --- | --- |
-| `windows-msvc2017` | `build/` | 原 FOSD-Win 入口和后端测试；不接入本轮 Classic 应用服务 |
-| `fosd-widgets` | `build/fosd-widgets/` | `FOSD-Classic-QWidgets` 完整业务版本、全部后端、QVTK、Plate IFE、发送器及全链路测试；不构建 FOSD-Win |
+| `fosd-widgets` | `build/fosd-widgets/` | **主开发分支**：`FOSD-Classic-QWidgets` 完整业务版本、全部后端、QVTK、IFE、发送器及全链路测试 |
 | `communication-assistant-QML` | `build/communication-assistant-QML/` | 独立 QML 通信助手及其测试 |
 | `communication-assistant-widgets` | `build/communication-assistant-widgets/` | 独立 Widgets 通信助手及其测试 |
 
-Classic 业务闭环实现在 `ui/FOSD-Classic-QWidgets/application`：ClassicWorkbench 通过 WorkbenchModel 注入通信、协议、解算、存储和可视化服务，挂载真实 QVTK 控件；`apps/FOSD-Classic-QWidgets` 只负责启动入口和 EXE 构建。共享 UI 库仍保持分层，FOSD-Win 继续使用共享 Widgets。目录说明见 [Classic 界面](../ui/FOSD-Classic-QWidgets/README.md)，完整使用与验证见 [Classic 业务闭环](Architectural/formal-workbench-integration.md)。
+Classic 业务闭环实现在 `ui/FOSD-Classic-QWidgets/application`：ClassicWorkbench 通过 WorkbenchModel 注入通信、协议、解算、存储和可视化服务，挂载真实 QVTK 控件；`apps/FOSD-Classic-QWidgets` 负责主程序启动入口和 EXE 构建（旧 `apps/FOSD-Win` 入口与 `windows-msvc2017` 预设已移除）。目录说明见 [Classic 界面](../ui/FOSD-Classic-QWidgets/README.md)，完整使用与验证见 [Classic 业务闭环](Architectural/formal-workbench-integration.md)。
 
 ## Classic 的 CMake 目标与编辑器诊断
 
@@ -44,17 +43,11 @@ VS Code 应使用 `fosd-widgets` configure 预设和匹配的 build/test 预设�
 ## 配置、构建与测试
 
 ```powershell
-# 原 FOSD-Win 版本
-cmake --preset windows-msvc2017
-cmake --build --preset windows-debug
-ctest --preset windows-debug
-
-# Classic 完整业务版本与全链路测试
+# 主开发版本（FOSD-Classic-QWidgets）与全链路测试
 cmake --preset fosd-widgets
-cmake --build --preset fosd-widgets-release
+cmake --build --preset fosd-widgets-debug
 $env:PATH = 'D:/VTK/VTK-release/bin;D:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;' + $env:PATH
-ctest --preset fosd-widgets-release
-
+ctest --preset fosd-widgets-debug
 ```
 
 Classic 提供 `-debug`、`-release` build/test 预设；test 预设补充 Qt DLL 路径。默认构建全部后端及可视化测试，其中 `test_workbench_main` 创建真实 OpenGL 上下文并验证界面到存储的闭环，需可用桌面；`test_classic_widgets` 使用 offscreen。独立 VTK 验证前端及其预设已于 2026-11-09 移除，Classic 的 QVTK 宿主与可视化后端仍保留。
@@ -72,9 +65,9 @@ $env:PATH = 'D:/VTK/VTK-release/bin;D:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bi
 
 | 开关 | 默认值 | 作用 |
 | --- | --- | --- |
-| `FOSD_BUILD_WORKBENCH_APP` | OFF | 构建独立 `FOSD-Classic-QWidgets` 完整业务版本及所需后端 |
-| `FOSD_WORKBENCH_BUILD_TESTS` | OFF | 单独开启工作台 UI 测试 |
+| `FOSD_BUILD_WORKBENCH_APP` | ON | 构建主程序 `FOSD-Classic-QWidgets` 完整业务版本及所需后端 |
+| `FOSD_WORKBENCH_BUILD_TESTS` | ON | 开启工作台 UI 测试 |
 
-Classic 预设关闭 `FOSD_BUILD_MAIN_APP` 和通信助手，开启完整业务 Model、Presenter、工作台装配及相关测试，并开启 `FOSD_BUILD_VISUALIZATION_TESTS`。原 FOSD-Win 配置仍使用共享 View/Presenter，未装配完整业务 Model。若 Classic 只构建应用而关闭测试，需要同时关闭 `FOSD_BUILD_TESTS`、`FOSD_WORKBENCH_BUILD_TESTS` 和 `FOSD_BUILD_VISUALIZATION_TESTS`。各应用预设使用独立缓存。
+`fosd-widgets` 预设关闭独立通信助手，开启 `FOSD-Classic-QWidgets` 完整业务 Model、Presenter、工作台装配及相关测试，并开启 `FOSD_BUILD_VISUALIZATION_TESTS`。若只构建主程序而关闭测试，需要同时关闭 `FOSD_BUILD_TESTS`、`FOSD_WORKBENCH_BUILD_TESTS` 和 `FOSD_BUILD_VISUALIZATION_TESTS`。各应用预设使用独立缓存。
 
 只执行 `cmake -S . -B build` 会使用 CMakeLists 中的默认值或已有缓存；若要使用这里定义的隔离配置，请执行 `cmake --preset <名称>`。切换预设无需删除其他构建目录。

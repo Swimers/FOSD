@@ -6,8 +6,9 @@ using namespace fosd;
 using namespace fosd::visualization;
 #include "FOSD-Classic-QWidgets/features/visualization/presenters/VisualizationPresenter.h"
 #include "FOSD-Classic-QWidgets/application/IWorkbenchView.h"
-#include <QMap>
 #include <QColorDialog>
+#include <QFileInfo>
+#include <QMap>
 #include "ui_sceneColorDialog.h"
 namespace fosd {
 namespace ui {
@@ -63,8 +64,13 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
             const int selected = index(f, a);
             if (selected >= 0 && selected < int(ReconstructionMethods.size())) {
                 success = view.setReconstructionMethod(ReconstructionMethods[selected], &message);
-                if (success)
-                    message = tr("已选择 %1").arg(text(f, a));
+                if (success) {
+                    const QString loaded = view.loadedModelPath();
+                    message = loaded.isEmpty()
+                                  ? tr("已选择 %1").arg(text(f, a))
+                                  : tr("已选择 %1（模型：%2）")
+                                        .arg(text(f, a), QFileInfo(loaded).fileName());
+                }
             } else {
                 success = false;
                 message = tr("请选择有效的解算方法");

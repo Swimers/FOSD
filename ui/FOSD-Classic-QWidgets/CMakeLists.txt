@@ -56,7 +56,7 @@ add_library(fosd_classic_widgets STATIC
 target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls Qt5::Widgets)
 target_link_libraries(fosd_classic_widgets PRIVATE fosd_core Qt5::SerialPort)
 
-if(FOSD_BUILD_MAIN_APP OR FOSD_BUILD_WORKBENCH_APP)
+if(FOSD_BUILD_WORKBENCH_APP)
     add_subdirectory(application)
 endif()
 if(FOSD_BUILD_TESTS OR FOSD_WORKBENCH_BUILD_TESTS)

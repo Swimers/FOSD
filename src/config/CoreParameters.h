@@ -79,6 +79,13 @@ struct ImuMountingOrder {
                                                      0x54, 0x55, 0x56, 0x57}};
     bool isValid() const;
 };
+
+struct ReconstructionModelSettings {
+    QString hyyIfe = QStringLiteral("data/Model/LeftWing2_new.stl");
+    QString wing3FbgIfe = QStringLiteral("data/Model/LeftWing2_new.stl");
+    QString imuBSpline = QStringLiteral("data/Model/imu_flat_reference_800x400mm.stl");
+    QString imuBSplineSurface = QStringLiteral("data/Model/imu_flat_reference_800x400mm.stl");
+};
 } // namespace Calculation
 namespace protocol {
 struct ImuFilterSettings {

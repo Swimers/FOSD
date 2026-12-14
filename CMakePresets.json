@@ -7,16 +7,14 @@
   },
   "configurePresets": [
     {
-      "name": "windows-msvc2017",
-      "displayName": "FOSD 主程序 (MSVC 2017 x64)",
-      "description": "以 FOSD.exe 启动完整 Classic 界面及业务链路。Debug/Release 共用 build/。",
+      "name": "windows-msvc2017-base",
+      "hidden": true,
       "generator": "Visual Studio 15 2017",
       "architecture": "x64",
-      "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "FOSD_QT_ROOT": "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64",
-        "FOSD_BUILD_TESTS": "ON",
-        "FOSD_BUILD_MAIN_APP": "ON",
+        "FOSD_BUILD_TESTS": "OFF",
+        "FOSD_BUILD_VISUALIZATION_TESTS": "OFF",
         "FOSD_BUILD_WORKBENCH_APP": "OFF",
         "FOSD_WORKBENCH_BUILD_TESTS": "OFF",
         "FOSD_BUILD_COMMUNICATION_ASSISTANT_QML": "OFF",
@@ -27,12 +25,11 @@
     },
     {
       "name": "fosd-widgets",
-      "displayName": "FOSD-Classic-QWidgets 完整业务版本 (MSVC 2017 x64)",
-      "description": "经典界面独立版本：MVP、全部后端、QVTK、HYY IFE、存储及全链路测试；不构建 FOSD-Win。",
-      "inherits": "windows-msvc2017",
+      "displayName": "FOSD-Classic-QWidgets 主开发版本 (MSVC 2017 x64)",
+      "description": "主开发分支：FOSD-Classic-QWidgets 完整业务版本（MVP、全部后端、QVTK、IFE、存储及全链路测试）。Debug/Release 共用 build/fosd-widgets/。",
+      "inherits": "windows-msvc2017-base",
       "binaryDir": "${sourceDir}/build/fosd-widgets",
       "cacheVariables": {
-        "FOSD_BUILD_MAIN_APP": "OFF",
         "FOSD_BUILD_TESTS": "ON",
         "FOSD_BUILD_VISUALIZATION_TESTS": "ON",
         "FOSD_BUILD_WORKBENCH_APP": "ON",
@@ -42,11 +39,9 @@
     {
       "name": "communication-assistant-QML",
       "displayName": "独立 QML 通信助手 (MSVC 2017 x64)",
-      "inherits": "windows-msvc2017",
+      "inherits": "windows-msvc2017-base",
       "binaryDir": "${sourceDir}/build/communication-assistant-QML",
       "cacheVariables": {
-        "FOSD_BUILD_MAIN_APP": "OFF",
-        "FOSD_BUILD_TESTS": "OFF",
         "FOSD_BUILD_COMMUNICATION_ASSISTANT_QML": "ON",
         "FOSD_ASSISTANT_QML_BUILD_TESTS": "ON"
       }
@@ -54,13 +49,9 @@
     {
       "name": "communication-assistant-widgets",
       "displayName": "独立 QWidgets 通信助手 (MSVC 2017 x64)",
-      "inherits": "windows-msvc2017",
+      "inherits": "windows-msvc2017-base",
       "binaryDir": "${sourceDir}/build/communication-assistant-widgets",
       "cacheVariables": {
-        "FOSD_BUILD_MAIN_APP": "OFF",
-        "FOSD_BUILD_TESTS": "OFF",
-        "FOSD_BUILD_COMMUNICATION_ASSISTANT_QML": "OFF",
-        "FOSD_ASSISTANT_QML_BUILD_TESTS": "OFF",
         "FOSD_BUILD_WIDGETS_ASSISTANT": "ON",
         "FOSD_WIDGETS_ASSISTANT_BUILD_TESTS": "ON"
       }
@@ -68,24 +59,14 @@
   ],
   "buildPresets": [
     {
-      "name": "windows-debug",
-      "displayName": "构建 Debug",
-      "configurePreset": "windows-msvc2017",
-      "configuration": "Debug"
-    },
-    {
-      "name": "windows-release",
-      "displayName": "构建 Release",
-      "configurePreset": "windows-msvc2017",
-      "configuration": "Release"
-    },
-    {
       "name": "fosd-widgets-debug",
+      "displayName": "FOSD-Classic-QWidgets (Debug)",
       "configurePreset": "fosd-widgets",
       "configuration": "Debug"
     },
     {
       "name": "fosd-widgets-release",
+      "displayName": "FOSD-Classic-QWidgets (Release)",
       "configurePreset": "fosd-widgets",
       "configuration": "Release"
     },
@@ -118,9 +99,9 @@
   ],
   "testPresets": [
     {
-      "name": "windows-debug",
-      "displayName": "运行测试 (Debug)",
-      "configurePreset": "windows-msvc2017",
+      "name": "fosd-widgets-debug",
+      "displayName": "FOSD-Classic-QWidgets 测试 (Debug)",
+      "configurePreset": "fosd-widgets",
       "configuration": "Debug",
       "environment": {
         "PATH": "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;$penv{PATH}"
@@ -133,24 +114,19 @@
       }
     },
     {
-      "name": "fosd-widgets-debug",
-      "configurePreset": "fosd-widgets",
-      "configuration": "Debug",
-      "environment": {
-        "PATH": "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;$penv{PATH}"
-      },
-      "output": { "outputOnFailure": true },
-      "execution": { "noTestsAction": "error" }
-    },
-    {
       "name": "fosd-widgets-release",
+      "displayName": "FOSD-Classic-QWidgets 测试 (Release)",
       "configurePreset": "fosd-widgets",
       "configuration": "Release",
       "environment": {
         "PATH": "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;$penv{PATH}"
       },
-      "output": { "outputOnFailure": true },
-      "execution": { "noTestsAction": "error" }
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
     },
     {
       "name": "assistant-QML-debug",
