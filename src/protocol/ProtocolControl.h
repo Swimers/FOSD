@@ -15,6 +15,8 @@ class ConnectControl;
 }
 
 namespace protocol {
+enum class WavelengthSource { Any, Network, Serial };
+
 struct ProtocolError {
     communication::Channel channel = communication::Channel::Serial;
     communication::Endpoint peer;
@@ -39,8 +41,11 @@ public slots:
     void startImuAcquisition(const QString &portName, int baudRate, int replyTimeoutMs);
     void stopImuAcquisition();
     void setImuFilterSettings(const fosd::protocol::ImuFilterSettings &settings);
+    void setWavelengthSource(fosd::protocol::WavelengthSource source);
 signals:
     void frameParsed(const fosd::core::FrameSnapshotPtr &snapshot);
+    void frameIgnored(const fosd::core::FrameSnapshotPtr &snapshot);
+    void wavelengthSourceChanged(fosd::protocol::WavelengthSource source);
     void errorOccurred(const fosd::protocol::ProtocolError &error);
     void imuFrameReady(const fosd::core::FrameSnapshotPtr &snapshot);
     void imuSampleReady(const fosd::core::ImuQuaternionSample &sample);
@@ -68,6 +73,7 @@ private:
     QString m_imuPortName;
     int m_imuBaudRate = 0;
     int m_imuReplyTimeoutMs = 0;
+    WavelengthSource m_wavelengthSource = WavelengthSource::Any;
 };
 } // namespace detail
 
@@ -103,8 +109,14 @@ public:
     ImuFilterSettings imuFilterSettings() const {
         return m_imuFilterSettings;
     }
+    void setWavelengthSource(WavelengthSource source);
+    WavelengthSource wavelengthSource() const {
+        return m_wavelengthSource;
+    }
 signals:
     void frameParsed(const fosd::core::FrameSnapshotPtr &snapshot);
+    void frameIgnored(const fosd::core::FrameSnapshotPtr &snapshot);
+    void wavelengthSourceChanged(fosd::protocol::WavelengthSource source);
     void errorOccurred(const fosd::protocol::ProtocolError &error);
     void imuFrameReady(const fosd::core::FrameSnapshotPtr &snapshot);
     void imuSampleReady(const fosd::core::ImuQuaternionSample &sample);
@@ -120,10 +132,12 @@ private:
     Q_SIGNAL void requestStartImuAcquisition(const QString &portName, int baudRate, int replyTimeoutMs);
     Q_SIGNAL void requestStopImuAcquisition();
     Q_SIGNAL void requestSetImuFilterSettings(const fosd::protocol::ImuFilterSettings &settings);
+    Q_SIGNAL void requestSetWavelengthSource(fosd::protocol::WavelengthSource source);
 
     std::shared_ptr<core::FrameRepository> m_repository;
     std::shared_ptr<core::FrameRepository> m_imuRepository;
     ImuFilterSettings m_imuFilterSettings;
+    WavelengthSource m_wavelengthSource = WavelengthSource::Any;
     QThread m_thread;
     detail::ProtocolWorker *m_worker = nullptr;
 
@@ -134,3 +148,4 @@ private:
 } // namespace fosd
 Q_DECLARE_METATYPE(fosd::protocol::ProtocolError);
 Q_DECLARE_METATYPE(fosd::protocol::ImuFilterSettings);
+Q_DECLARE_METATYPE(fosd::protocol::WavelengthSource);

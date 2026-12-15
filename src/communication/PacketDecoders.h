@@ -68,11 +68,40 @@ public:
 private:
     QString validateConfiguration() const override;
     QVector<QByteArray> decodeFrame(const QByteArray &frame) const;
+    int findNextTerminator(int *termSize, bool *isWavelengthLine) const;
+    QString processWavelengthLine(const QByteArray &line, QByteArray *completedFrame);
+    bool looksLikeWavelengthPrefix(const QByteArray &bytes) const;
+
+    struct WavelengthKey {
+        quint8 channel = 0;
+        quint8 sensor = 0;
+        bool operator==(const WavelengthKey &other) const {
+            return channel == other.channel && sensor == other.sensor;
+        }
+        bool operator!=(const WavelengthKey &other) const {
+            return !(*this == other);
+        }
+        bool operator<=(const WavelengthKey &other) const {
+            return channel < other.channel ||
+                   (channel == other.channel && sensor <= other.sensor);
+        }
+    };
+
+    enum class WavelengthSyncState { Unsynced, Locking, Locked };
+
     QVector<PacketRule> m_rules;
     QByteArray m_terminator;
     int m_maxFrameSize;
     QByteArray m_buffer;
     bool m_discarding = false;
+
+    WavelengthSyncState m_wlState = WavelengthSyncState::Unsynced;
+    bool m_wlCorrupted = false;
+    QVector<QByteArray> m_wlCurrentLines;
+    QVector<WavelengthKey> m_wlCurrentKeys;
+    QVector<WavelengthKey> m_wlExpectedKeys;
+    QVector<WavelengthKey> m_wlCandidateKeys;
+    int m_wlCandidateCount = 0;
 };
 
 } // namespace communication

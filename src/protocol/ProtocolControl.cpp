@@ -98,6 +98,19 @@ void ProtocolWorker::parseFrame(communication::Channel channel, const QByteArray
         snapshot.source.port = peer.port;
         snapshot.receivedAtUtc = QDateTime::currentDateTimeUtc();
         snapshot.data = std::move(data);
+
+        const bool sourceMatches =
+            (m_wavelengthSource == WavelengthSource::Any)
+                ? true
+                : (m_wavelengthSource == WavelengthSource::Serial)
+                      ? (channel == communication::Channel::Serial)
+                      : (channel == communication::Channel::Udp ||
+                         channel == communication::Channel::Tcp);
+        if (!sourceMatches) {
+            emit frameIgnored(std::make_shared<const core::FrameSnapshot>(std::move(snapshot)));
+            return;
+        }
+
         // publish releases its lock before signals can call consumer code.
         const core::FrameSnapshotPtr published = m_repository->publish(std::move(snapshot));
         emit frameParsed(published);
@@ -147,6 +160,14 @@ void ProtocolWorker::setImuFilterSettings(const ImuFilterSettings &settings) {
     }
     emit imuFilterSettingsAvailable(m_imuFilterSettings);
     emit imuFilterSettingsAccepted(changed);
+}
+
+void ProtocolWorker::setWavelengthSource(WavelengthSource source) {
+    if (m_wavelengthSource == source)
+        return;
+    m_wavelengthSource = source;
+    m_repository->clear();
+    emit wavelengthSourceChanged(source);
 }
 
 void ProtocolWorker::handleImuSample(const core::ImuQuaternionSample &sample) {
@@ -205,6 +226,7 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
     qRegisterMetaType<core::ImuQuaternionSample>("fosd::core::ImuQuaternionSample");
     qRegisterMetaType<ProtocolError>("fosd::protocol::ProtocolError");
     qRegisterMetaType<ImuFilterSettings>("fosd::protocol::ImuFilterSettings");
+    qRegisterMetaType<WavelengthSource>("fosd::protocol::WavelengthSource");
 
     config::ParameterStore().read(&m_imuFilterSettings, false);
 
@@ -217,6 +239,11 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
             Qt::QueuedConnection);
 
     connect(m_worker, &detail::ProtocolWorker::frameParsed, this, &ProtocolControl::frameParsed);
+    connect(m_worker, &detail::ProtocolWorker::frameIgnored, this, &ProtocolControl::frameIgnored);
+    connect(this, &ProtocolControl::requestSetWavelengthSource, m_worker,
+            &detail::ProtocolWorker::setWavelengthSource, Qt::QueuedConnection);
+    connect(m_worker, &detail::ProtocolWorker::wavelengthSourceChanged, this,
+            &ProtocolControl::wavelengthSourceChanged);
     connect(m_worker, &detail::ProtocolWorker::errorOccurred, this,
             &ProtocolControl::errorOccurred);
     connect(this, &ProtocolControl::requestStartImuAcquisition, m_worker,
@@ -273,6 +300,13 @@ void ProtocolControl::stopImuAcquisition() {
 
 void ProtocolControl::setImuFilterSettings(const ImuFilterSettings &settings) {
     emit requestSetImuFilterSettings(settings);
+}
+
+void ProtocolControl::setWavelengthSource(WavelengthSource source) {
+    if (m_wavelengthSource == source)
+        return;
+    m_wavelengthSource = source;
+    emit requestSetWavelengthSource(source);
 }
 } // namespace protocol
 } // namespace fosd

@@ -339,6 +339,57 @@
                     </property>
                   </widget>
                 </item>
+                <item row="16" column="0" colspan="2">
+                  <widget class="QLabel" name="label_DataSourceSection">
+                    <property name="text">
+                      <string>解调数据源</string>
+                    </property>
+                  </widget>
+                </item>
+                <item row="17" column="0" colspan="2">
+                  <layout class="QHBoxLayout" name="layout_DataSourceSwitch">
+                    <item>
+                      <widget class="QLabel" name="label_DataSourceNetwork">
+                        <property name="text">
+                          <string>网口</string>
+                        </property>
+                      </widget>
+                    </item>
+                    <item>
+                      <widget class="SwitchControl" name="switch_DataSource" native="true">
+                        <property name="minimumSize">
+                          <size>
+                            <width>0</width>
+                            <height>22</height>
+                          </size>
+                        </property>
+                        <property name="toolTip">
+                          <string>切换接入波长曲线、波长表、标定、解算与存储的数据驱动源（左侧为网口 UDP/TCP，右侧为串口）</string>
+                        </property>
+                      </widget>
+                    </item>
+                    <item>
+                      <widget class="QLabel" name="label_DataSourceSerial">
+                        <property name="text">
+                          <string>串口</string>
+                        </property>
+                      </widget>
+                    </item>
+                    <item>
+                      <spacer name="spacer_DataSource">
+                        <property name="orientation">
+                          <enum>Qt::Horizontal</enum>
+                        </property>
+                        <property name="sizeHint" stdset="0">
+                          <size>
+                            <width>12</width>
+                            <height>20</height>
+                          </size>
+                        </property>
+                      </spacer>
+                    </item>
+                  </layout>
+                </item>
               </layout>
             </widget>
           </item>
@@ -1614,6 +1665,12 @@
       <class>QCustomPlot</class>
       <extends>QWidget</extends>
       <header>qcustomplot.h</header>
+      <container>1</container>
+    </customwidget>
+    <customwidget>
+      <class>SwitchControl</class>
+      <extends>QWidget</extends>
+      <header>switchcontrol.h</header>
       <container>1</container>
     </customwidget>
   </customwidgets>

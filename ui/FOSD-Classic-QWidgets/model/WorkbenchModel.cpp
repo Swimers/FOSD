@@ -55,6 +55,8 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
             });
     connect(m_protocol.get(), &protocol::ProtocolControl::frameParsed, this,
             &WorkbenchModel::frameReceived);
+    connect(m_protocol.get(), &protocol::ProtocolControl::frameIgnored, this,
+            &WorkbenchModel::frameIgnored);
     connect(m_protocol.get(), &protocol::ProtocolControl::imuFrameReady, this,
             &WorkbenchModel::imuFrameReceived);
     connect(m_protocol.get(), &protocol::ProtocolControl::imuSampleReady, this,
@@ -127,6 +129,15 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
     m_baselineTimer.start();
     m_configuration.strainCalibration.A = 1.0;
     QString error;
+    {
+        config::IniConfigStore store(config::ParameterStore::runtimePath());
+        QVariant sourceValue;
+        const bool useSerial =
+            store.readValue("classic.connection", "dataSource", &sourceValue) &&
+            sourceValue.toString().trimmed().compare(QStringLiteral("serial"), Qt::CaseInsensitive) == 0;
+        m_protocol->setWavelengthSource(useSerial ? protocol::WavelengthSource::Serial
+                                                  : protocol::WavelengthSource::Network);
+    }
     Calculation::CalculationConfiguration saved;
     if (m_parameters.read(&saved, true, &error)) {
         config::IniConfigStore store(config::ParameterStore::runtimePath());
@@ -282,6 +293,7 @@ WorkbenchState WorkbenchModel::state() const {
     s.configurationPending = m_configurationPending;
     s.modelPending = m_modelPending;
     s.reconstructionMethod = m_method;
+    s.wavelengthSource = m_protocol->wavelengthSource();
     s.fbgConfigured = m_fbgConfigured;
     s.imuConnected = m_imuConnected;
     s.imuFrameAvailable = bool(m_imuFrame);
@@ -748,6 +760,28 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
     m_calculation->setRunning(m_solving);
     syncModelForMethod(m_method, false);
     emit stateChanged();
+    return true;
+}
+
+bool WorkbenchModel::setWavelengthSource(protocol::WavelengthSource source, QString *error) {
+    if (source == m_protocol->wavelengthSource())
+        return true;
+    config::IniConfigStore store(config::ParameterStore::runtimePath());
+    const QString value = source == protocol::WavelengthSource::Serial
+                              ? QStringLiteral("serial")
+                              : QStringLiteral("network");
+    if (!store.writeValue("classic.connection", "dataSource", value, error))
+        return false;
+    if (m_baselineClock.isValid()) {
+        m_baselineClock.invalidate();
+        notice(tr("置零取消：已切换波长数据驱动源"));
+    }
+    m_protocol->setWavelengthSource(source);
+    m_frame.reset();
+    if (!Calculation::isImuMethod(m_method))
+        clearReconstructionResult();
+    emit stateChanged();
+    emit dataChanged();
     return true;
 }
 

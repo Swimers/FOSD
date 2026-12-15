@@ -9,6 +9,8 @@ add_library(fosd_protocol STATIC
     parsers/JCSWavelengthParser.cpp
     parsers/JCSChannelParser.h
     parsers/JCSChannelParser.cpp
+    parsers/SerialWavelengthParser.h
+    parsers/SerialWavelengthParser.cpp
     imu/ImuPoller.h
     imu/ImuPoller.cpp
     imu/ImuFilter.h

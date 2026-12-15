@@ -14,6 +14,13 @@ namespace {
 QVariant table(const QStringList &headers, const QVariantList &rows) {
     return QVariantMap{{"headers", headers}, {"rows", rows}};
 }
+
+bool allChannelsChecked(const QVariantMap &fields) {
+    for (int index = 1; index <= 16; ++index)
+        if (!fields.value(QStringLiteral("ckbox_CH%1").arg(index)).toBool())
+            return false;
+    return true;
+}
 } // namespace
 ConnectionPresenter::ConnectionPresenter(PanelId panel, IView *view, IWorkbenchView *host,
                                          QObject *parent)
@@ -42,13 +49,18 @@ bool ConnectionPresenter::localAction(const QString &action, const QVariantMap &
         m_view->applyFields({{"_spectrumReset", true}});
         return true;
     }
-    if (action.startsWith("ckbox_CH"))
+    if (action.startsWith("ckbox_CH")) {
+        m_view->applyFields({{"pbtn_SelectAllCH",
+                              allChannelsChecked(fields) ? tr("全不选") : tr("全选")}});
         return true; // Staged locally until pbtn_SelectCH.
+    }
     if (action == "pbtn_SelectAllCH") {
-        QVariantMap fields;
+        const bool targetChecked = !allChannelsChecked(fields);
+        QVariantMap updates;
         for (int index = 1; index <= 16; ++index)
-            fields[QStringLiteral("ckbox_CH%1").arg(index)] = true;
-        m_view->applyFields(fields);
+            updates[QStringLiteral("ckbox_CH%1").arg(index)] = targetChecked;
+        updates["pbtn_SelectAllCH"] = targetChecked ? tr("全不选") : tr("全选");
+        m_view->applyFields(updates);
         return true;
     }
     return PanelPresenter::localAction(action, fields);
@@ -102,9 +114,48 @@ void ConnectionPresenter::bindModel() {
             });
     connect(m_model, &application::WorkbenchModel::frameObserved, this,
             [this](const core::FrameSnapshotPtr &frame) {
-                if (frame && frame->source.transport == core::TransportKind::Udp) {
+                if (!frame)
+                    return;
+                if (frame->source.transport == core::TransportKind::Udp) {
                     m_udpLogFrame = frame;
                     m_udpLogPending = true;
+                } else if (frame->source.transport == core::TransportKind::Serial) {
+                    ++m_serialFrameCount;
+                    QString summary = tr("帧累计=%1 | %2")
+                                          .arg(m_serialFrameCount)
+                                          .arg(frame->protocolId);
+                    const auto wavelengths =
+                        std::dynamic_pointer_cast<const core::WavelengthFrame>(frame->data);
+                    if (wavelengths) {
+                        summary += tr(" | 记录=%1").arg(wavelengths->records.size());
+                        if (!wavelengths->records.isEmpty()) {
+                            const auto &first = wavelengths->records.first();
+                            summary += tr(" | 首条=CH%1/%2 %3 nm")
+                                           .arg(first.channel)
+                                           .arg(first.sensor)
+                                           .arg(first.wavelength, 0, 'g', 9);
+                        }
+                    }
+                    appendTraffic(Channel::Serial, {}, {}, false, summary, 0, false);
+                }
+            });
+    connect(m_model, &application::WorkbenchModel::frameIgnored, this,
+            [this](const core::FrameSnapshotPtr &frame) {
+                if (!frame)
+                    return;
+                const QString activeSource =
+                    m_model->wavelengthSource() == protocol::WavelengthSource::Serial
+                        ? tr("串口")
+                        : tr("网口");
+                if (frame->source.transport == core::TransportKind::Udp) {
+                    m_udpLogFrame = frame;
+                    m_udpLogStatus = tr("已忽略（当前驱动源：%1）").arg(activeSource);
+                    m_udpLogPending = true;
+                } else if (frame->source.transport == core::TransportKind::Serial) {
+                    appendTraffic(Channel::Serial, {}, {}, false,
+                                  tr("已解包 %1（未作为当前驱动源[%2]，已忽略）")
+                                      .arg(frame->protocolId, activeSource),
+                                  0, false);
                 }
             });
     connect(m_model, &application::WorkbenchModel::decoderRejected, this,
@@ -112,6 +163,9 @@ void ConnectionPresenter::bindModel() {
                 if (e.channel == Channel::Udp) {
                     m_udpLogStatus = e.message;
                     m_udpLogPending = true;
+                } else if (e.channel == Channel::Serial) {
+                    appendTraffic(Channel::Serial, {}, {}, false,
+                                  tr("拆包错误：%1").arg(e.message.left(160)), 0, false);
                 }
             });
     connect(m_model, &application::WorkbenchModel::protocolRejected, this,
@@ -120,6 +174,11 @@ void ConnectionPresenter::bindModel() {
                     m_udpLogFrame.reset();
                     m_udpLogStatus = e.message;
                     m_udpLogPending = true;
+                } else if (e.channel == Channel::Serial) {
+                    appendTraffic(Channel::Serial, {}, {}, false,
+                                  tr("协议错误（%1）：%2")
+                                      .arg(e.protocolId, e.message.left(160)),
+                                  0, false);
                 }
             });
 }
@@ -163,7 +222,9 @@ void ConnectionPresenter::refresh() {
              {"pbtn_WaveLengthReset.enabled", fbg && !s.configurationPending},
              {"pbtn_ConfigRead.enabled", fbg && !s.configurationPending},
              {"pbtn_ParaSet.enabled", fbg && !s.configurationPending},
-             {"pbtn_ParaRest.enabled", fbg && !s.configurationPending}});
+             {"pbtn_ParaRest.enabled", fbg && !s.configurationPending},
+             {"switch_DataSource",
+              s.wavelengthSource == protocol::WavelengthSource::Serial}});
 }
 
 bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap &fields,
@@ -451,6 +512,18 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         }
         m_presentedFrame = 0;
         message = tr("已更新曲线显示通道；波长表、解算和存储保留全部通道");
+    } else if (action == "switch_DataSource") {
+        const bool useSerial = fields.value("switch_DataSource").toBool();
+        const auto target = useSerial ? protocol::WavelengthSource::Serial
+                                      : protocol::WavelengthSource::Network;
+        success = m_model->setWavelengthSource(target, &message);
+        if (success) {
+            m_presentedFrame = 0;
+            message = useSerial ? tr("已切换波长数据驱动源：串口")
+                                : tr("已切换波长数据驱动源：网口");
+        }
+        updates["switch_DataSource"] =
+            m_model->wavelengthSource() == protocol::WavelengthSource::Serial;
     } else if (action == "pbtn_SaveDynamic") {
         success = m_model->setRecording(fields.value("pbtn_SaveDynamic").toBool(),
                                         text(fields, "filePath"), &message);
@@ -520,6 +593,9 @@ void ConnectionPresenter::initialize() {
     for (int channel = 1; channel <= 16; ++channel)
         fields[QStringLiteral("ckbox_CH%1").arg(channel)] =
             !m_filterChannels || m_channels.contains(channel);
+    fields["pbtn_SelectAllCH"] = allChannelsChecked(fields) ? tr("全不选") : tr("全选");
+    fields["switch_DataSource"] =
+        m_model->wavelengthSource() == protocol::WavelengthSource::Serial;
     present(PanelId::Connection, fields);
 
     publishCalibration();

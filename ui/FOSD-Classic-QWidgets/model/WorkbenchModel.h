@@ -21,6 +21,7 @@ struct WorkbenchState {
     bool fbgConfigured = false, imuConnected = false, imuFrameAvailable = false, imuReferenceReady = false;
     bool imuModelSupported = false;
     Calculation::ReconstructionMethod reconstructionMethod = Calculation::ReconstructionMethod::HyyIfe;
+    protocol::WavelengthSource wavelengthSource = protocol::WavelengthSource::Network;
     DisplayState display = DisplayState::Stopped;
     RecordingState recording = RecordingState::Stopped;
     QString recordingPath, recordingError;
@@ -57,6 +58,10 @@ class WorkbenchModel final : public QObject {
     bool baseline(QString *error = nullptr);
     bool setCalculationRunning(bool enabled, QString *error = nullptr);
     bool setReconstructionMethod(Calculation::ReconstructionMethod method, QString *error = nullptr);
+    bool setWavelengthSource(protocol::WavelengthSource source, QString *error = nullptr);
+    protocol::WavelengthSource wavelengthSource() const {
+        return m_protocol->wavelengthSource();
+    }
     bool captureImuReference(QString *error = nullptr);
     bool setDisplayState(DisplayState state, QString *error = nullptr);
     bool setRecording(bool enabled, const QString &path, QString *error = nullptr);
@@ -169,6 +174,7 @@ class WorkbenchModel final : public QObject {
     void sendRequested(fosd::communication::Channel channel, const QByteArray &bytes,
                        const fosd::communication::Endpoint &peer);
     void frameObserved(const fosd::core::FrameSnapshotPtr &frame);
+    void frameIgnored(const fosd::core::FrameSnapshotPtr &frame);
     void decoderRejected(const fosd::communication::DecoderError &error);
     void protocolRejected(const fosd::protocol::ProtocolError &error);
     void serialConfigurationChanged(const fosd::communication::SerialConfig &configuration);

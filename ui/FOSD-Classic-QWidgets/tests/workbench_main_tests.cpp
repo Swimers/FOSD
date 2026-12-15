@@ -31,6 +31,7 @@
 #include <QColorDialog>
 #include <QStandardItemModel>
 #include "FOSD-Classic-QWidgets/controls/qcustomplot/qcustomplot.h"
+#include "FOSD-Classic-QWidgets/controls/switchcontrol.h"
 #include <QSignalSpy>
 #include <QSlider>
 #include "../../../test/ParameterTestIsolation.h"
@@ -954,6 +955,17 @@ private slots:
    QCOMPARE(calibration->findChild<QLineEdit *>(QString("edit_Sensor%1Offset").arg(i))->text().toDouble(),(i-6)*0.25);
   calibration->grab().save("channel-calibration.png"); calibration->close();
   tabs->setCurrentWidget(wave); QVERIFY(filter->isVisible());
+  auto *selectAllBtn = panel->findChild<QPushButton *>("pbtn_SelectAllCH");
+  QVERIFY(selectAllBtn);
+  QCOMPARE(selectAllBtn->text(), QString::fromUtf8("全不选"));
+  selectAllBtn->click(); // All checked -> uncheck all
+  for(int i=1;i<=16;++i) QVERIFY(!panel->findChild<QCheckBox *>(QString("ckbox_CH%1").arg(i))->isChecked());
+  QCOMPARE(selectAllBtn->text(), QString::fromUtf8("全选"));
+  panel->findChild<QCheckBox *>("ckbox_CH1")->click(); // Only CH1 checked -> still shows 全选
+  QCOMPARE(selectAllBtn->text(), QString::fromUtf8("全选"));
+  selectAllBtn->click(); // At least one unchecked -> check all
+  for(int i=1;i<=16;++i) QVERIFY(panel->findChild<QCheckBox *>(QString("ckbox_CH%1").arg(i))->isChecked());
+  QCOMPARE(selectAllBtn->text(), QString::fromUtf8("全不选"));
   for(int i=1;i<=16;++i)panel->findChild<QCheckBox *>(QString("ckbox_CH%1").arg(i))->setChecked(i==16);
   panel->findChild<QPushButton *>("pbtn_SelectCH")->click();
   w.model().protocol().parseFrame(communication::Channel::Udp,jcs(0));
@@ -964,6 +976,44 @@ private slots:
   w.grab().save("connection-wave-filter.png");
   w.findChild<QPushButton *>("pbtn_3DPlot")->click(); QTest::qWait(50);
   w.findChild<QPushButton *>("pbtn_JieTiaoYi")->click(); QTRY_VERIFY(panel->isVisible());
+  qunsetenv("FOSD_CONFIG_FILE");
+ }
+ void dataSourceSwitchIsolatesSerialAndNetwork() {
+  using namespace fosd; using namespace fosd::ui::classic; using namespace communication;
+  QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE",dir.filePath("datasource.ini").toUtf8());
+  TestWindow w;
+  auto *panel=w.panelWidget(PanelId::Connection);
+  auto *sourceSwitch=panel->findChild<SwitchControl *>("switch_DataSource");
+  auto *table=panel->findChild<QTableView *>("tablev_Wavelength");
+  auto *serialLog=panel->findChild<QPlainTextEdit *>("ptedit_SerialRec");
+  QVERIFY(sourceSwitch && table && serialLog);
+  QVERIFY(!sourceSwitch->isToggled());
+  QCOMPARE(w.model().wavelengthSource(), protocol::WavelengthSource::Network);
+
+  // In Network mode, serial wavelength frame is ignored; UDP frame is accepted.
+  const QByteArray serialPkt="CH0_S0=1541.000000\nCH0_S1=1544.000000\nCH0_S2=1547.000000";
+  w.model().protocol().parseFrame(Channel::Serial, serialPkt, {});
+  QTRY_VERIFY(serialLog->toPlainText().contains(QString::fromUtf8("已忽略")));
+  QVERIFY(!w.model().frame());
+
+  w.model().protocol().parseFrame(Channel::Udp, jcs(0.01f), {});
+  QTRY_VERIFY(w.model().frame());
+  QCOMPARE(w.model().frame()->source.transport, core::TransportKind::Udp);
+
+  // Toggle SwitchControl -> Serial mode: UDP is ignored, Serial is accepted & drives table/curve.
+  sourceSwitch->setToggle(true);
+  emit sourceSwitch->toggled(true);
+  QTRY_COMPARE(w.model().wavelengthSource(), protocol::WavelengthSource::Serial);
+  QVERIFY(!w.model().frame());
+
+  w.model().protocol().parseFrame(Channel::Udp, jcs(0.02f), {});
+  QTest::qWait(50);
+  QVERIFY(!w.model().frame());
+
+  w.model().protocol().parseFrame(Channel::Serial, serialPkt, {});
+  QTRY_VERIFY(w.model().frame());
+  QCOMPARE(w.model().frame()->source.transport, core::TransportKind::Serial);
+  QTRY_COMPARE(table->model()->rowCount(), 3);
   qunsetenv("FOSD_CONFIG_FILE");
  }
  void coloredTrafficLogs() {

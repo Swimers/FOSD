@@ -44,6 +44,7 @@ private slots:
     void invalidConfiguration();
     void decoderErrorSignals();
     void jcsChannelPackets();
+    void serialWavelengthCycles();
 };
 
 void PacketDecoderTests::initTestCase() {
@@ -367,6 +368,110 @@ void PacketDecoderTests::jcsChannelPackets() {
         packets += tcp.feed(stream.mid(split), Endpoint());
         QCOMPARE(packets, QVector<QByteArray>({dataPacket, channelPacket, dataPacket}));
     }
+}
+
+void PacketDecoderTests::serialWavelengthCycles() {
+    auto makeCycle = [](int ch, int startSensor, int count, float baseWl,
+                        const QByteArray &eol = "\n") {
+        QByteArray out;
+        for (int s = startSensor; s < startSensor + count; ++s) {
+            out += QString("CH%1_S%2=%3")
+                       .arg(ch)
+                       .arg(s)
+                       .arg(double(baseWl) + s * 2.5, 0, 'f', 6)
+                       .toLatin1();
+            out += eol;
+        }
+        return out;
+    };
+
+    // 1. Mid-cycle startup discard + 2-cycle lock + arbitrary byte splitting + CRLF support.
+    const QByteArray partialStartup = makeCycle(0, 2, 3, 1546.0f);
+    const QByteArray cycle1 = makeCycle(0, 0, 5, 1541.0f);
+    const QByteArray cycle2 = makeCycle(0, 0, 5, 1541.5f, "\r\n");
+    const QByteArray cycle3 = makeCycle(0, 0, 5, 1542.0f);
+    const QByteArray nextTrigger = "CH0_S0=1542.500000\n";
+    const QByteArray fullStream = partialStartup + cycle1 + cycle2 + cycle3 + nextTrigger;
+
+    {
+        SerialPacketDecoder decoder;
+        QSignalSpy errors(&decoder, &IPacketDecoder::errorOccurred);
+        QSignalSpy commands(&decoder, &IPacketDecoder::commandReceived);
+        QVector<QByteArray> packets;
+        for (char byte : fullStream)
+            packets += decoder.feed(QByteArray(1, byte), Endpoint());
+        // cycle1 locks expectation, cycle2 confirms lock & emits, cycle3 emits when nextTrigger arrives.
+        QCOMPARE(packets.size(), 2);
+        QCOMPARE(packets[0].split('\n').size(), 5);
+        QCOMPARE(packets[1].split('\n').size(), 5);
+        QCOMPARE(errors.count(), 0);
+        QCOMPARE(commands.count(), 0);
+    }
+
+    // 2. Drop-entire-cycle policy for missing first, middle, or last sensor, and malformed lines.
+    SerialPacketDecoder decoder;
+    QSignalSpy errors(&decoder, &IPacketDecoder::errorOccurred);
+    QSignalSpy commands(&decoder, &IPacketDecoder::commandReceived);
+    QCOMPARE(decoder.feed(partialStartup + cycle1 + cycle2, Endpoint()).size(), 0);
+    QCOMPARE(decoder.feed(cycle3, Endpoint()).size(), 1); // Locked & emitted cycle2; cycle3 pending wrap.
+
+    // Missing middle sensor (S0, S1, S3, S4): its opening S0 flushes cycle3 (1 packet),
+    // then next S0 drops the incomplete missingMiddle cycle and reports 1 error.
+    const QByteArray missingMiddle =
+        "CH0_S0=1541.0\nCH0_S1=1543.5\nCH0_S3=1548.5\nCH0_S4=1551.0\n";
+    QCOMPARE(decoder.feed(missingMiddle + "CH0_S0=1541.1\n", Endpoint()).size(), 1);
+    QCOMPARE(errors.count(), 1);
+
+    // Missing first sensor (S1..S4): since S0=1541.1 is already active, S1..S4 completes
+    // an S0..S4? Wait: feed S1..S4 without S0 would pair with S0=1541.1! Test missing S0
+    // directly after a complete wrap by sending S1..S4 right after another wrap:
+    QVERIFY(decoder.feed("CH0_S1=1543.5\nCH0_S2=1546.0\nCH0_S3=1548.5\nCH0_S4=1551.0\n",
+                         Endpoint())
+                .isEmpty());
+    // Now CH0_S0=1541.1 + S1..S4 was complete (1 packet). Now feed a cycle missing S0:
+    // Start with S1 (note S1 <= S4 wraps!), followed by S2..S4 and then S0.
+    QCOMPARE(decoder.feed("CH0_S1=1543.5\nCH0_S2=1546.0\nCH0_S3=1548.5\nCH0_S4=1551.0\n",
+                          Endpoint())
+                 .size(),
+             1); // S1 <= S4 flushed previous valid cycle; S1..S4 is now pending.
+    QVERIFY(decoder.feed("CH0_S0=1541.2\n", Endpoint()).isEmpty()); // Drops S1..S4 cycle!
+    QCOMPARE(errors.count(), 2);
+
+    // Missing last sensor (S0..S3 instead of 5 sensors) -> drop entire cycle + report error.
+    QVERIFY(decoder.feed("CH0_S1=1543.7\nCH0_S2=1546.2\nCH0_S3=1548.7\nCH0_S0=1541.3\n",
+                         Endpoint())
+                .isEmpty());
+    QCOMPARE(errors.count(), 3);
+
+    // Malformed line inside cycle -> drop entire cycle + report error.
+    const QByteArray malformedCycle =
+        "CH0_S1=1543.5\nCH0_S2=bad\nCH0_S3=1548.5\nCH0_S4=1551.0\n";
+    QVERIFY(decoder.feed(malformedCycle + "CH0_S0=1541.4\n", Endpoint()).isEmpty());
+    QCOMPARE(errors.count(), 4);
+
+    // Next valid complete cycle recovers immediately when wrapped.
+    QVERIFY(decoder.feed("CH0_S1=1543.5\nCH0_S2=1546.0\nCH0_S3=1548.5\nCH0_S4=1551.0\n",
+                         Endpoint())
+                .isEmpty());
+    const auto recovered = decoder.feed("CH0_S0=1549.000000\n", Endpoint());
+    QCOMPARE(recovered.size(), 1);
+    QCOMPARE(errors.count(), 4);
+
+    // 3. Re-locking after 3 consecutive consistent new-layout cycles (e.g. 3 sensors).
+    // Currently CH0_S0=1549.0 is pending in current cycle.
+    const QByteArray layout3 = makeCycle(0, 0, 3, 1550.0f);
+    // Finish cycle #1 (S1, S2) then wrap with layout3 (#1 mismatch), #2 mismatch, #3 relocks & emits.
+    QVERIFY(decoder.feed("CH0_S1=1552.5\nCH0_S2=1555.0\n" + layout3 + layout3, Endpoint()).isEmpty());
+    const auto relocked = decoder.feed("CH0_S0=1550.000000\n", Endpoint());
+    QCOMPARE(relocked.size(), 1);
+    QCOMPARE(relocked.first().split('\n').size(), 3);
+    QCOMPARE(errors.count(), 6);
+
+    // 4. Non-wavelength serial commands still emit commandReceived after reset.
+    decoder.reset();
+    QVERIFY(decoder.feed("OK\r", Endpoint()).isEmpty());
+    QCOMPARE(commands.count(), 1);
+    QCOMPARE(commands.first().at(0).toByteArray(), QByteArray("OK\r"));
 }
 
 QTEST_GUILESS_MAIN(PacketDecoderTests)

@@ -71,6 +71,7 @@ class ConnectionPresenter final : public PanelPresenter {
     QDateTime m_udpReceivedAt;
     int m_udpPacketBytes = 0;
     quint64 m_udpPacketCount = 0;
+    quint64 m_serialFrameCount = 0;
     QString m_udpLogStatus;
     bool m_udpLogPending = false;
 
