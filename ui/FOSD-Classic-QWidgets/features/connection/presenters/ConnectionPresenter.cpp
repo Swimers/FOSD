@@ -1,4 +1,6 @@
 #include "FOSD-Classic-QWidgets/common/PanelPresenter.h"
+#include <QDir>
+#include <QFileInfo>
 #include <QSerialPortInfo>
 #include <QNetworkInterface>
 #include <cmath>
@@ -20,6 +22,41 @@ bool allChannelsChecked(const QVariantMap &fields) {
         if (!fields.value(QStringLiteral("ckbox_CH%1").arg(index)).toBool())
             return false;
     return true;
+}
+
+storage::DataTypes storageTypesFromFields(const QVariantMap &fields) {
+    storage::DataTypes types;
+    if (fields.value("ckbox_SaveWavelength").toBool())
+        types |= storage::DataType::Wavelength;
+    if (fields.value("ckbox_SaveCalibrated").toBool())
+        types |= storage::DataType::CalibratedHardware;
+    if (fields.value("ckbox_SaveDisplacement").toBool())
+        types |= storage::DataType::PointDisplacement;
+    if (fields.value("ckbox_SaveImu").toBool())
+        types |= storage::DataType::ImuQuaternion;
+    return types;
+}
+
+QVariantMap storageConfigFields(const application::StoragePreferences &prefs, bool editable) {
+    const QString pathText = prefs.autoName ? prefs.directory : prefs.customFilePath;
+    return {
+        {"cbox_SaveFormat",
+         QVariantMap{{"index", prefs.format == storage::StorageFormat::SQLite ? 1 : 0}}},
+        {"ckbox_SaveWavelength", prefs.dataTypes.testFlag(storage::DataType::Wavelength)},
+        {"ckbox_SaveCalibrated", prefs.dataTypes.testFlag(storage::DataType::CalibratedHardware)},
+        {"ckbox_SaveDisplacement", prefs.dataTypes.testFlag(storage::DataType::PointDisplacement)},
+        {"ckbox_SaveImu", prefs.dataTypes.testFlag(storage::DataType::ImuQuaternion)},
+        {"ckbox_SaveAutoName", prefs.autoName},
+        {"edit_SavePath", pathText},
+        {"cbox_SaveFormat.enabled", editable},
+        {"ckbox_SaveWavelength.enabled", editable},
+        {"ckbox_SaveCalibrated.enabled", editable},
+        {"ckbox_SaveDisplacement.enabled", editable},
+        {"ckbox_SaveImu.enabled", editable},
+        {"ckbox_SaveAutoName.enabled", editable},
+        {"edit_SavePath.enabled", editable},
+        {"pbtn_BrowseSavePath.enabled", editable},
+    };
 }
 } // namespace
 ConnectionPresenter::ConnectionPresenter(PanelId panel, IView *view, IWorkbenchView *host,
@@ -69,17 +106,51 @@ bool ConnectionPresenter::localAction(const QString &action, const QVariantMap &
 bool ConnectionPresenter::prepareAction(const QString &action, QVariantMap &fields) {
     if (!m_host)
         return true;
+    if (action == "pbtn_BrowseSavePath") {
+        const bool autoName = fields.value("ckbox_SaveAutoName").toBool();
+        if (autoName) {
+            const QString currentDir = fields.value("edit_SavePath").toString().trimmed();
+            const QString pickedDir = m_host->chooseDirectory(tr("选择保存目录"), currentDir);
+            if (pickedDir.isEmpty())
+                return false;
+            fields["browsedPath"] = QDir::toNativeSeparators(pickedDir);
+            return true;
+        }
+        const QString pickedFile = m_host->chooseFile(
+            true, tr("选择存储文件"), tr("CSV (*.csv);;SQLite (*.sqlite *.db)"));
+        if (pickedFile.isEmpty())
+            return false;
+        fields["browsedPath"] = QDir::toNativeSeparators(pickedFile);
+        return true;
+    }
     if (action != "pbtn_SaveDynamic")
         return true;
     if (!fields.value("pbtn_SaveDynamic").toBool())
         return true;
+    if (!int(storageTypesFromFields(fields))) {
+        m_view->applyFields({{"pbtn_SaveDynamic", false}});
+        if (m_model)
+            m_model->notice(tr("请至少选择一种保存数据类型"));
+        return false;
+    }
+    if (fields.value("ckbox_SaveAutoName").toBool()) {
+        fields["filePath"] = QString();
+        return true;
+    }
+    const QString configuredPath = fields.value("edit_SavePath").toString().trimmed();
+    const QString suffix = QFileInfo(configuredPath).suffix().toLower();
+    if (!configuredPath.isEmpty() && !QFileInfo(configuredPath).isDir() &&
+        (suffix == "csv" || suffix == "sqlite" || suffix == "db")) {
+        fields["filePath"] = configuredPath;
+        return true;
+    }
     const auto path =
         m_host->chooseFile(true, tr("选择存储文件"), tr("CSV (*.csv);;SQLite (*.sqlite *.db)"));
     if (path.isEmpty()) {
         m_view->applyFields({{"pbtn_SaveDynamic", false}});
         return false;
     }
-    fields["filePath"] = path;
+    fields["filePath"] = QDir::toNativeSeparators(path);
     return true;
 }
 
@@ -208,23 +279,28 @@ void ConnectionPresenter::refresh() {
     }
     const bool pending = s.recording == application::RecordingState::Starting ||
                          s.recording == application::RecordingState::Stopping;
-    present(PanelId::Connection,
-            {{"pbtn_OpenSerial",
-              m_model->connectionState(Channel::Serial) == ConnectionState::Closed ? tr("打开")
-                                                                                   : tr("关闭")},
-             {"pbtn_OpenNet", m_model->connectionState(m_networkChannel) == ConnectionState::Closed
-                                  ? tr("打开")
-                                  : tr("关闭")},
-             {"pbtn_SaveDynamic", s.recording != application::RecordingState::Stopped},
-             {"pbtn_SaveDynamic.enabled", !pending},
-             {"pbtn_CalculationStart.enabled", fbg && !s.solving},
-             {"pbtn_CalculationStop.enabled", fbg && s.solving},
-             {"pbtn_WaveLengthReset.enabled", fbg && !s.configurationPending},
-             {"pbtn_ConfigRead.enabled", fbg && !s.configurationPending},
-             {"pbtn_ParaSet.enabled", fbg && !s.configurationPending},
-             {"pbtn_ParaRest.enabled", fbg && !s.configurationPending},
-             {"switch_DataSource",
-              s.wavelengthSource == protocol::WavelengthSource::Serial}});
+    const bool recording = s.recording != application::RecordingState::Stopped;
+    const auto prefs = m_model->storagePreferences();
+    QVariantMap fields = {
+        {"pbtn_OpenSerial",
+         m_model->connectionState(Channel::Serial) == ConnectionState::Closed ? tr("打开")
+                                                                              : tr("关闭")},
+        {"pbtn_OpenNet", m_model->connectionState(m_networkChannel) == ConnectionState::Closed
+                             ? tr("打开")
+                             : tr("关闭")},
+        {"pbtn_SaveDynamic", recording},
+        {"pbtn_SaveDynamic.enabled", !pending && (recording || int(prefs.dataTypes) != 0)},
+        {"pbtn_CalculationStart.enabled", fbg && !s.solving},
+        {"pbtn_CalculationStop.enabled", fbg && s.solving},
+        {"pbtn_WaveLengthReset.enabled", fbg && !s.configurationPending},
+        {"pbtn_ConfigRead.enabled", fbg && !s.configurationPending},
+        {"pbtn_ParaSet.enabled", fbg && !s.configurationPending},
+        {"pbtn_ParaRest.enabled", fbg && !s.configurationPending},
+        {"switch_DataSource", s.wavelengthSource == protocol::WavelengthSource::Serial}};
+    const QVariantMap storageFields = storageConfigFields(prefs, !recording);
+    for (auto it = storageFields.constBegin(); it != storageFields.constEnd(); ++it)
+        fields.insert(it.key(), it.value());
+    present(PanelId::Connection, fields);
 }
 
 bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap &fields,
@@ -524,13 +600,62 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         }
         updates["switch_DataSource"] =
             m_model->wavelengthSource() == protocol::WavelengthSource::Serial;
+    } else if (action == "cbox_SaveFormat" || action == "ckbox_SaveWavelength" ||
+               action == "ckbox_SaveCalibrated" || action == "ckbox_SaveDisplacement" ||
+               action == "ckbox_SaveImu" || action == "ckbox_SaveAutoName" ||
+               action == "edit_SavePath" || action == "pbtn_BrowseSavePath") {
+        auto prefs = m_model->storagePreferences();
+        prefs.format = index(fields, "cbox_SaveFormat") == 1 ? storage::StorageFormat::SQLite
+                                                             : storage::StorageFormat::Csv;
+        prefs.dataTypes = storageTypesFromFields(fields);
+        prefs.autoName = fields.value("ckbox_SaveAutoName").toBool();
+        const QString pathInput = action == "pbtn_BrowseSavePath"
+                                      ? text(fields, "browsedPath")
+                                      : text(fields, "edit_SavePath");
+        if (prefs.autoName) {
+            if (action != "ckbox_SaveAutoName" && !pathInput.trimmed().isEmpty())
+                prefs.directory = pathInput.trimmed();
+        } else {
+            if (action != "ckbox_SaveAutoName")
+                prefs.customFilePath = pathInput.trimmed();
+            const QString suffix = QFileInfo(prefs.customFilePath).suffix().toLower();
+            if (suffix == "csv")
+                prefs.format = storage::StorageFormat::Csv;
+            else if (suffix == "sqlite" || suffix == "db")
+                prefs.format = storage::StorageFormat::SQLite;
+        }
+        success = m_model->setStoragePreferences(prefs, &message);
+        const auto currentPrefs = m_model->storagePreferences();
+        const bool editable = m_model->state().recording == application::RecordingState::Stopped;
+        updates = storageConfigFields(currentPrefs, editable);
+        updates["pbtn_SaveDynamic.enabled"] = !editable || int(currentPrefs.dataTypes) != 0;
+        if (success) {
+            message = int(currentPrefs.dataTypes) == 0
+                          ? tr("已取消全部数据类型，请至少选择一种后再开始保存")
+                          : tr("保存配置已更新");
+        }
     } else if (action == "pbtn_SaveDynamic") {
+        const QString filePath = text(fields, "filePath");
+        if (fields.value("pbtn_SaveDynamic").toBool() &&
+            !fields.value("ckbox_SaveAutoName").toBool() && !filePath.isEmpty()) {
+            auto prefs = m_model->storagePreferences();
+            prefs.customFilePath = filePath;
+            const QString suffix = QFileInfo(filePath).suffix().toLower();
+            prefs.format = suffix == "csv" ? storage::StorageFormat::Csv
+                                           : storage::StorageFormat::SQLite;
+            QString ignored;
+            m_model->setStoragePreferences(prefs, &ignored);
+        }
         success = m_model->setRecording(fields.value("pbtn_SaveDynamic").toBool(),
-                                        text(fields, "filePath"), &message);
+                                        filePath, &message);
         const auto saving = m_model->state().recording;
-        updates["pbtn_SaveDynamic"] = saving != application::RecordingState::Stopped;
+        const bool recording = saving != application::RecordingState::Stopped;
+        updates = storageConfigFields(m_model->storagePreferences(), !recording);
+        updates["pbtn_SaveDynamic"] = recording;
         updates["pbtn_SaveDynamic.enabled"] = saving != application::RecordingState::Starting &&
                                               saving != application::RecordingState::Stopping;
+        if (success && recording && !m_model->state().recordingPath.isEmpty())
+            message = tr("开始保存：%1").arg(m_model->state().recordingPath);
     } else
         return false;
     return success;
@@ -596,6 +721,11 @@ void ConnectionPresenter::initialize() {
     fields["pbtn_SelectAllCH"] = allChannelsChecked(fields) ? tr("全不选") : tr("全选");
     fields["switch_DataSource"] =
         m_model->wavelengthSource() == protocol::WavelengthSource::Serial;
+    const auto prefs = m_model->storagePreferences();
+    const bool editable = m_model->state().recording == application::RecordingState::Stopped;
+    const QVariantMap storageFields = storageConfigFields(prefs, editable);
+    for (auto it = storageFields.constBegin(); it != storageFields.constEnd(); ++it)
+        fields.insert(it.key(), it.value());
     present(PanelId::Connection, fields);
 
     publishCalibration();

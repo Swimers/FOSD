@@ -978,6 +978,63 @@ private slots:
   w.findChild<QPushButton *>("pbtn_JieTiaoYi")->click(); QTRY_VERIFY(panel->isVisible());
   qunsetenv("FOSD_CONFIG_FILE");
  }
+ void storageConfigurationAutoNameAndLocking() {
+  using namespace fosd; using namespace fosd::ui::classic; using namespace communication;
+  QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE",dir.filePath("storage-ui.ini").toUtf8());
+  TestWindow w;
+  auto *panel=w.panelWidget(PanelId::Connection);
+  auto *format=panel->findChild<QComboBox *>("cbox_SaveFormat");
+  auto *wl=panel->findChild<QCheckBox *>("ckbox_SaveWavelength");
+  auto *cal=panel->findChild<QCheckBox *>("ckbox_SaveCalibrated");
+  auto *disp=panel->findChild<QCheckBox *>("ckbox_SaveDisplacement");
+  auto *imu=panel->findChild<QCheckBox *>("ckbox_SaveImu");
+  auto *autoName=panel->findChild<QCheckBox *>("ckbox_SaveAutoName");
+  auto *pathEdit=panel->findChild<QLineEdit *>("edit_SavePath");
+  auto *browse=panel->findChild<QPushButton *>("pbtn_BrowseSavePath");
+  auto *saveBtn=panel->findChild<QPushButton *>("pbtn_SaveDynamic");
+  QVERIFY(format && wl && cal && disp && imu && autoName && pathEdit && browse && saveBtn);
+
+  // 1. Defaults: auto-name checked, desktop directory, all 4 data types enabled.
+  QVERIFY(autoName->isChecked());
+  QTRY_COMPARE(pathEdit->text(), application::WorkbenchModel::defaultDesktopDirectory());
+  QVERIFY(wl->isChecked() && cal->isChecked() && disp->isChecked() && imu->isChecked());
+
+  // 2. Disabling all 4 types disables saving and rejects backend start.
+  wl->click(); cal->click(); disp->click(); imu->click();
+  QVERIFY(!saveBtn->isEnabled());
+  QString error;
+  QVERIFY(!w.model().setRecording(true, QString(), &error));
+  wl->click(); // Wavelength only
+  QVERIFY(saveBtn->isEnabled());
+
+  // 3. Auto-named timestamp file in configured temp directory + UI/backend lock while writing.
+  pathEdit->setText(dir.path());
+  emit pathEdit->editingFinished();
+  QSignalSpy started(&w.model().calculation().storage(), &storage::StorageControl::started);
+  saveBtn->click();
+  QTRY_COMPARE(started.count(), 1);
+  const QString autoPath = w.model().state().recordingPath;
+  QVERIFY(QRegularExpression("fosd_data_\\d{8}_\\d{6}\\.csv$").match(autoPath).hasMatch());
+  QVERIFY(!format->isEnabled() && !wl->isEnabled() && !cal->isEnabled() && !disp->isEnabled() &&
+          !imu->isEnabled() && !autoName->isEnabled() && !pathEdit->isEnabled() &&
+          !browse->isEnabled());
+  auto prefs = w.model().storagePreferences();
+  prefs.format = storage::StorageFormat::SQLite;
+  QVERIFY(!w.model().setStoragePreferences(prefs, &error));
+
+  // Feed one UDP frame; only wavelength rows should be written (no calibrated_hardware).
+  w.model().protocol().parseFrame(Channel::Udp, jcs(0.01f), {});
+  QTest::qWait(80);
+  saveBtn->click();
+  QTRY_VERIFY(!saveBtn->isChecked());
+  QVERIFY(format->isEnabled() && wl->isEnabled() && autoName->isEnabled() && browse->isEnabled());
+  QFile csvFile(autoPath);
+  QVERIFY(csvFile.open(QIODevice::ReadOnly));
+  const QByteArray content = csvFile.readAll();
+  QVERIFY(content.contains("wavelength"));
+  QVERIFY(!content.contains("calibrated_hardware"));
+  qunsetenv("FOSD_CONFIG_FILE");
+ }
  void dataSourceSwitchIsolatesSerialAndNetwork() {
   using namespace fosd; using namespace fosd::ui::classic; using namespace communication;
   QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE",dir.filePath("datasource.ini").toUtf8());
@@ -1396,7 +1453,9 @@ private slots:
   w.selectedFile=dir.filePath("波长曲线.png"); cw->findChild<QPushButton *>("pbtn_SaveSpectrum")->click();
   QTRY_VERIFY(QFileInfo(w.selectedFile).size()>0); QVERIFY(!QImage(w.selectedFile).isNull());
   QSignalSpy started(&w.model().calculation().storage(),&storage::StorageControl::started);
-  w.selectedFile=dir.filePath("波长.csv"); cw->findChild<QPushButton *>("pbtn_SaveDynamic")->click();
+  w.selectedFile=dir.filePath("波长.csv");
+  cw->findChild<QCheckBox *>("ckbox_SaveAutoName")->click();
+  cw->findChild<QPushButton *>("pbtn_SaveDynamic")->click();
   QTRY_COMPARE(started.count(),1); send(.06f); QTest::qWait(100);
   cw->findChild<QPushButton *>("pbtn_SaveDynamic")->click();
   QTRY_VERIFY(!cw->findChild<QPushButton *>("pbtn_SaveDynamic")->isChecked());

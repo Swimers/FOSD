@@ -289,6 +289,10 @@ QString WorkbenchView::chooseFile(bool save, const QString &title, const QString
     return save ? QFileDialog::getSaveFileName(this, title, QString(), filter)
                 : QFileDialog::getOpenFileName(this, title, QString(), filter);
 }
+
+QString WorkbenchView::chooseDirectory(const QString &title, const QString &directory) {
+    return QFileDialog::getExistingDirectory(this, title, directory);
+}
 } // namespace classic
 } // namespace ui
 } // namespace fosd

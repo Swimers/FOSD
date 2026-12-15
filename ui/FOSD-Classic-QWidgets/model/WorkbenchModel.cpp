@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
 namespace fosd {
@@ -129,6 +130,7 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
     m_baselineTimer.start();
     m_configuration.strainCalibration.A = 1.0;
     QString error;
+    m_storagePreferences.directory = defaultDesktopDirectory();
     {
         config::IniConfigStore store(config::ParameterStore::runtimePath());
         QVariant sourceValue;
@@ -137,6 +139,29 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
             sourceValue.toString().trimmed().compare(QStringLiteral("serial"), Qt::CaseInsensitive) == 0;
         m_protocol->setWavelengthSource(useSerial ? protocol::WavelengthSource::Serial
                                                   : protocol::WavelengthSource::Network);
+
+        QVariant fmtVal, typesVal, autoVal, dirVal, customVal;
+        if (store.readValue("classic.storage", "format", &fmtVal)) {
+            m_storagePreferences.format =
+                fmtVal.toString().trimmed().compare(QStringLiteral("sqlite"), Qt::CaseInsensitive) == 0
+                    ? storage::StorageFormat::SQLite
+                    : storage::StorageFormat::Csv;
+        }
+        if (store.readValue("classic.storage", "dataTypes", &typesVal)) {
+            bool ok = false;
+            const int mask = typesVal.toInt(&ok);
+            if (ok && (mask & storage::SupportedDataTypeMask) != 0)
+                m_storagePreferences.dataTypes =
+                    storage::DataTypes(mask & storage::SupportedDataTypeMask);
+        }
+        if (store.readValue("classic.storage", "autoName", &autoVal))
+            m_storagePreferences.autoName = autoVal.toBool();
+        if (store.readValue("classic.storage", "directory", &dirVal) &&
+            !dirVal.toString().trimmed().isEmpty()) {
+            m_storagePreferences.directory = dirVal.toString().trimmed();
+        }
+        if (store.readValue("classic.storage", "customFilePath", &customVal))
+            m_storagePreferences.customFilePath = customVal.toString().trimmed();
     }
     Calculation::CalculationConfiguration saved;
     if (m_parameters.read(&saved, true, &error)) {
@@ -670,31 +695,92 @@ void WorkbenchModel::storageStopped() {
     emit stateChanged();
     notice(tr("存储已停止"));
 }
+QString WorkbenchModel::defaultDesktopDirectory() {
+    QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    if (desktop.trimmed().isEmpty())
+        desktop = QDir::homePath();
+    return QDir::toNativeSeparators(desktop);
+}
+
+QString WorkbenchModel::generateTimestampFileName(storage::StorageFormat format,
+                                                  const QDateTime &at) {
+    const QString ext = format == storage::StorageFormat::SQLite ? QStringLiteral("sqlite")
+                                                                 : QStringLiteral("csv");
+    return QStringLiteral("fosd_data_%1.%2")
+        .arg(at.toString(QStringLiteral("yyyyMMdd_HHmmss")), ext);
+}
+
+bool WorkbenchModel::setStoragePreferences(const StoragePreferences &preferences, QString *error) {
+    if (m_recording || m_storagePending) {
+        if (error)
+            *error = tr("正在写入数据时无法修改保存配置");
+        return false;
+    }
+    StoragePreferences normalized = preferences;
+    normalized.directory = normalized.directory.trimmed();
+    if (normalized.directory.isEmpty())
+        normalized.directory = defaultDesktopDirectory();
+    normalized.customFilePath = normalized.customFilePath.trimmed();
+    normalized.dataTypes &= storage::SupportedDataTypeMask;
+
+    config::IniConfigStore store(config::ParameterStore::runtimePath());
+    const QString fmtText = normalized.format == storage::StorageFormat::SQLite
+                                ? QStringLiteral("sqlite")
+                                : QStringLiteral("csv");
+    if (!store.writeValue("classic.storage", "format", fmtText, error) ||
+        !store.writeValue("classic.storage", "dataTypes", int(normalized.dataTypes), error) ||
+        !store.writeValue("classic.storage", "autoName", normalized.autoName, error) ||
+        !store.writeValue("classic.storage", "directory", normalized.directory, error) ||
+        !store.writeValue("classic.storage", "customFilePath", normalized.customFilePath, error)) {
+        return false;
+    }
+    m_storagePreferences = normalized;
+    emit stateChanged();
+    return true;
+}
+
 bool WorkbenchModel::startStorage(const QString &path, QString *error) {
     if (m_recording || m_storagePending) {
         if (error)
             *error = tr("已有存储会话正在运行");
         return false;
     }
-    if (path.trimmed().isEmpty()) {
+    const storage::DataTypes selectedTypes =
+        m_storagePreferences.dataTypes & storage::SupportedDataTypeMask;
+    if (!int(selectedTypes)) {
+        if (error)
+            *error = tr("请至少选择一种保存数据类型");
+        return false;
+    }
+    QString resolvedPath = path.trimmed();
+    storage::StorageFormat resolvedFormat = m_storagePreferences.format;
+    if (resolvedPath.isEmpty()) {
+        if (m_storagePreferences.autoName) {
+            QString dir = m_storagePreferences.directory.trimmed();
+            if (dir.isEmpty())
+                dir = defaultDesktopDirectory();
+            resolvedPath = QDir(dir).filePath(generateTimestampFileName(resolvedFormat));
+        } else {
+            resolvedPath = m_storagePreferences.customFilePath.trimmed();
+        }
+    }
+    if (resolvedPath.isEmpty()) {
         if (error)
             *error = tr("请选择输出文件");
         return false;
     }
-    storage::StorageConfiguration configuration;
-    configuration.path = path;
-    const auto suffix = QFileInfo(path).suffix().toLower();
+    const auto suffix = QFileInfo(resolvedPath).suffix().toLower();
     if (suffix != "csv" && suffix != "db" && suffix != "sqlite") {
         if (error)
             *error = tr("请使用 .csv、.sqlite 或 .db 扩展名");
         return false;
     }
-    configuration.format =
+    resolvedFormat =
         suffix == "csv" ? storage::StorageFormat::Csv : storage::StorageFormat::SQLite;
-    configuration.dataTypes = storage::DataType::Wavelength |
-                              storage::DataType::CalibratedHardware |
-                              storage::DataType::PointDisplacement |
-                              storage::DataType::ImuQuaternion;
+    storage::StorageConfiguration configuration;
+    configuration.path = QDir::toNativeSeparators(resolvedPath);
+    configuration.format = resolvedFormat;
+    configuration.dataTypes = selectedTypes;
     configuration.allPoints = true;
     m_recordingPath = configuration.path;
     m_recordingError.clear();

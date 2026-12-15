@@ -15,6 +15,10 @@ public:
     virtual void applyTheme(bool dark) = 0;
     virtual void setModelAvailable(bool) {}
     virtual QString chooseFile(bool save, const QString &title, const QString &filter) = 0;
+    virtual QString chooseDirectory(const QString &title, const QString &directory) {
+        Q_UNUSED(title)
+        return directory;
+    }
 };
 } // namespace classic
 } // namespace ui

@@ -26,6 +26,7 @@ public:
     void applyTheme(bool dark) override;
     void setModelAvailable(bool available) override;
     QString chooseFile(bool save, const QString &title, const QString &filter) override;
+    QString chooseDirectory(const QString &title, const QString &directory) override;
 
 private:
     void initializeWindowGeometry();

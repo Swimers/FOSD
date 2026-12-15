@@ -24,10 +24,12 @@ ConnectionView::ConnectionView(QWidget *parent) : QWidget(parent), m_ui(new Ui::
 
     m_binding = new FormBinding(PanelId::Connection, this, this);
     for (auto *edit : findChildren<QLineEdit *>()) {
-        if (edit->objectName().startsWith("edit_SerialCommand"))
+        if (edit->objectName().startsWith("edit_SerialCommand") ||
+            edit->objectName() == "edit_SavePath") {
             connect(edit, &QLineEdit::editingFinished, this, [this, edit]() {
                 emit m_binding->actionTriggered(PanelId::Connection, edit->objectName());
             });
+        }
     }
 }
 
@@ -63,6 +65,9 @@ void ConnectionView::applyFields(const QVariantMap &fields) {
     if (fields.contains("cplot_Spectrum"))
         refreshSpectrumSelection();
         
+    if (fields.contains("edit_SavePath"))
+        m_ui->edit_SavePath->setToolTip(m_ui->edit_SavePath->text());
+
     m_ui->pbtn_SaveDynamic->setText(m_ui->pbtn_SaveDynamic->isChecked() ? tr("停止保存") : tr("开始保存"));
 }
 

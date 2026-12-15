@@ -109,6 +109,7 @@ endif()
 
 if(TARGET fosd_protocol)
     add_subdirectory(tools/mp-wavelength-simulator)
+    add_subdirectory(tools/serial-wavelength-simulator)
 endif()
 if(TARGET fosd_calculation AND TARGET fosd_protocol)
     add_subdirectory(tools/wing3-fbg-simulator)

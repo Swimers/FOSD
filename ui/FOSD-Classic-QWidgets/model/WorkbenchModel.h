@@ -3,6 +3,7 @@
 #include "calculation/CalculationControl.h"
 #include "visualization/VisualizationControl.h"
 #include "config/ParameterStore.h"
+#include <QDateTime>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QQueue>
@@ -10,6 +11,16 @@ namespace fosd {
 namespace application {
 enum class DisplayState { Stopped, Running, Paused };
 enum class RecordingState { Stopped, Starting, Recording, Stopping };
+struct StoragePreferences {
+    storage::StorageFormat format = storage::StorageFormat::Csv;
+    storage::DataTypes dataTypes = storage::DataType::Wavelength |
+                                   storage::DataType::CalibratedHardware |
+                                   storage::DataType::PointDisplacement |
+                                   storage::DataType::ImuQuaternion;
+    bool autoName = true;
+    QString directory;
+    QString customFilePath;
+};
 struct DisplayedPointImportResult {
     int importedCount = 0;
     int modelPointCount = 0;
@@ -65,6 +76,11 @@ class WorkbenchModel final : public QObject {
     bool captureImuReference(QString *error = nullptr);
     bool setDisplayState(DisplayState state, QString *error = nullptr);
     bool setRecording(bool enabled, const QString &path, QString *error = nullptr);
+    StoragePreferences storagePreferences() const { return m_storagePreferences; }
+    bool setStoragePreferences(const StoragePreferences &preferences, QString *error = nullptr);
+    static QString defaultDesktopDirectory();
+    static QString generateTimestampFileName(storage::StorageFormat format,
+                                             const QDateTime &at = QDateTime::currentDateTime());
     bool sendSerialCommand(const QString &, QString *error = nullptr);
     void openSerial(const communication::SerialConfig &c) {
         m_protocol->communication().openSerial(c);
@@ -236,6 +252,7 @@ class WorkbenchModel final : public QObject {
     bool m_imuSurfaceModelSupported = false, m_captureImuOnModelLoad = false;
     bool m_modelAutoLoaded = false, m_inManagedModelLoad = false;
     Calculation::ReconstructionMethod m_method = Calculation::ReconstructionMethod::HyyIfe;
+    StoragePreferences m_storagePreferences;
     QQueue<quint64> m_modelRequests;
     communication::ConnectionState m_states[3] = {communication::ConnectionState::Closed,
                                                   communication::ConnectionState::Closed,
