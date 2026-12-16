@@ -213,6 +213,7 @@ FOSD_Project/
 │   └── logging/              # 预留模块
 ├── test/                     # 后端模块与全链路测试
 ├── tools/                    # 回环模拟器、代码格式化及数据边界检查
+├── Updater/                  # 独立 Windows 更新发布、下载和回滚组件
 ├── data/QSS/                 # 受 Git 跟踪的样式资源与许可证
 ├── lib/                      # 第三方依赖 SDK
 ├── doc/                      # 架构、协议、迁移与验证说明
@@ -227,6 +228,7 @@ FOSD_Project/
 | 文档 | 内容 |
 | --- | --- |
 | [开发文档入口](doc/README.md) | 各模块与历史记录索引 |
+| [独立更新组件](Updater/README.md) | 远端发布、拉取、校验、替换、回滚及验证 |
 | [Classic 界面](ui/FOSD-Classic-QWidgets/README.md) | 当前目录、MVP 分工和装配 |
 | [三层 MVP 连接指南](doc/Architectural/classic-mvp-ui-backend-connection.md) | View / Presenter / Model 的接口与状态传递 |
 | [协议与共享数据](doc/Architectural/protocol-integration.md) | 通信、解析及只读数据交换 |

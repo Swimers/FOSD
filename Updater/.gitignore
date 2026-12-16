@@ -1,0 +1,4 @@
+/Repository/*
+!/Repository/manifest.example.json
+/Output/
+*.log
