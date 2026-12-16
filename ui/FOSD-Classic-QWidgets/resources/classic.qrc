@@ -37,6 +37,8 @@
         <file alias="check.svg">icons/check.svg</file>
         <file alias="chevron-dark.svg">icons/chevron-dark.svg</file>
         <file alias="chevron-light.svg">icons/chevron-light.svg</file>
+        <file alias="chevron-up-dark.svg">icons/chevron-up-dark.svg</file>
+        <file alias="chevron-up-light.svg">icons/chevron-up-light.svg</file>
         <file alias="minus-dark.svg">icons/minus-dark.svg</file>
         <file alias="minus-light.svg">icons/minus-light.svg</file>
         <file alias="dot-dark.svg">icons/dot-dark.svg</file>

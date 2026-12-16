@@ -1,10 +1,15 @@
 #include "FOSD-Classic-QWidgets/application/ClassicWorkbench.h"
+#include "FOSD-Classic-QWidgets/features/update/UpdateCheckDialog.h"
+#include "FOSD-Classic-QWidgets/features/update/UpdatePreferences.h"
 #include <QApplication>
 #include <QCoreApplication>
 #include <QStyleFactory>
 #include <QSurfaceFormat>
 #include <QVTKOpenGLNativeWidget.h>
 #include <vtkAutoInit.h>
+#ifndef FOSD_CLASSIC_VERSION
+#define FOSD_CLASSIC_VERSION "3.0.0"
+#endif
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -80,6 +85,17 @@ int main(int argc, char *argv[]) {
     QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
     QApplication app(argc, argv);
     app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    app.setOrganizationName(QStringLiteral("FOSD"));
+    app.setApplicationName(QStringLiteral("FOSD-Classic-QWidgets"));
+    app.setApplicationVersion(QStringLiteral(FOSD_CLASSIC_VERSION));
+
+    const auto preferences = fosd::ui::classic::loadUpdatePreferences();
+    if (preferences.checkOnStartup) {
+        fosd::ui::classic::UpdateCheckDialog updateDialog(
+            preferences, app.applicationVersion(), true);
+        if (updateDialog.exec() == QDialog::Accepted && updateDialog.updateStarted())
+            return 0;
+    }
     ClassicWorkbench view;
     view.show();
     return app.exec();

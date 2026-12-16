@@ -52,8 +52,12 @@ add_library(fosd_classic_widgets STATIC
     features/visualization/views/keypoints/disp3dkeypointselect.h features/visualization/views/keypoints/disp3dkeypointselect.cpp features/visualization/views/keypoints/disp3dkeypointselect.ui
     features/data/views/dispdata.h features/data/views/dispdata.cpp features/data/views/dispdata.ui
     features/mainwindow/views/oldmainwindow.h features/mainwindow/views/oldmainwindow.cpp features/mainwindow/views/oldmainwindow.ui
+    features/update/UpdateManifest.h features/update/UpdateManifest.cpp
+    features/update/UpdatePreferences.h features/update/UpdatePreferences.cpp
+    features/update/UpdateCheckDialog.h features/update/UpdateCheckDialog.cpp
+    features/update/SoftwareSettingsDialog.h features/update/SoftwareSettingsDialog.cpp
 )
-target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls Qt5::Widgets)
+target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls Qt5::Widgets Qt5::Network)
 target_link_libraries(fosd_classic_widgets PRIVATE fosd_core Qt5::SerialPort)
 
 if(FOSD_BUILD_WORKBENCH_APP)

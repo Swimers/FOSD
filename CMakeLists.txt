@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.16)
 
 project(FOSD VERSION 0.1.0 LANGUAGES CXX)
 
+set(FOSD_CLASSIC_VERSION "3.0.0" CACHE STRING "Displayed version of FOSD-Classic-QWidgets")
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 # ---------------------------------------------------------------------------

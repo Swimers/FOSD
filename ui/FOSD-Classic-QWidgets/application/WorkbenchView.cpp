@@ -24,6 +24,7 @@
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dviewdockpanel.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointedit.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointselect.h"
+#include "FOSD-Classic-QWidgets/features/update/SoftwareSettingsDialog.h"
 #include <QTableWidget>
 #include <QPalette>
 #include <QAction>
@@ -31,6 +32,7 @@
 #include <QScreen>
 #include <QCursor>
 #include <QTabWidget>
+#include <QCoreApplication>
 
 namespace fosd {
 namespace ui {
@@ -140,6 +142,13 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
     applyFields({{"switch_Style", true}});
     applyTheme(true);
     initializeWindowGeometry();
+
+    auto *settingsButton = findChild<QPushButton *>("pbtn_Settings");
+    connect(settingsButton, &QPushButton::clicked, this, [this] {
+        SoftwareSettingsDialog dialog(this);
+        connect(&dialog, &SoftwareSettingsDialog::updateLaunched, qApp, &QCoreApplication::quit);
+        dialog.exec();
+    });
 }
 
 WorkbenchView::~WorkbenchView() = default;
@@ -283,6 +292,9 @@ void WorkbenchView::applyTheme(bool dark) {
         setStyleSheet(QString::fromUtf8(style.readAll()));
     if (auto *connection = qobject_cast<ConnectionView *>(panelWidget(PanelId::Connection)))
         connection->setSpectrumTheme(dark);
+    // QSS can overwrite individual roles in QWidget::palette(). Keep the
+    // original theme palette available to child windows.
+    setProperty("fosdThemePalette", colors);
 }
 
 QString WorkbenchView::chooseFile(bool save, const QString &title, const QString &filter) {
