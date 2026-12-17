@@ -15,6 +15,9 @@ bool isLegacyDefaultUrl(const QString &value) {
                             "IP:8765/manifest.json";
     if (value == QString::fromUtf8(utf8))
         return true;
+    if (value.compare(QStringLiteral("http://10.1.47.127:8765/manifest.json"), Qt::CaseInsensitive) == 0 ||
+        value.compare(QStringLiteral("http://发布主机IP:8765/manifest.json"), Qt::CaseInsensitive) == 0)
+        return true;
     for (const char *name : {"GBK", "GB18030", "Windows-1252"}) {
         if (QTextCodec *codec = QTextCodec::codecForName(name)) {
             if (value == codec->toUnicode(utf8))
@@ -35,9 +38,9 @@ UpdatePreferences loadUpdatePreferences() {
         if (settings.contains(QStringLiteral("updater/manifestUrl")))
             settings.setValue(QStringLiteral("updater/manifestUrl"), result.manifestUrl);
     }
-    result.timeoutSeconds = qBound(1, settings.value(QStringLiteral("updater/timeoutSeconds"), 4).toInt(), 30);
+    result.timeoutSeconds = qBound(1, settings.value(QStringLiteral("updater/timeoutSeconds"), 8).toInt(), 30);
     result.checkOnStartup = settings.value(QStringLiteral("updater/checkOnStartup"), true).toBool();
-    result.allowInsecureHttp = settings.value(QStringLiteral("updater/allowInsecureHttp"), true).toBool();
+    result.allowInsecureHttp = settings.value(QStringLiteral("updater/allowInsecureHttp"), false).toBool();
     return result;
 }
 

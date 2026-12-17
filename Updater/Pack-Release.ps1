@@ -90,7 +90,10 @@ try {
             $include = $false
         }
         elseif ($file.Extension -ieq '.exe' -and $relative -ine $Executable) { $include = $false }
-        elseif ($file.Extension -ieq '.dll' -and $leaf -match '^(?i:Qt5.*d|.*Plugind|qwindowsd|qsqlited)\.dll$') { $include = $false }
+        elseif ($file.Extension -ieq '.dll' -and (
+            $leaf -match '^(?i:Qt5.*d|.*Plugind|qwindowsd|qsqlited)\.dll$' -or
+            $leaf -match '^(?i:vtk.*d)\.dll$'
+        )) { $include = $false }
 
         if (-not $include) { $excludedCount++; continue }
         $target = Join-SafePath $payload $relative

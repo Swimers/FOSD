@@ -135,7 +135,7 @@ SoftwareSettingsDialog::SoftwareSettingsDialog(QWidget *parent) : QDialog(parent
     m_allowHttp->setObjectName(QStringLiteral("allowInsecureUpdateHttp"));
     updateCardLayout->addWidget(m_autoCheck);
     updateCardLayout->addWidget(m_allowHttp);
-    auto *securityHint = new QLabel(tr("默认更新源使用 HTTP，请仅连接可信发布主机。SHA-256 用于校验文件完整性，不替代发布者签名。"), updateCard);
+    auto *securityHint = new QLabel(tr("默认更新源使用 GitHub Releases HTTPS。SHA-256 用于校验文件完整性，不替代发布者签名。"), updateCard);
     securityHint->setWordWrap(true);
     securityHint->setProperty("settingsRole", "smallHint");
     updateCardLayout->addWidget(securityHint);

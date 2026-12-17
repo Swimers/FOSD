@@ -1,6 +1,6 @@
 # FOSD 独立更新组件
 
-该组件适用于 Windows x64 已部署程序，可从当前主机或同网段更新源拉取版本清单和 ZIP，并在程序正常退出后覆盖安装。更新器独立运行，不需改动主程序。远程启停代理、定时推送和 GUI 集成暂不包含。
+该组件适用于 Windows x64 已部署程序，可从 GitHub Releases、当前主机或同网段更新源拉取版本清单和 ZIP，并在程序正常退出后覆盖安装。程序内检查和更新器使用相同的 GitHub 重定向白名单及 SHA-256 校验。
 
 ## 打包发行 ZIP
 
@@ -30,6 +30,35 @@ Set-ExecutionPolicy -Scope Process Bypass
 ```
 
 发布脚本会检查 ZIP 的路径安全性和主程序是否存在；按 ZIP SHA-256 保存不可变包，并原子更新 `Updater\Repository\manifest.json`。可用 `-ReleaseNotes '修复采集稳定性并改进三维显示'` 写入客户端可见的更新说明。SHA-256 在此用于下载完整性校验，并不代替发布者数字签名。
+
+## 发布到 GitHub Releases
+
+客户端默认检查 `https://github.com/Swimers/FOSD/releases/latest/download/manifest.json`。GitHub 上每个版本使用 `v版本号` 标签，Release 附件固定包含 `manifest.json`、标准命名的程序 ZIP 和 `.sha256` 文件。客户端只接受清单和安装包属于同一 GitHub 仓库的 Release 路径；下载过程最多跟随 5 次 HTTPS 跳转，只允许 GitHub 页面和 GitHub Release 附件域名。
+
+先构建并打包目标版本，确保 EXE 内的版本号与 Release 版本一致。然后在已推送到 GitHub 的版本提交上建立并推送标签，登录 GitHub CLI：
+
+```powershell
+git tag v3.0.2
+git push origin v3.0.2
+gh auth login
+```
+
+发布脚本会计算 SHA-256、生成清单并上传附件。默认创建草稿，检查附件后再到 GitHub 发布页面正式发布：
+
+```powershell
+$package = Get-ChildItem '.\Release\FOSD-Classic-QWidgets-3.0.2-win64-*.zip' -File |
+  Sort-Object LastWriteTime -Descending |
+  Select-Object -First 1
+if (-not $package) { throw '未找到 3.0.2 的发行 ZIP。' }
+.\Updater\Publish-GitHubRelease.ps1 `
+  -PackagePath $package.FullName `
+  -Version '3.0.2' `
+  -ReleaseNotes '修复已知问题并改进更新流程'
+```
+
+只有确认要立即发布为正式 Release 时才添加 `-Publish`。正式版发布后，`latest/download/manifest.json` 会指向最新的正式版本；预发布版本不会作为稳定更新源。已存在的 Git 标签或 Release 不会被覆盖，修正时应使用新版本号。GitHub CLI 只用于发布端，客户端匿名下载不需要 Token。
+
+首次切换 GitHub 更新源需要安装包含本次 GitHub 下载兼容逻辑的版本。较早版本拒绝重定向，因此无法仅通过更改设置直接从 GitHub 下载。
 
 ## 提供更新
 
@@ -62,7 +91,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ## 数据、回滚和恢复
 
-- 客户端拒绝跨源包、HTTP 重定向、错误的 SHA-256、绝对路径、ZIP 路径穿越、链接、重名 Windows 路径、过大的包及安装目录重解析点。
+- 客户端拒绝局域网更新源的跨源包和重定向；GitHub 更新只允许同仓库 Release 附件及受限的 HTTPS 官方附件跳转。客户端还拒绝 HTTPS 降级、未知跳转主机、错误的 SHA-256、绝对路径、ZIP 路径穿越、链接、重名 Windows 路径、过大的包及安装目录重解析点。
 - 更新前会在安装目录旁的 `<安装目录>.updater` 保存备份与恢复记录，再逐文件覆盖并核对安装后的哈希。更新中断后，先关闭程序再执行 `UpdateClient.ps1 -InstallDir 'C:\FOSD' -Recover`。
 - 成功后保留原文件备份和 `installed.json`；更新所需 ZIP 和解压缓存会清理。失败但回滚完整时，恢复旧文件并清除挂起记录；回滚失败时保留备份和 `pending.json`，需人工排除文件锁后执行 `-Recover`。
 - FOSD 的本地 `config/parameters.ini` 和 `data` 不会被包覆盖；包内的 `config/core-defaults.ini` 等程序文件可正常更新。更新不会删除新包中不存在的旧文件。

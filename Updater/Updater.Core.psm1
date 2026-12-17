@@ -37,18 +37,69 @@ function Join-SafePath([string]$Root, [string]$Relative) {
     return $result
 }
 
-function Assert-UpdateUrl([uri]$Url, [uri]$Origin, [bool]$AllowHttp) {
+function Test-GitHubReleaseUrl([uri]$Url) {
+    if (-not $Url -or -not $Url.IsAbsoluteUri -or $Url.UserInfo -or $Url.Fragment -or
+        $Url.Scheme -ine 'https' -or -not $Url.IsDefaultPort -or
+        $Url.Host -notin @('github.com', 'www.github.com')) {
+        return $false
+    }
+    $parts = @($Url.AbsolutePath.Trim('/').Split('/', [StringSplitOptions]::RemoveEmptyEntries))
+    if ($parts.Count -ne 6 -or $parts[2] -cne 'releases' -or
+        $parts[0] -notmatch '^[A-Za-z0-9_.-]+$' -or $parts[1] -notmatch '^[A-Za-z0-9_.-]+$' -or
+        $parts[5] -eq '') {
+        return $false
+    }
+    return (($parts[3] -ceq 'latest' -and $parts[4] -ceq 'download') -or
+            ($parts[3] -ceq 'download' -and $parts[4] -ne ''))
+}
+
+function Test-GitHubReleasePair([uri]$ManifestUrl, [uri]$PackageUrl) {
+    if (-not (Test-GitHubReleaseUrl $ManifestUrl) -or
+        -not (Test-GitHubReleaseUrl $PackageUrl)) { return $false }
+    $manifestParts = @($ManifestUrl.AbsolutePath.Trim('/').Split('/', [StringSplitOptions]::RemoveEmptyEntries))
+    $packageParts = @($PackageUrl.AbsolutePath.Trim('/').Split('/', [StringSplitOptions]::RemoveEmptyEntries))
+    return $manifestParts[0].Equals($packageParts[0], [StringComparison]::OrdinalIgnoreCase) -and
+           $manifestParts[1].Equals($packageParts[1], [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-GitHubRedirectTarget([uri]$InitialUrl, [uri]$TargetUrl) {
+    if (-not (Test-GitHubReleaseUrl $InitialUrl) -or -not $TargetUrl -or
+        -not $TargetUrl.IsAbsoluteUri -or $TargetUrl.UserInfo -or $TargetUrl.Fragment -or
+        $TargetUrl.Scheme -ine 'https' -or -not $TargetUrl.IsDefaultPort) { return $false }
+    $allowedHosts = @('github.com', 'www.github.com', 'release-assets.githubusercontent.com',
+                     'objects.githubusercontent.com', 'github-releases.githubusercontent.com')
+    if ($TargetUrl.Host -notin $allowedHosts) { return $false }
+    if ($TargetUrl.Host -in @('github.com', 'www.github.com')) {
+        if (-not (Test-GitHubReleasePair $InitialUrl $TargetUrl)) { return $false }
+        $initialPath = $InitialUrl.AbsolutePath.TrimEnd('/')
+        $targetPath = $TargetUrl.AbsolutePath.TrimEnd('/')
+        if ($initialPath.Equals($targetPath, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        $initialParts = @($InitialUrl.AbsolutePath.Trim('/').Split('/', [StringSplitOptions]::RemoveEmptyEntries))
+        $targetParts = @($TargetUrl.AbsolutePath.Trim('/').Split('/', [StringSplitOptions]::RemoveEmptyEntries))
+        return $initialParts[3] -ceq 'latest' -and $targetParts[3] -ceq 'download' -and
+               $initialParts[5].Equals($targetParts[5], [StringComparison]::OrdinalIgnoreCase)
+    }
+    return $true
+}
+
+function Assert-UpdateUrl([uri]$Url, [uri]$Origin, [bool]$AllowHttp, [bool]$AllowGitHubRelease = $false) {
     if (-not $Url.IsAbsoluteUri -or $Url.UserInfo -or $Url.Fragment -or
         ($Url.Scheme -ne 'https' -and -not ($AllowHttp -and $Url.Scheme -eq 'http'))) {
         throw 'Use HTTPS URLs without userinfo/fragments; trusted LAN HTTP requires -AllowInsecureHttp.'
     }
     if ($Origin -and $Url.GetLeftPart([UriPartial]::Authority) -ne $Origin.GetLeftPart([UriPartial]::Authority)) {
-        throw 'Manifest and package must use the same origin.'
+        if (-not ($AllowGitHubRelease -and (Test-GitHubReleasePair $Origin $Url))) {
+            throw 'Manifest and package must use the same origin or the same GitHub repository release path.'
+        }
     }
 }
 
-function Receive-UpdateFile([uri]$Url, [string]$Destination, [long]$MaxBytes, [int]$TimeoutSeconds = 600) {
+function Receive-UpdateFile([uri]$Url, [string]$Destination, [long]$MaxBytes,
+                            [int]$TimeoutSeconds = 600, [bool]$AllowGitHubRedirect = $false) {
     Add-Type -AssemblyName System.Net.Http
+    if ([enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls12') {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    }
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $client = [Net.Http.HttpClient]::new($handler)
@@ -58,8 +109,30 @@ function Receive-UpdateFile([uri]$Url, [string]$Destination, [long]$MaxBytes, [i
     $output = $null
     $inputStream = $null
     try {
-        $response = $client.GetAsync($Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cancel.Token).GetAwaiter().GetResult()
-        if ([int]$response.StatusCode -ne 200) { throw "HTTP $([int]$response.StatusCode): $Url (redirects are rejected)" }
+        $currentUrl = $Url
+        $redirects = 0
+        while ($true) {
+            $response = $client.GetAsync($currentUrl, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cancel.Token).GetAwaiter().GetResult()
+            $status = [int]$response.StatusCode
+            if ($status -ge 300 -and $status -lt 400) {
+                $location = $response.Headers.Location
+                if (-not $location) { $location = $response.Content.Headers.ContentLocation }
+                if (-not $location -or $redirects -ge 5) {
+                    throw "HTTP ${status}: redirect limit or missing Location header."
+                }
+                $nextUrl = [Uri]::new($currentUrl, $location)
+                if (-not $AllowGitHubRedirect -or -not (Test-GitHubRedirectTarget $Url $nextUrl)) {
+                    throw "HTTP ${status}: redirect target is not an allowed GitHub release host: $nextUrl"
+                }
+                $response.Dispose()
+                $response = $null
+                $currentUrl = $nextUrl
+                $redirects++
+                continue
+            }
+            if ($status -ne 200) { throw "HTTP ${status}: $currentUrl" }
+            break
+        }
         if ($response.Content.Headers.ContentLength -gt $MaxBytes) { throw 'Download exceeds size limit.' }
         $inputStream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
         $output = [IO.File]::Open($Destination, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)

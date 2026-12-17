@@ -76,6 +76,23 @@ try {
             Assert-True ($errors.Count -eq 0) ($errors -join '; ')
         }
     }
+    Case 'GitHub release URLs and redirect hosts are tightly validated' {
+        $githubManifest = [uri]'https://github.com/Swimers/FOSD/releases/latest/download/manifest.json'
+        $githubPackage = [uri]'https://github.com/Swimers/FOSD/releases/download/v3.0.2/FOSD-Classic-QWidgets-3.0.2-win64.zip'
+        $otherRepository = [uri]'https://github.com/Other/FOSD/releases/download/v3.0.2/package.zip'
+        $assetHost = [uri]'https://release-assets.githubusercontent.com/release/object?token=signed'
+        Assert-True (Test-GitHubReleaseUrl $githubManifest) 'Canonical latest manifest URL was rejected.'
+        Assert-True (Test-GitHubReleaseUrl $githubPackage) 'Versioned GitHub package URL was rejected.'
+        Assert-True (Test-GitHubReleasePair $githubManifest $githubPackage) 'Same-repository release pair was rejected.'
+        Assert-True (-not (Test-GitHubReleasePair $githubManifest $otherRepository)) 'Cross-repository package was accepted.'
+        Assert-True (Test-GitHubRedirectTarget $githubManifest $assetHost) 'Official GitHub asset host was rejected.'
+        Assert-True (Test-GitHubRedirectTarget $githubManifest ([uri]'https://github.com/Swimers/FOSD/releases/download/v3.0.2/manifest.json')) 'Latest manifest alias redirect was rejected.'
+        Assert-True (-not (Test-GitHubRedirectTarget $githubPackage ([uri]'https://github.com/Swimers/FOSD/releases/download/v3.0.3/other.zip'))) 'GitHub redirect to a different release asset was accepted.'
+        Assert-True (-not (Test-GitHubRedirectTarget $githubManifest ([uri]'https://downloads.example.com/package.zip'))) 'Unknown redirect host was accepted.'
+        Assert-True (-not (Test-GitHubRedirectTarget $githubManifest ([uri]'http://release-assets.githubusercontent.com/package.zip'))) 'HTTPS downgrade was accepted.'
+        Assert-True (-not (Test-GitHubRedirectTarget $githubManifest ([uri]'https://release-assets.githubusercontent.com:444/package.zip'))) 'Nonstandard redirect port was accepted.'
+        Assert-True (-not (Test-GitHubRedirectTarget ([uri]'https://updates.example.com/manifest.json') $assetHost)) 'LAN source was allowed to redirect off-host.'
+    }
     Case 'Package a clean release ZIP and feed it to publisher' {
         $deploy = Join-Path $testRoot 'pack-source'
         $packOutput = Join-Path $testRoot 'pack-output'
@@ -85,7 +102,7 @@ try {
             'Qt5Sql.dll', 'platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'vtkCommonCore-8.2.dll',
             'config/core-defaults.ini', 'config/parameters.ini', 'config/private.ini', 'data/QSS/theme.qss',
             'data/QSS/LICENSE', 'data/model/private.stl', 'data/capture.csv', 'logs/runtime.log',
-            'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'test_runner.exe', 'qt.conf', 'LICENSE'
+            'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe', 'qt.conf', 'LICENSE'
         )) { Put (Join-Path $deploy $runtime) ("fixture: $runtime") }
         Copy-Item -LiteralPath (Join-Path $testRoot 'fixture-copy.exe') -Destination (Join-Path $deploy $executable)
         $result = & $packScript -SourceDir $deploy -Version '3.0.1' -OutputDirectory $packOutput `
@@ -99,7 +116,7 @@ try {
             foreach ($required in @("$product-3.0.1-win64-fixture-", "/$executable", '/config/core-defaults.ini', '/data/QSS/theme.qss', '/data/QSS/LICENSE', '/BUILD-INFO.json', '/SHA256SUMS.txt', '/Updater/UpdateClient.ps1', '/Updater/Updater.Core.psm1')) {
                 Assert-True ([bool]($names | Where-Object { $_.Contains($required) })) "Expected packaged path missing: $required"
             }
-            foreach ($forbidden in @('parameters.ini', 'private.ini', 'private.stl', 'capture.csv', 'runtime.log', 'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'test_runner.exe')) {
+            foreach ($forbidden in @('parameters.ini', 'private.ini', 'private.stl', 'capture.csv', 'runtime.log', 'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe')) {
                 Assert-True (-not [bool]($names | Where-Object { $_.EndsWith($forbidden, [StringComparison]::OrdinalIgnoreCase) })) "Private/build file leaked into package: $forbidden"
             }
         }

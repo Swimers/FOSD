@@ -7,14 +7,14 @@ namespace ui {
 namespace classic {
 
 inline QString defaultUpdateManifestUrl() {
-    return QStringLiteral("http://10.1.47.127:8765/manifest.json");
+    return QStringLiteral("https://github.com/Swimers/FOSD/releases/latest/download/manifest.json");
 }
 
 struct UpdatePreferences {
     QString manifestUrl = defaultUpdateManifestUrl();
-    int timeoutSeconds = 4;
+    int timeoutSeconds = 8;
     bool checkOnStartup = true;
-    bool allowInsecureHttp = true;
+    bool allowInsecureHttp = false;
 };
 
 UpdatePreferences loadUpdatePreferences();

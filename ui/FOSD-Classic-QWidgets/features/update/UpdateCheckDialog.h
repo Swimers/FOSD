@@ -47,6 +47,8 @@ private:
     bool m_startup = false;
     bool m_updateStarted = false;
     bool m_statusIsError = false;
+    int m_redirectCount = 0;
+    QUrl m_initialManifestUrl;
     UpdateManifest m_manifest;
     QNetworkAccessManager *m_network = nullptr;
     QNetworkReply *m_reply = nullptr;

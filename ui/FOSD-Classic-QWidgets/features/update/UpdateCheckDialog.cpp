@@ -167,9 +167,11 @@ void UpdateCheckDialog::beginCheck() {
         return;
     }
     QNetworkRequest request(url);
+    m_initialManifestUrl = url;
+    m_redirectCount = 0;
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("FOSD-Classic-QWidgets/%1").arg(m_currentVersion));
-    request.setAttribute(QNetworkRequest::FollowRedirectsAttribute, false);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     m_reply = m_network->get(request);
     m_reply->setReadBufferSize(1024 * 1024 + 1);
     setStatus(tr("正在连接更新源…"));
@@ -179,9 +181,30 @@ void UpdateCheckDialog::beginCheck() {
 void UpdateCheckDialog::finishCheck(QNetworkReply *reply) {
     if (!reply || reply != m_reply)
         return;
+    const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QVariant redirectAttribute = reply->attribute(QNetworkRequest::RedirectionTargetAttribute);
+    if (statusCode >= 300 && statusCode < 400 && redirectAttribute.isValid()) {
+        const QUrl targetUrl = reply->url().resolved(redirectAttribute.toUrl());
+        reply->deleteLater();
+        m_reply = nullptr;
+        if (m_redirectCount >= 5 || !isAllowedUpdateRedirect(m_initialManifestUrl, targetUrl,
+                                                              m_preferences.allowInsecureHttp)) {
+            m_timeout->stop();
+            setStatus(tr("更新源重定向地址不受支持，已跳过检查。"), true);
+            skipStartupCheck();
+            return;
+        }
+        ++m_redirectCount;
+        QNetworkRequest request(targetUrl);
+        request.setHeader(QNetworkRequest::UserAgentHeader,
+                          QStringLiteral("FOSD-Classic-QWidgets/%1").arg(m_currentVersion));
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        m_reply = m_network->get(request);
+        m_reply->setReadBufferSize(1024 * 1024 + 1);
+        return;
+    }
     m_timeout->stop();
     const QByteArray body = reply->readAll();
-    const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QNetworkReply::NetworkError networkError = reply->error();
     const QString errorText = reply->errorString();
     reply->deleteLater();
@@ -197,6 +220,12 @@ void UpdateCheckDialog::finishCheck(QNetworkReply *reply) {
                              QStringLiteral("FOSD-Classic-QWidgets"),
                              QStringLiteral("FOSD-Classic-QWidgets.exe"), &m_manifest, &error)) {
         setStatus(error, true);
+        skipStartupCheck();
+        return;
+    }
+    if (isGitHubReleaseUrl(manifestUrl) &&
+        !isGitHubReleasePair(manifestUrl, m_manifest.packageUrl)) {
+        setStatus(tr("GitHub 更新包必须位于当前仓库的 Release 附件路径。"), true);
         skipStartupCheck();
         return;
     }

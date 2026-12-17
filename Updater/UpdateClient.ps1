@@ -47,11 +47,12 @@ try {
     }
     if (Test-Path -LiteralPath $pendingPath) { throw 'Interrupted update: run -InstallDir <path> -Recover first.' }
     Assert-UpdateUrl $ManifestUrl $null ([bool]$AllowInsecureHttp)
+    $isGitHubManifest = Test-GitHubReleaseUrl $ManifestUrl
     $transactionName = 'transaction-' + [guid]::NewGuid().ToString('N')
     $transaction = Join-Path $statePath $transactionName
     New-Item -ItemType Directory -Path $transaction | Out-Null
     $manifestPath = Join-Path $transaction 'manifest.json'
-    Receive-UpdateFile $ManifestUrl $manifestPath 1MB 30
+    Receive-UpdateFile $ManifestUrl $manifestPath 1MB 30 (Test-GitHubReleaseUrl $ManifestUrl)
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($key in @('schemaVersion', 'product', 'version', 'packageUrl', 'sha256', 'executable')) {
         if (-not $manifest.PSObject.Properties[$key]) { throw "Missing manifest field: $key" }
@@ -69,9 +70,13 @@ try {
         throw 'The published release changed after the update check. Check again before installing.'
     }
     $packageUrl = [uri]::new($ManifestUrl, [string]$manifest.packageUrl)
-    Assert-UpdateUrl $packageUrl $ManifestUrl ([bool]$AllowInsecureHttp)
+    $isGitHubRelease = Test-GitHubReleasePair $ManifestUrl $packageUrl
+    if ($isGitHubManifest -and -not $isGitHubRelease) {
+        throw 'GitHub release packages must use an attachment path from the same repository.'
+    }
+    Assert-UpdateUrl $packageUrl $ManifestUrl ([bool]$AllowInsecureHttp) $isGitHubRelease
     $archivePath = Join-Path $transaction 'package.zip'
-    Receive-UpdateFile $packageUrl $archivePath 1GB
+    Receive-UpdateFile $packageUrl $archivePath 1GB 600 $isGitHubRelease
     if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ne $manifest.sha256) { throw 'Package SHA-256 mismatch.' }
     $payload = Expand-UpdateArchive $archivePath (Join-Path $transaction 'extract') $Executable
     $entries = @()
