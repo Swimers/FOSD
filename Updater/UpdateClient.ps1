@@ -1,7 +1,10 @@
 [CmdletBinding(DefaultParameterSetName = 'Update')]
 param(
-    [Parameter(Mandatory = $true, ParameterSetName = 'Update')][uri]$ManifestUrl,
-    [Parameter(Mandatory = $true)][string]$InstallDir,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Update')]
+    [Parameter(Mandatory = $true, ParameterSetName = 'ReadManifest')][uri]$ManifestUrl,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Update')]
+    [Parameter(Mandatory = $true, ParameterSetName = 'Recover')][string]$InstallDir,
+    [Parameter(Mandatory = $true, ParameterSetName = 'ReadManifest')][switch]$ReadManifest,
     [Parameter(Mandatory = $true, ParameterSetName = 'Recover')][switch]$Recover,
     [string]$Product = 'FOSD-Classic-QWidgets',
     [string]$Executable = 'FOSD-Classic-QWidgets.exe',
@@ -18,6 +21,19 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'Updater.Core.psm1') -Force -DisableNameChecking
 if ($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSVersion -lt [version]'5.1') { throw 'Requires PowerShell 5.1+ on Windows.' }
+if ($ReadManifest) {
+    Assert-UpdateUrl $ManifestUrl $null $false
+    $temporaryManifest = Join-Path ([IO.Path]::GetTempPath()) ('FOSD-manifest-' + [guid]::NewGuid().ToString('N'))
+    try {
+        Receive-UpdateFile $ManifestUrl $temporaryManifest 1MB 30 (Test-GitHubReleaseUrl $ManifestUrl)
+        # ASCII keeps the original UTF-8 JSON intact through Windows PowerShell's stdout.
+        [Console]::WriteLine([Convert]::ToBase64String([IO.File]::ReadAllBytes($temporaryManifest)))
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryManifest) { [IO.File]::Delete($temporaryManifest) }
+    }
+    return
+}
 Assert-RelativePath $Executable
 if ($Executable -match '[/\\]' -or -not $Executable.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) { throw 'Executable must be a root-level .exe filename.' }
 $installPath = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')

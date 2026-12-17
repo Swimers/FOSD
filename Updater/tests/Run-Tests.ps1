@@ -77,8 +77,8 @@ try {
         }
     }
     Case 'GitHub release URLs and redirect hosts are tightly validated' {
-        $githubManifest = [uri]'https://github.com/Swimers/FOSD/releases/latest/download/manifest.json'
-        $githubPackage = [uri]'https://github.com/Swimers/FOSD/releases/download/v3.0.2/FOSD-Classic-QWidgets-3.0.2-win64.zip'
+        $githubManifest = [uri]'https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json'
+        $githubPackage = [uri]'https://github.com/Swimers/FOSD-ReArc/releases/download/v3.0.2/FOSD-Classic-QWidgets-3.0.2-win64.zip'
         $otherRepository = [uri]'https://github.com/Other/FOSD/releases/download/v3.0.2/package.zip'
         $assetHost = [uri]'https://release-assets.githubusercontent.com/release/object?token=signed'
         Assert-True (Test-GitHubReleaseUrl $githubManifest) 'Canonical latest manifest URL was rejected.'
@@ -86,8 +86,8 @@ try {
         Assert-True (Test-GitHubReleasePair $githubManifest $githubPackage) 'Same-repository release pair was rejected.'
         Assert-True (-not (Test-GitHubReleasePair $githubManifest $otherRepository)) 'Cross-repository package was accepted.'
         Assert-True (Test-GitHubRedirectTarget $githubManifest $assetHost) 'Official GitHub asset host was rejected.'
-        Assert-True (Test-GitHubRedirectTarget $githubManifest ([uri]'https://github.com/Swimers/FOSD/releases/download/v3.0.2/manifest.json')) 'Latest manifest alias redirect was rejected.'
-        Assert-True (-not (Test-GitHubRedirectTarget $githubPackage ([uri]'https://github.com/Swimers/FOSD/releases/download/v3.0.3/other.zip'))) 'GitHub redirect to a different release asset was accepted.'
+        Assert-True (Test-GitHubRedirectTarget $githubManifest ([uri]'https://github.com/Swimers/FOSD-ReArc/releases/download/v3.0.2/manifest.json')) 'Latest manifest alias redirect was rejected.'
+        Assert-True (-not (Test-GitHubRedirectTarget $githubPackage ([uri]'https://github.com/Swimers/FOSD-ReArc/releases/download/v3.0.3/other.zip'))) 'GitHub redirect to a different release asset was accepted.'
         Assert-True (-not (Test-GitHubRedirectTarget $githubManifest ([uri]'https://downloads.example.com/package.zip'))) 'Unknown redirect host was accepted.'
         Assert-True (-not (Test-GitHubRedirectTarget $githubManifest ([uri]'http://release-assets.githubusercontent.com/package.zip'))) 'HTTPS downgrade was accepted.'
         Assert-True (-not (Test-GitHubRedirectTarget $githubManifest ([uri]'https://release-assets.githubusercontent.com:444/package.zip'))) 'Nonstandard redirect port was accepted.'

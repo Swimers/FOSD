@@ -10,6 +10,7 @@ class QNetworkReply;
 class QTimer;
 class QLabel;
 class QPlainTextEdit;
+class QProcess;
 class QPushButton;
 class QEvent;
 
@@ -40,6 +41,10 @@ private:
     void syncTheme();
     void setStatus(const QString &text, bool error = false);
     void skipStartupCheck();
+    void showManifest(const QByteArray &body);
+#ifdef Q_OS_WIN
+    void checkWindowsHttps(const QUrl &url);
+#endif
     bool launchUpdater(QString *error) const;
 
     UpdatePreferences m_preferences;
@@ -52,6 +57,7 @@ private:
     UpdateManifest m_manifest;
     QNetworkAccessManager *m_network = nullptr;
     QNetworkReply *m_reply = nullptr;
+    QProcess *m_manifestProcess = nullptr;
     QTimer *m_timeout = nullptr;
     QWidget *m_themeSource = nullptr;
     bool m_themeUpdatePending = false;

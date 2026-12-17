@@ -116,7 +116,6 @@ function Receive-UpdateFile([uri]$Url, [string]$Destination, [long]$MaxBytes,
             $status = [int]$response.StatusCode
             if ($status -ge 300 -and $status -lt 400) {
                 $location = $response.Headers.Location
-                if (-not $location) { $location = $response.Content.Headers.ContentLocation }
                 if (-not $location -or $redirects -ge 5) {
                     throw "HTTP ${status}: redirect limit or missing Location header."
                 }

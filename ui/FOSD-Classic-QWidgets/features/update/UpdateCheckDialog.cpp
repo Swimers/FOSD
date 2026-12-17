@@ -89,6 +89,14 @@ UpdateCheckDialog::UpdateCheckDialog(const UpdatePreferences &preferences,
     outer->addLayout(actions);
 
     connect(ignoreButton, &QPushButton::clicked, this, &QDialog::reject);
+    connect(this, &QDialog::finished, this, [this] {
+        m_timeout->stop();
+        if (m_manifestProcess) {
+            auto *process = m_manifestProcess;
+            m_manifestProcess = nullptr;
+            process->kill();
+        }
+    });
     connect(m_updateButton, &QPushButton::clicked, this, &UpdateCheckDialog::startUpdate);
     connect(m_network, &QNetworkAccessManager::finished, this, &UpdateCheckDialog::finishCheck);
     m_timeout->setSingleShot(true);
@@ -159,24 +167,75 @@ void UpdateCheckDialog::beginCheck() {
     const QUrl url(m_preferences.manifestUrl.trimmed());
     const QString scheme = url.scheme().toLower();
     if (!url.isValid() || url.isRelative() || url.host().isEmpty() ||
-        url.isRelative() || !url.userInfo().isEmpty() || !url.fragment().isEmpty() ||
+        !url.userInfo().isEmpty() || !url.fragment().isEmpty() ||
         (scheme != QStringLiteral("https") &&
          !(m_preferences.allowInsecureHttp && scheme == QStringLiteral("http")))) {
         setStatus(tr("更新源地址无效或未允许 HTTP，已跳过本次检查。"), true);
         skipStartupCheck();
         return;
     }
-    QNetworkRequest request(url);
     m_initialManifestUrl = url;
+    setStatus(tr("正在连接更新源…"));
+    m_timeout->start(m_preferences.timeoutSeconds * 1000);
+#ifdef Q_OS_WIN
+    if (scheme == QStringLiteral("https")) {
+        checkWindowsHttps(url);
+        return;
+    }
+#endif
+    QNetworkRequest request(url);
     m_redirectCount = 0;
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("FOSD-Classic-QWidgets/%1").arg(m_currentVersion));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     m_reply = m_network->get(request);
     m_reply->setReadBufferSize(1024 * 1024 + 1);
-    setStatus(tr("正在连接更新源…"));
-    m_timeout->start(m_preferences.timeoutSeconds * 1000);
 }
+
+#ifdef Q_OS_WIN
+void UpdateCheckDialog::checkWindowsHttps(const QUrl &url) {
+    const QString script = QCoreApplication::applicationDirPath() + QStringLiteral("/Updater/UpdateClient.ps1");
+    if (!QFile::exists(script)) {
+        m_timeout->stop();
+        setStatus(tr("缺少 HTTPS 更新检查组件。请使用完整的发行包。"), true);
+        skipStartupCheck();
+        return;
+    }
+    auto *process = new QProcess(this);
+    m_manifestProcess = process;
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart || m_manifestProcess != process)
+            return;
+        m_manifestProcess = nullptr;
+        m_timeout->stop();
+        process->deleteLater();
+        setStatus(tr("无法启动 Windows PowerShell 进行更新检查。"), true);
+        skipStartupCheck();
+    });
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process](int code, QProcess::ExitStatus status) {
+        process->deleteLater();
+        if (m_manifestProcess != process)
+            return;
+        m_manifestProcess = nullptr;
+        m_timeout->stop();
+        if (status != QProcess::NormalExit || code != 0) {
+            setStatus(tr("无法通过 HTTPS 读取更新清单。请检查网络连接和更新源地址。"), true);
+            skipStartupCheck();
+            return;
+        }
+        showManifest(QByteArray::fromBase64(process->readAllStandardOutput().trimmed()));
+    });
+    const QString powershell = QDir(qEnvironmentVariable("SystemRoot")).filePath(
+        QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
+    process->start(powershell, {
+        QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+        QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+        QStringLiteral("-File"), script, QStringLiteral("-ReadManifest"),
+        QStringLiteral("-ManifestUrl"), url.toString(QUrl::FullyEncoded)
+    });
+}
+#endif
 
 void UpdateCheckDialog::finishCheck(QNetworkReply *reply) {
     if (!reply || reply != m_reply)
@@ -214,8 +273,12 @@ void UpdateCheckDialog::finishCheck(QNetworkReply *reply) {
         skipStartupCheck();
         return;
     }
+    showManifest(body);
+}
+
+void UpdateCheckDialog::showManifest(const QByteArray &body) {
     QString error;
-    const QUrl manifestUrl(m_preferences.manifestUrl.trimmed());
+    const QUrl &manifestUrl = m_initialManifestUrl;
     if (!parseUpdateManifest(body, manifestUrl, m_preferences.allowInsecureHttp,
                              QStringLiteral("FOSD-Classic-QWidgets"),
                              QStringLiteral("FOSD-Classic-QWidgets.exe"), &m_manifest, &error)) {
@@ -246,6 +309,11 @@ void UpdateCheckDialog::finishCheck(QNetworkReply *reply) {
 }
 
 void UpdateCheckDialog::checkTimedOut() {
+    if (m_manifestProcess) {
+        auto *process = m_manifestProcess;
+        m_manifestProcess = nullptr;
+        process->kill();
+    }
     if (m_reply) {
         QNetworkReply *reply = m_reply;
         m_reply = nullptr;

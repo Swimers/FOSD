@@ -33,23 +33,20 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ## 发布到 GitHub Releases
 
-客户端默认检查 `https://github.com/Swimers/FOSD/releases/latest/download/manifest.json`。GitHub 上每个版本使用 `v版本号` 标签，Release 附件固定包含 `manifest.json`、标准命名的程序 ZIP 和 `.sha256` 文件。客户端只接受清单和安装包属于同一 GitHub 仓库的 Release 路径；下载过程最多跟随 5 次 HTTPS 跳转，只允许 GitHub 页面和 GitHub Release 附件域名。
+客户端默认检查 `https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json`。目标仓库及其 Release 附件需要公开，客户端无需 GitHub Token。GitHub 上每个版本使用 `v版本号` 标签，Release 附件固定包含 `manifest.json`、标准命名的程序 ZIP 和 `.sha256` 文件。客户端只接受清单和安装包属于同一 GitHub 仓库的 Release 路径；下载过程最多跟随 5 次 HTTPS 跳转，只允许 GitHub 页面和 GitHub Release 附件域名。
 
-先构建并打包目标版本，确保 EXE 内的版本号与 Release 版本一致。然后在已推送到 GitHub 的版本提交上建立并推送标签，登录 GitHub CLI：
+先构建并打包目标版本，确保 EXE 内的版本号与 Release 版本一致。在已推送到目标仓库的版本提交上建立标签，并将标签推送到同一仓库。仓库现有的 `origin` 可能不同，所以下例显式指定发布目标。
 
 ```powershell
 git tag v3.0.2
-git push origin v3.0.2
+git push https://github.com/Swimers/FOSD-ReArc.git v3.0.2
 gh auth login
 ```
 
 发布脚本会计算 SHA-256、生成清单并上传附件。默认创建草稿，检查附件后再到 GitHub 发布页面正式发布：
 
 ```powershell
-$package = Get-ChildItem '.\Release\FOSD-Classic-QWidgets-3.0.2-win64-*.zip' -File |
-  Sort-Object LastWriteTime -Descending |
-  Select-Object -First 1
-if (-not $package) { throw '未找到 3.0.2 的发行 ZIP。' }
+$package = Get-Item -LiteralPath '.\Release\<本次构建并验证的 ZIP 文件名>' -ErrorAction Stop
 .\Updater\Publish-GitHubRelease.ps1 `
   -PackagePath $package.FullName `
   -Version '3.0.2' `
