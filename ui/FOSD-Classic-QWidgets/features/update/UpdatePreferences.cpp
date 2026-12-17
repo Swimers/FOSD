@@ -15,7 +15,8 @@ bool isLegacyDefaultUrl(const QString &value) {
                             "IP:8765/manifest.json";
     if (value == QString::fromUtf8(utf8))
         return true;
-    if (value.compare(QStringLiteral("http://10.1.47.127:8765/manifest.json"), Qt::CaseInsensitive) == 0 ||
+    if (value.compare(QStringLiteral("https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json"), Qt::CaseInsensitive) == 0 ||
+        value.compare(QStringLiteral("http://10.1.47.127:8765/manifest.json"), Qt::CaseInsensitive) == 0 ||
         value.compare(QStringLiteral("http://发布主机IP:8765/manifest.json"), Qt::CaseInsensitive) == 0)
         return true;
     for (const char *name : {"GBK", "GB18030", "Windows-1252"}) {

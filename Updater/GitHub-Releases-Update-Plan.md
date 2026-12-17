@@ -6,7 +6,7 @@
 
 ## 1. 更新源与发布结构
 
-更新目标仓库为 `Swimers/FOSD-ReArc`。客户端匿名访问需要该仓库及其 Release 附件公开；如果仓库设为私有，应另建公开更新仓库并同步修改客户端与发布脚本。
+更新目标仓库为 `Swimers/FOSD`。客户端匿名访问需要该仓库及其 Release 附件公开；如果仓库设为私有，应另建公开更新仓库并同步修改客户端与发布脚本。
 
 每个正式 Release 上传三个附件：
 
@@ -20,13 +20,13 @@ Release: v3.0.2
 上位机固定检查以下地址：
 
 ```text
-https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json
+https://github.com/Swimers/FOSD/releases/latest/download/manifest.json
 ```
 
 清单中的安装包地址必须指向具体版本：
 
 ```text
-https://github.com/Swimers/FOSD-ReArc/releases/download/v3.0.2/FOSD-Classic-QWidgets-3.0.2-win64.zip
+https://github.com/Swimers/FOSD/releases/download/v3.0.2/FOSD-Classic-QWidgets-3.0.2-win64.zip
 ```
 
 发布新版本时，客户端无需修改检查地址，下载的 ZIP 又能明确绑定版本。测试版使用预发布 Release，不作为稳定版更新源；发布正式版本时确认其被设为 Latest。
@@ -42,7 +42,7 @@ https://github.com/Swimers/FOSD-ReArc/releases/download/v3.0.2/FOSD-Classic-QWid
   "schemaVersion": 1,
   "product": "FOSD-Classic-QWidgets",
   "version": "3.0.2",
-  "packageUrl": "https://github.com/Swimers/FOSD-ReArc/releases/download/v3.0.2/FOSD-Classic-QWidgets-3.0.2-win64.zip",
+  "packageUrl": "https://github.com/Swimers/FOSD/releases/download/v3.0.2/FOSD-Classic-QWidgets-3.0.2-win64.zip",
   "sha256": "<实际ZIP文件的64位SHA256值>",
   "executable": "FOSD-Classic-QWidgets.exe",
   "releaseNotes": "修复已知问题，支持 GitHub Releases 在线更新。"

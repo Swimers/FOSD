@@ -1,9 +1,9 @@
 # FOSD 上位机更新操作
 
-本文说明 Windows 发行包的构建与打包、GitHub Releases 发布，以及用户在上位机内检查和安装更新的操作。当前在线更新仓库为 `Swimers/FOSD-ReArc`，客户端默认清单地址为：
+本文说明 Windows 发行包的构建与打包、GitHub Releases 发布，以及用户在上位机内检查和安装更新的操作。当前在线更新仓库为 `Swimers/FOSD`，客户端默认清单地址为：
 
 ```text
-https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json
+https://github.com/Swimers/FOSD/releases/latest/download/manifest.json
 ```
 
 仓库及正式 Release 附件需要公开，客户端匿名下载不需要 GitHub Token。发布人员需要对该仓库有写权限，并在发布电脑安装 GitHub CLI（`gh`）。
@@ -58,13 +58,13 @@ Release/FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-20261217-153000.zip.sha256
 
 ### 3. 将发布提交和版本标签推送到目标仓库
 
-确保要发布的源代码提交已推送到 `Swimers/FOSD-ReArc`，然后在该提交上创建版本标签并推送。以下示例假设目标版本为 `3.0.3`，标签必须唯一：
+确保要发布的源代码提交已推送到 `Swimers/FOSD`，然后在该提交上创建版本标签并推送。以下示例假设目标版本为 `3.0.3`，标签必须唯一：
 
 ```powershell
 git status
 git tag v3.0.3
-git push https://github.com/Swimers/FOSD-ReArc.git HEAD
-git push https://github.com/Swimers/FOSD-ReArc.git v3.0.3
+git push https://github.com/Swimers/FOSD.git HEAD
+git push https://github.com/Swimers/FOSD.git v3.0.3
 ```
 
 如果目标仓库的默认分支或认证方式不同，按仓库配置调整推送命令。不要只把标签推送到其他仓库。发布脚本会检查标签是否已经存在于目标仓库，并且不会覆盖已存在的标签或 Release。
@@ -104,9 +104,9 @@ $package = '.\Release\FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-实际时间戳
 发布端还可检查 Release 附件和清单：
 
 ```powershell
-gh release view v3.0.3 --repo Swimers/FOSD-ReArc
+gh release view v3.0.3 --repo Swimers/FOSD
 Invoke-WebRequest `
-  -Uri 'https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json' `
+  -Uri 'https://github.com/Swimers/FOSD/releases/latest/download/manifest.json' `
   -OutFile "$env:TEMP\fosd-manifest.json"
 Get-Content "$env:TEMP\fosd-manifest.json" -Raw
 ```
@@ -119,7 +119,7 @@ Get-Content "$env:TEMP\fosd-manifest.json" -Raw
 
 | 设置项 | 操作说明 |
 | --- | --- |
-| 清单地址 | 默认是 `https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json`。切换到其他更新源时填写完整清单 URL。 |
+| 清单地址 | 默认是 `https://github.com/Swimers/FOSD/releases/latest/download/manifest.json`。切换到其他更新源时填写完整清单 URL。 |
 | 连接超时 | 默认 8 秒，可设为 1–30 秒。超时后跳过启动检查并进入主界面。 |
 | 启动软件时自动检查更新 | 默认启用。关闭后启动时不显示检查窗口，仍可从本页手动检查。 |
 | 允许可信局域网使用 HTTP 更新源 | 默认关闭。仅在可信局域网测试 HTTP 更新服务时启用。GitHub Releases 使用 HTTPS，无需开启。 |
@@ -146,7 +146,7 @@ GitHub Release 的下载通过 HTTPS，并校验清单中的 SHA-256。客户端
 Set-ExecutionPolicy -Scope Process Bypass
 
 & 'C:\FOSD-Updater\UpdateClient.ps1' `
-  -ManifestUrl 'https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json' `
+  -ManifestUrl 'https://github.com/Swimers/FOSD/releases/latest/download/manifest.json' `
   -InstallDir 'C:\FOSD' `
   -Product 'FOSD-Classic-QWidgets' `
   -Executable 'FOSD-Classic-QWidgets.exe'

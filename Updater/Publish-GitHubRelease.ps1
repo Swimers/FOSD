@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$PackagePath,
     [Parameter(Mandatory = $true)][ValidatePattern('^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$')][string]$Version,
-    [string]$GitHubRepository = 'Swimers/FOSD-ReArc',
+    [string]$GitHubRepository = 'Swimers/FOSD',
     [string]$Product = 'FOSD-Classic-QWidgets',
     [string]$Executable = 'FOSD-Classic-QWidgets.exe',
     [string]$Tag = '',

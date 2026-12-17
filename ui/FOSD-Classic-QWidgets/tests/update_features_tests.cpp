@@ -75,8 +75,8 @@ private slots:
     }
 
     void githubReleaseManifestAndPackageMustShareRepository() {
-        const QByteArray githubManifest = R"({"schemaVersion":1,"product":"FOSD-Classic-QWidgets","version":"3.1.0","packageUrl":"https://github.com/Swimers/FOSD-ReArc/releases/download/v3.1.0/FOSD-Classic-QWidgets-3.1.0-win64.zip","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","executable":"FOSD-Classic-QWidgets.exe"})";
-        const QUrl manifestUrl(QStringLiteral("https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json"));
+        const QByteArray githubManifest = R"({"schemaVersion":1,"product":"FOSD-Classic-QWidgets","version":"3.1.0","packageUrl":"https://github.com/Swimers/FOSD/releases/download/v3.1.0/FOSD-Classic-QWidgets-3.1.0-win64.zip","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","executable":"FOSD-Classic-QWidgets.exe"})";
+        const QUrl manifestUrl(QStringLiteral("https://github.com/Swimers/FOSD/releases/latest/download/manifest.json"));
         UpdateManifest manifest;
         QString error;
         QVERIFY(isGitHubReleaseUrl(manifestUrl));
@@ -90,11 +90,11 @@ private slots:
         const QUrl assetHost(QStringLiteral("https://release-assets.githubusercontent.com/signed/path?token=abc"));
         const QUrl unknownHost(QStringLiteral("https://downloads.example.com/package.zip"));
         const QUrl insecure(QStringLiteral("http://release-assets.githubusercontent.com/package.zip"));
-        const QUrl wrongRelease(QStringLiteral("https://github.com/Swimers/FOSD-ReArc/releases/download/v3.1.1/other.zip"));
+        const QUrl wrongRelease(QStringLiteral("https://github.com/Swimers/FOSD/releases/download/v3.1.1/other.zip"));
         const QUrl unusualPort(QStringLiteral("https://release-assets.githubusercontent.com:444/package.zip"));
         QVERIFY(!isGitHubReleasePair(manifestUrl, otherRepository));
         QVERIFY(isAllowedUpdateRedirect(manifestUrl, assetHost, false));
-        QVERIFY(isAllowedUpdateRedirect(manifestUrl, QUrl(QStringLiteral("https://github.com/Swimers/FOSD-ReArc/releases/download/v3.1.0/manifest.json")), false));
+        QVERIFY(isAllowedUpdateRedirect(manifestUrl, QUrl(QStringLiteral("https://github.com/Swimers/FOSD/releases/download/v3.1.0/manifest.json")), false));
         QVERIFY(!isAllowedUpdateRedirect(manifest.packageUrl, wrongRelease, false));
         QVERIFY(!isAllowedUpdateRedirect(manifestUrl, unknownHost, false));
         QVERIFY(!isAllowedUpdateRedirect(manifestUrl, insecure, true));
@@ -111,7 +111,7 @@ private slots:
         const UpdatePreferences preferences = loadUpdatePreferences();
         QCOMPARE(preferences.manifestUrl, defaultUpdateManifestUrl());
         QCOMPARE(preferences.manifestUrl,
-                 QStringLiteral("https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json"));
+                 QStringLiteral("https://github.com/Swimers/FOSD/releases/latest/download/manifest.json"));
         QVERIFY(preferences.checkOnStartup);
         QVERIFY(!preferences.allowInsecureHttp);
     }
