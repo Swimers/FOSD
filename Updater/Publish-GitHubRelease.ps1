@@ -5,6 +5,7 @@ param(
     [string]$GitHubRepository = 'Swimers/FOSD-ReArc',
     [string]$Product = 'FOSD-Classic-QWidgets',
     [string]$Executable = 'FOSD-Classic-QWidgets.exe',
+    [string]$Tag = '',
     [string]$ReleaseNotes = '',
     [switch]$Publish,
     [switch]$Prerelease
@@ -21,6 +22,9 @@ if ($Product -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
     throw 'Product may contain only letters, digits, dot, underscore and hyphen.'
 }
 if ($ReleaseNotes.Length -gt 8000) { throw 'ReleaseNotes cannot exceed 8,000 characters.' }
+if ($Tag -and $Tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
+    throw 'Tag may contain only letters, digits, dot, underscore and hyphen.'
+}
 Assert-RelativePath $Executable
 if ($Executable -match '[/\\]' -or -not $Executable.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Executable must be a root-level .exe filename.'
@@ -33,7 +37,7 @@ Assert-PlainPath $package
 if ((Get-Item -LiteralPath $package).Length -gt 1GB) { throw 'Package exceeds 1 GiB download limit.' }
 if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "Package not found: $PackagePath" }
 
-$tag = 'v' + $Version
+$tag = if ($Tag) { $Tag } else { 'v' + $Version }
 $assetName = "$Product-$Version-win64.zip"
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('FOSD-GitHub-release-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempRoot | Out-Null

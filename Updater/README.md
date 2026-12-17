@@ -89,6 +89,8 @@ $package = '.\Release\FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-实际时间戳
   -ReleaseNotes '修复已知问题并改进更新流程'
 ```
 
+脚本默认使用 `v` 加版本号作为标签；如果仓库约定使用其他标签格式，可通过 `-Tag` 显式指定，例如 `-Tag 'V3.5.2'`。标签必须与要发布的提交已推送到同一 GitHub 仓库。
+
 脚本默认创建草稿 Release，上传 `manifest.json`、标准命名安装包 `FOSD-Classic-QWidgets-3.0.3-win64.zip` 和对应的 `.sha256`。它会校验 ZIP、生成 SHA-256 清单，并通过 GitHub CLI 下载回传附件进行哈希与清单核对。成功后会输出草稿地址、清单地址、包地址和哈希。
 
 在输出的 GitHub 草稿页面检查标题、版本、说明和三个附件。确认正确后，在 GitHub 页面点击 **Publish release**。只有准备立即公开发布时，才在脚本命令末尾加 `-Publish`。使用 `-Prerelease` 创建预发布版本。预发布版本不会成为稳定版的 `latest` 更新源。
