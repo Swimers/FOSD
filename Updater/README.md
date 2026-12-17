@@ -1,104 +1,201 @@
-# FOSD 独立更新组件
+# FOSD 上位机更新操作
 
-该组件适用于 Windows x64 已部署程序，可从 GitHub Releases、当前主机或同网段更新源拉取版本清单和 ZIP，并在程序正常退出后覆盖安装。程序内检查和更新器使用相同的 GitHub 重定向白名单及 SHA-256 校验。
+本文说明 Windows 发行包的构建与打包、GitHub Releases 发布，以及用户在上位机内检查和安装更新的操作。当前在线更新仓库为 `Swimers/FOSD-ReArc`，客户端默认清单地址为：
 
-## 打包发行 ZIP
-
-先准备好包含主 EXE、Release 版 Qt/VTK DLL、`platforms/qwindows.dll`、`sqldrivers/qsqlite.dll` 和 `config/core-defaults.ini` 的完整部署目录。脚本不构建程序或搜集 Qt/VTK 依赖，只负责从此目录筛选并压缩发行文件：
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\Updater\Pack-Release.ps1 `
-  -SourceDir '.\path\to\deployed\FOSD' `
-  -Version '3.0.1' `
-  -Label 'FOSD_IMU'
+```text
+https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json
 ```
 
-默认输出到 `Release`，生成带时间戳的单根目录 ZIP 和同名 `.zip.sha256`。包内还会包含 `BUILD-INFO.json` 与逐文件 `SHA256SUMS.txt`；可将生成的 ZIP 交给 `Publish-Update.ps1` 发布。
-
-脚本保留 `config/core-defaults.ini` 和 `data/QSS` 中的 QSS/许可证，排除本机 `config/parameters.ini`、其他运行配置、`data` 下模型/标定/采集内容、测试 EXE、日志和调试文件，并报告排除文件数量。它会验证必需的 Qt/VTK 运行依赖、ZIP 路径与压缩后文件哈希。若本机部署目录包含工程数据，打包前仍需人工审阅最终 ZIP。
+仓库及正式 Release 附件需要公开，客户端匿名下载不需要 GitHub Token。发布人员需要对该仓库有写权限，并在发布电脑安装 GitHub CLI（`gh`）。
 
 ## 发布新版本
 
-发布主机须安装 Windows PowerShell 5.1 或 PowerShell 7，且与目标端能访问同一更新源。运行：
+### 1. 配置版本并构建 Release
+
+先确定一个尚未使用的三段版本号，例如 `3.0.3`。同一版本号必须用于程序、ZIP 和 GitHub 标签。仅给打包脚本传 `-Version` 不会改变程序显示的版本。
+
+在项目根目录配置并构建目标程序。请使用与 Qt 安装包相匹配的 Visual Studio/MSVC 工具链和现有 CMake 预设或构建目录：
+
+```powershell
+$version = '3.0.3'
+
+cmake -S . -B .\build\fosd-widgets `
+  -DFOSD_CLASSIC_VERSION=$version
+
+cmake --build .\build\fosd-widgets `
+  --config Release `
+  --target FOSD-Classic-QWidgets
+```
+
+打包前需要有完整的 Windows x64 Release 部署目录，目录根部包含 `FOSD-Classic-QWidgets.exe`，并包含脚本要求的 Qt、VTK 运行库和插件。常用目录为 `build/fosd-widgets/bin/Release`。如果构建产物尚未部署 Qt/VTK 依赖，请先用项目已有的部署流程完成部署。打包脚本只筛选和压缩部署文件，不会编译程序或收集运行库。
+
+### 2. 生成发行 ZIP
+
+在项目根目录运行：
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\Updater\Publish-Update.ps1 `
-  -PackagePath '.\Release\FOSD-Classic-QWidgets-3.0.0-win64-20261215-FOSD_IMU.zip' `
-  -Version '3.0.1'
+$version = '3.0.3'
+
+.\Updater\Pack-Release.ps1 `
+  -SourceDir '.\build\fosd-widgets\bin\Release' `
+  -Version $version `
+  -Label 'FOSD_IMU'
 ```
 
-发布脚本会检查 ZIP 的路径安全性和主程序是否存在；按 ZIP SHA-256 保存不可变包，并原子更新 `Updater\Repository\manifest.json`。可用 `-ReleaseNotes '修复采集稳定性并改进三维显示'` 写入客户端可见的更新说明。SHA-256 在此用于下载完整性校验，并不代替发布者数字签名。
+`-SourceDir` 必须指向部署目录，而不是源码仓库根目录。可按实际情况替换为其他部署路径。脚本默认把结果写入项目根目录的 `Release` 文件夹，生成带时间戳的 ZIP 和 `.zip.sha256`，并在 ZIP 内生成 `BUILD-INFO.json`、`SHA256SUMS.txt` 和 `Updater` 子目录所需的客户端脚本。
 
-## 发布到 GitHub Releases
+打包会排除本机 `config/parameters.ini`、其他运行配置、`data` 下的模型/标定/采集文件、日志、测试程序和调试文件。它保留 `config/core-defaults.ini` 和 QSS 主题文件。检查脚本输出的排除数量，并抽查最终 ZIP 内容，确认其中没有本机数据或敏感文件。
 
-客户端默认检查 `https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json`。目标仓库及其 Release 附件需要公开，客户端无需 GitHub Token。GitHub 上每个版本使用 `v版本号` 标签，Release 附件固定包含 `manifest.json`、标准命名的程序 ZIP 和 `.sha256` 文件。客户端只接受清单和安装包属于同一 GitHub 仓库的 Release 路径；下载过程最多跟随 5 次 HTTPS 跳转，只允许 GitHub 页面和 GitHub Release 附件域名。
+版本与文件名示例：
 
-先构建并打包目标版本，确保 EXE 内的版本号与 Release 版本一致。在已推送到目标仓库的版本提交上建立标签，并将标签推送到同一仓库。仓库现有的 `origin` 可能不同，所以下例显式指定发布目标。
+```text
+Release/FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-20261217-153000.zip
+Release/FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-20261217-153000.zip.sha256
+```
+
+实际文件名的时间戳由脚本生成。传给发布脚本时使用刚生成的完整 ZIP 路径。
+
+### 3. 将发布提交和版本标签推送到目标仓库
+
+确保要发布的源代码提交已推送到 `Swimers/FOSD-ReArc`，然后在该提交上创建版本标签并推送。以下示例假设目标版本为 `3.0.3`，标签必须唯一：
 
 ```powershell
-git tag v3.0.2
-git push https://github.com/Swimers/FOSD-ReArc.git v3.0.2
+git status
+git tag v3.0.3
+git push https://github.com/Swimers/FOSD-ReArc.git HEAD
+git push https://github.com/Swimers/FOSD-ReArc.git v3.0.3
+```
+
+如果目标仓库的默认分支或认证方式不同，按仓库配置调整推送命令。不要只把标签推送到其他仓库。发布脚本会检查标签是否已经存在于目标仓库，并且不会覆盖已存在的标签或 Release。
+
+在 GitHub CLI 登录有仓库写权限的账号：
+
+```powershell
 gh auth login
+gh auth status
 ```
 
-发布脚本会计算 SHA-256、生成清单并上传附件。默认创建草稿，检查附件后再到 GitHub 发布页面正式发布：
+### 4. 创建并检查 GitHub Release 草稿
+
+从打包脚本输出中复制本次 ZIP 的实际完整路径，填写发布说明并运行：
 
 ```powershell
-$package = Get-Item -LiteralPath '.\Release\<本次构建并验证的 ZIP 文件名>' -ErrorAction Stop
+$package = '.\Release\FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-实际时间戳.zip'
+
 .\Updater\Publish-GitHubRelease.ps1 `
-  -PackagePath $package.FullName `
-  -Version '3.0.2' `
+  -PackagePath $package `
+  -Version '3.0.3' `
   -ReleaseNotes '修复已知问题并改进更新流程'
 ```
 
-只有确认要立即发布为正式 Release 时才添加 `-Publish`。正式版发布后，`latest/download/manifest.json` 会指向最新的正式版本；预发布版本不会作为稳定更新源。已存在的 Git 标签或 Release 不会被覆盖，修正时应使用新版本号。GitHub CLI 只用于发布端，客户端匿名下载不需要 Token。
+脚本默认创建草稿 Release，上传 `manifest.json`、标准命名安装包 `FOSD-Classic-QWidgets-3.0.3-win64.zip` 和对应的 `.sha256`。它会校验 ZIP、生成 SHA-256 清单，并通过 GitHub CLI 下载回传附件进行哈希与清单核对。成功后会输出草稿地址、清单地址、包地址和哈希。
 
-首次切换 GitHub 更新源需要安装包含本次 GitHub 下载兼容逻辑的版本。较早版本拒绝重定向，因此无法仅通过更改设置直接从 GitHub 下载。
+在输出的 GitHub 草稿页面检查标题、版本、说明和三个附件。确认正确后，在 GitHub 页面点击 **Publish release**。只有准备立即公开发布时，才在脚本命令末尾加 `-Publish`。使用 `-Prerelease` 创建预发布版本。预发布版本不会成为稳定版的 `latest` 更新源。
 
-## 提供更新
+正式发布后，固定清单地址会提供最新正式版本。已发布版本不要替换附件；发现错误时递增版本号并重新发布。
 
-在发布主机启动只读文件服务：
+### 5. 上线前验证
+
+在干净的测试安装目录安装旧版本，确认应用显示的版本低于新版本。通过上位机启动检查或设置窗口手动检查，确认新版本号和 Release Notes 显示正确；点击更新，等待更新程序下载、校验、覆盖并重新启动应用。检查应用版本号已更新，且本地 `config/parameters.ini` 和 `data` 文件仍在。
+
+发布端还可检查 Release 附件和清单：
 
 ```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\Updater\Serve-Updates.ps1 -Prefix 'http://+:8765/'
+gh release view v3.0.3 --repo Swimers/FOSD-ReArc
+Invoke-WebRequest `
+  -Uri 'https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json' `
+  -OutFile "$env:TEMP\fosd-manifest.json"
+Get-Content "$env:TEMP\fosd-manifest.json" -Raw
 ```
 
-服务只允许读取 `manifest.json` 和 SHA-256 命名的 ZIP，不会暴露更新脚本、日志、工程数据或工作区其他文件。监听所有网卡的 HTTP 可能需要管理员注册 URL ACL 并配置防火墙入站 TCP 8765。
+首次真实 GitHub Release 的匿名下载及公网客户端更新，需要在 Release 正式发布后验证。仅有本地测试或草稿 Release 不能证明 `releases/latest` 已可供客户端使用。
 
-该轻量服务没有账号认证或 TLS。HTTP 仅供可信隔离局域网临时使用；跨网段/公网应把它放在已配置 TLS 和身份认证的反向代理后，或只通过 VPN 暴露。生产部署还应签名版本清单并在客户端验证签名。
+## 上位机更新设置
 
-## 在目标电脑安装
+主界面左下角的设置按钮打开“软件设置”窗口。进入左侧的“更新”页面可设置以下项目：
 
-将 `Updater` 目录复制到程序安装目录之外，例如 `C:\FOSD-Updater`。目标目录必须已有 `FOSD-Classic-QWidgets.exe`，并对当前操作账户可写；安装到受系统保护的目录时要提升运行权限。在目标电脑运行：
+| 设置项 | 操作说明 |
+| --- | --- |
+| 清单地址 | 默认是 `https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json`。切换到其他更新源时填写完整清单 URL。 |
+| 连接超时 | 默认 8 秒，可设为 1–30 秒。超时后跳过启动检查并进入主界面。 |
+| 启动软件时自动检查更新 | 默认启用。关闭后启动时不显示检查窗口，仍可从本页手动检查。 |
+| 允许可信局域网使用 HTTP 更新源 | 默认关闭。仅在可信局域网测试 HTTP 更新服务时启用。GitHub Releases 使用 HTTPS，无需开启。 |
+
+修改后点击“保存并关闭”以保存设置。点击“取消”会放弃尚未保存的修改。“立即检查”使用当前窗口中的设置检查更新。配置的 HTTP 地址只有在启用 HTTP 选项后才可访问。
+
+## 启动检查与拉起更新
+
+启动检查默认开启。启动程序时会先显示简洁更新窗口并检查清单，找到新版本后显示当前版本、可用版本和发行说明：
+
+- 点击“忽略并启动”会关闭检查窗口并进入主界面，本次更新不会安装。
+- 点击“立即更新”会启动独立 PowerShell 更新进程并退出当前上位机。更新器会重新读取清单，核对预期版本及 SHA-256，等待程序关闭后覆盖程序文件并启动新版本。
+- 当前已是最新版本时显示最新状态。连接超时或检查失败会自动跳过启动检查并进入主界面。
+
+也可以在主界面打开“设置”→“更新”→“立即检查”。发现新版本后点“立即更新”即可拉起相同的更新流程。更新器要求目标安装目录可写。若安装在受 Windows 保护的目录，需使用具有相应写入权限的账户运行程序。
+
+GitHub Release 的下载通过 HTTPS，并校验清单中的 SHA-256。客户端只接受当前 GitHub 仓库 Release 路径和允许的 GitHub 附件重定向。SHA-256 用于确认下载内容与清单一致，不是发布者数字签名。
+
+## 手动运行更新器
+
+发行包中包含 `Updater/UpdateClient.ps1` 和 `Updater/Updater.Core.psm1`。应用内更新会自动把它们复制到应用数据目录并调用。手动执行时，先把发行包内的 `Updater` 文件夹复制到安装目录之外，例如 `C:\FOSD-Updater`，再关闭上位机并运行：
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
+
+& 'C:\FOSD-Updater\UpdateClient.ps1' `
+  -ManifestUrl 'https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json' `
+  -InstallDir 'C:\FOSD' `
+  -Product 'FOSD-Classic-QWidgets' `
+  -Executable 'FOSD-Classic-QWidgets.exe'
+```
+
+将示例中的 `C:\FOSD` 替换为实际安装目录。安装目录根部必须有 `FOSD-Classic-QWidgets.exe`。仅检查下载并预检包而不安装，可添加 `-CheckOnly`。更新成功后自动启动新版本可添加 `-StartAfterUpdate`。
+
+更新器可用于可信局域网 HTTP 源，但必须明确传入 `-AllowInsecureHttp`，例如：
+
+```powershell
 & 'C:\FOSD-Updater\UpdateClient.ps1' `
   -ManifestUrl 'http://发布主机IP:8765/manifest.json' `
   -InstallDir 'C:\FOSD' `
   -AllowInsecureHttp
 ```
 
-默认只允许 HTTPS。仅可信隔离局域网才添加 `-AllowInsecureHttp`。`-CheckOnly` 会下载校验并报告将覆盖的文件，不执行替换。成功安装后可用 `-StartAfterUpdate` 启动新版本。
+HTTP 不加密且没有身份认证，不应用于公网发布。GitHub 更新不需要此参数。
 
-目标程序若未响应正常关闭，更新将中止；先在程序里保存数据后关闭，再重试。`-ForceStop` 会丢弃未保存状态，应谨慎使用。更新器默认只停止安装目录中同一路径的程序实例，不会关闭其他位置的同名程序。
+## 局域网发布源
 
-## 数据、回滚和恢复
+本地或隔离网络仍可使用 `Publish-Update.ps1` 和只读文件服务。先将 ZIP 发布到本机更新仓库，再启动服务：
 
-- 客户端拒绝局域网更新源的跨源包和重定向；GitHub 更新只允许同仓库 Release 附件及受限的 HTTPS 官方附件跳转。客户端还拒绝 HTTPS 降级、未知跳转主机、错误的 SHA-256、绝对路径、ZIP 路径穿越、链接、重名 Windows 路径、过大的包及安装目录重解析点。
-- 更新前会在安装目录旁的 `<安装目录>.updater` 保存备份与恢复记录，再逐文件覆盖并核对安装后的哈希。更新中断后，先关闭程序再执行 `UpdateClient.ps1 -InstallDir 'C:\FOSD' -Recover`。
-- 成功后保留原文件备份和 `installed.json`；更新所需 ZIP 和解压缓存会清理。失败但回滚完整时，恢复旧文件并清除挂起记录；回滚失败时保留备份和 `pending.json`，需人工排除文件锁后执行 `-Recover`。
-- FOSD 的本地 `config/parameters.ini` 和 `data` 不会被包覆盖；包内的 `config/core-defaults.ini` 等程序文件可正常更新。更新不会删除新包中不存在的旧文件。
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
 
-## 验证
+.\Updater\Publish-Update.ps1 `
+  -PackagePath '.\Release\实际发行包.zip' `
+  -Version '3.0.3' `
+  -ReleaseNotes '修复已知问题'
 
-用 Windows PowerShell 5.1 运行完整的本地 HTTP 端到端和安全回归测试（使用独立临时夹具，不修改真实安装）：
+.\Updater\Serve-Updates.ps1 -Prefix 'http://+:8765/'
+```
+
+目标客户端的清单地址填写 `http://发布主机IP:8765/manifest.json`，并在设置中启用“允许可信局域网使用 HTTP 更新源”。主机防火墙需要允许 TCP 8765，网络隔离策略也必须允许客户端访问发布主机。该服务只用于可信内网。
+
+## 失败恢复与验证
+
+更新会在安装目录旁创建 `<安装目录>.updater` 状态目录，保留备份和恢复记录。更新意外中断时，先关闭上位机，再运行：
+
+```powershell
+& 'C:\FOSD-Updater\UpdateClient.ps1' `
+  -InstallDir 'C:\FOSD' `
+  -Recover
+```
+
+更新不会覆盖本机 `config/parameters.ini` 和 `data` 内容。更新失败时会尝试自动回滚；若文件仍被占用，关闭相关程序后再执行恢复命令。更新器默认等待目标程序正常关闭。`-ForceStop` 可能丢失未保存数据，仅在确认可以强制退出时使用。
+
+运行完整的本地更新组件回归测试：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Updater\tests\Run-Tests.ps1
 ```
 
-测试覆盖发布、远端下载、预检、覆盖/重启、配置和数据保留、错误哈希、跨源清单、ZIP 路径攻击、重解析点、并行运行锁、占用文件导致的自动回滚以及中断恢复。
+测试在独立临时目录中运行，覆盖发行包筛选与校验、本地 HTTP 下载、预检和覆盖、配置与数据保留、哈希错误、恶意 ZIP 路径、并行锁、自动回滚和中断恢复。真实 GitHub 发布仍需在有仓库权限且能访问 GitHub 的环境完成发布后端到端验证。
