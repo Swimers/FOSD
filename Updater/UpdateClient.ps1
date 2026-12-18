@@ -8,7 +8,6 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Recover')][switch]$Recover,
     [string]$Product = 'FOSD-Classic-QWidgets',
     [string]$Executable = 'FOSD-Classic-QWidgets.exe',
-    [switch]$AllowInsecureHttp,
     [switch]$ForceStop,
     [switch]$StartAfterUpdate,
     [string]$ExpectedVersion,
@@ -21,11 +20,11 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'Updater.Core.psm1') -Force -DisableNameChecking
 if ($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSVersion -lt [version]'5.1') { throw 'Requires PowerShell 5.1+ on Windows.' }
+if (-not $Recover) { Assert-UpdateManifestUrl $ManifestUrl }
 if ($ReadManifest) {
-    Assert-UpdateUrl $ManifestUrl $null $false
     $temporaryManifest = Join-Path ([IO.Path]::GetTempPath()) ('FOSD-manifest-' + [guid]::NewGuid().ToString('N'))
     try {
-        Receive-UpdateFile $ManifestUrl $temporaryManifest 1MB 30 (Test-GitHubReleaseUrl $ManifestUrl)
+        Receive-UpdateFile $ManifestUrl $temporaryManifest 1MB 30
         # ASCII keeps the original UTF-8 JSON intact through Windows PowerShell's stdout.
         [Console]::WriteLine([Convert]::ToBase64String([IO.File]::ReadAllBytes($temporaryManifest)))
     }
@@ -62,13 +61,11 @@ try {
         return
     }
     if (Test-Path -LiteralPath $pendingPath) { throw 'Interrupted update: run -InstallDir <path> -Recover first.' }
-    Assert-UpdateUrl $ManifestUrl $null ([bool]$AllowInsecureHttp)
-    $isGitHubManifest = Test-GitHubReleaseUrl $ManifestUrl
     $transactionName = 'transaction-' + [guid]::NewGuid().ToString('N')
     $transaction = Join-Path $statePath $transactionName
     New-Item -ItemType Directory -Path $transaction | Out-Null
     $manifestPath = Join-Path $transaction 'manifest.json'
-    Receive-UpdateFile $ManifestUrl $manifestPath 1MB 30 (Test-GitHubReleaseUrl $ManifestUrl)
+    Receive-UpdateFile $ManifestUrl $manifestPath 1MB 30
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($key in @('schemaVersion', 'product', 'version', 'packageUrl', 'sha256', 'executable')) {
         if (-not $manifest.PSObject.Properties[$key]) { throw "Missing manifest field: $key" }
@@ -86,21 +83,22 @@ try {
         throw 'The published release changed after the update check. Check again before installing.'
     }
     $packageUrl = [uri]::new($ManifestUrl, [string]$manifest.packageUrl)
-    $isGitHubRelease = Test-GitHubReleasePair $ManifestUrl $packageUrl
-    if ($isGitHubManifest -and -not $isGitHubRelease) {
+    if (-not (Test-GitHubReleasePair $ManifestUrl $packageUrl)) {
         throw 'GitHub release packages must use an attachment path from the same repository.'
     }
-    Assert-UpdateUrl $packageUrl $ManifestUrl ([bool]$AllowInsecureHttp) $isGitHubRelease
     $archivePath = Join-Path $transaction 'package.zip'
-    Receive-UpdateFile $packageUrl $archivePath 1GB 600 $isGitHubRelease
+    Receive-UpdateFile $packageUrl $archivePath 1GB 600
     if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ne $manifest.sha256) { throw 'Package SHA-256 mismatch.' }
     $payload = Expand-UpdateArchive $archivePath (Join-Path $transaction 'extract') $Executable
     $entries = @()
+    $bundledModels = @(Get-BundledModelPaths)
     foreach ($file in @(Get-ChildItem -LiteralPath $payload -File -Recurse -Force | Sort-Object FullName)) {
         $relative = $file.FullName.Substring($payload.TrimEnd('\').Length + 1).Replace('\', '/')
-        # Keep local runtime parameters and data; update the shipped defaults template.
-        if ($relative -ieq 'config/parameters.ini' -or $relative -imatch '^data(?:/|$)') { continue }
+        # Keep local data; only fill in missing bundled default models.
+        if ($relative -ieq 'config/parameters.ini' -or
+            ($relative -imatch '^data(?:/|$)' -and $relative -notin $bundledModels)) { continue }
         $target = Join-SafePath $installPath $relative
+        if ($relative -in $bundledModels -and (Test-Path -LiteralPath $target -PathType Leaf)) { continue }
         if (Test-Path -LiteralPath $target -PathType Container) { throw "File/directory conflict: $relative" }
         $entries += [pscustomobject]@{
             path = $relative; existed = (Test-Path -LiteralPath $target -PathType Leaf)

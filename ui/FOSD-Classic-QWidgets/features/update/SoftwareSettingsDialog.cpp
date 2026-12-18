@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPalette>
 #include <QPushButton>
 #include <QSpinBox>
@@ -105,7 +106,7 @@ SoftwareSettingsDialog::SoftwareSettingsDialog(QWidget *parent) : QDialog(parent
     auto *updateLayout = new QVBoxLayout(updatePage);
     updateLayout->setContentsMargins(0, 0, 0, 0);
     updateLayout->setSpacing(14);
-    updateLayout->addWidget(makePageTitle(tr("软件更新"), tr("配置远程更新源，检查版本并查看发行说明。"), updatePage));
+    updateLayout->addWidget(makePageTitle(tr("软件更新"), tr("通过 GitHub Releases 检查版本并查看发行说明。"), updatePage));
     auto *updateCard = makeCard(updatePage);
     auto *updateCardLayout = new QVBoxLayout(updateCard);
     updateCardLayout->setContentsMargins(18, 16, 18, 18);
@@ -131,11 +132,8 @@ SoftwareSettingsDialog::SoftwareSettingsDialog(QWidget *parent) : QDialog(parent
 
     m_autoCheck = new QCheckBox(tr("启动软件时自动检查更新"), updateCard);
     m_autoCheck->setObjectName(QStringLiteral("checkUpdatesOnStartup"));
-    m_allowHttp = new QCheckBox(tr("允许可信局域网使用 HTTP 更新源"), updateCard);
-    m_allowHttp->setObjectName(QStringLiteral("allowInsecureUpdateHttp"));
     updateCardLayout->addWidget(m_autoCheck);
-    updateCardLayout->addWidget(m_allowHttp);
-    auto *securityHint = new QLabel(tr("默认更新源使用 GitHub Releases HTTPS。SHA-256 用于校验文件完整性，不替代发布者签名。"), updateCard);
+    auto *securityHint = new QLabel(tr("仅支持公开 GitHub Releases 的 HTTPS 清单地址。清空地址并保存可恢复默认更新源。"), updateCard);
     securityHint->setWordWrap(true);
     securityHint->setProperty("settingsRole", "smallHint");
     updateCardLayout->addWidget(securityHint);
@@ -183,7 +181,6 @@ SoftwareSettingsDialog::SoftwareSettingsDialog(QWidget *parent) : QDialog(parent
     m_manifestUrl->setText(saved.manifestUrl);
     m_timeout->setValue(saved.timeoutSeconds);
     m_autoCheck->setChecked(saved.checkOnStartup);
-    m_allowHttp->setChecked(saved.allowInsecureHttp);
     m_navigation->setCurrentRow(0);
     connect(m_navigation, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
@@ -278,25 +275,29 @@ void SoftwareSettingsDialog::syncTheme() {
 
 UpdatePreferences SoftwareSettingsDialog::draftPreferences() const {
     UpdatePreferences preferences;
-    preferences.manifestUrl = m_manifestUrl->text().trimmed();
+    const QString address = m_manifestUrl->text().trimmed();
+    if (!address.isEmpty())
+        preferences.manifestUrl = address;
     preferences.timeoutSeconds = m_timeout->value();
     preferences.checkOnStartup = m_autoCheck->isChecked();
-    preferences.allowInsecureHttp = m_allowHttp->isChecked();
     return preferences;
 }
 
 void SoftwareSettingsDialog::saveAndClose() {
-    saveUpdatePreferences(draftPreferences());
+    const UpdatePreferences preferences = draftPreferences();
+    if (!isGitHubUpdateManifestUrl(QUrl(preferences.manifestUrl))) {
+        m_navigation->setCurrentRow(1);
+        m_manifestUrl->setFocus();
+        QMessageBox::warning(this, tr("更新源地址无效"),
+                             tr("请输入公开 GitHub Releases 的 HTTPS manifest.json 地址，或留空以恢复默认地址。"));
+        return;
+    }
+    saveUpdatePreferences(preferences);
     accept();
 }
 
 void SoftwareSettingsDialog::checkForUpdates() {
     const UpdatePreferences preferences = draftPreferences();
-    if (preferences.manifestUrl.trimmed().isEmpty()) {
-        m_navigation->setCurrentRow(1);
-        m_manifestUrl->setFocus();
-        return;
-    }
     UpdateCheckDialog dialog(preferences, QCoreApplication::applicationVersion(), false, this);
     connect(&dialog, &UpdateCheckDialog::updateLaunched, this, &SoftwareSettingsDialog::updateLaunched);
     dialog.exec();

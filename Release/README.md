@@ -7,3 +7,5 @@
 保留的 `MPWavelengthSimulator-win64-20261105.zip` 是合成波长发包工具；本次检查未发现其包含识别出的模型、点阵数据。源码位于 `tools/mp-wavelength-simulator`。
 
 构建与预设见 [构建说明](../doc/build-presets.md)，公开前检查及历史重写后的协作说明见 [私有数据边界](../doc/Architectural/private-data-boundary.md)。
+
+手动构建、打包和上传 GitHub Release 见 [Updater 使用说明](../Updater/README.md)，自动化发布见 [Agent 发布流程](../Updater/RELEASE-AGENT.md)。

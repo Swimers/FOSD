@@ -17,14 +17,6 @@ bool fail(QString *error, const QString &message) {
     return false;
 }
 
-bool safeUpdateUrl(const QUrl &url, bool allowInsecureHttp) {
-    const QString scheme = url.scheme().toLower();
-    return url.isValid() && !url.isRelative() && !url.host().isEmpty() &&
-           url.userInfo().isEmpty() && url.fragment().isEmpty() &&
-           (scheme == QStringLiteral("https") ||
-            (allowInsecureHttp && scheme == QStringLiteral("http")));
-}
-
 QStringList githubReleaseParts(const QUrl &url) {
     if (!url.isValid() || url.isRelative() || (url.port(-1) != -1 && url.port(-1) != 443) || !url.userInfo().isEmpty() ||
         !url.fragment().isEmpty() || url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0 ||
@@ -53,6 +45,11 @@ bool isGitHubReleaseUrl(const QUrl &url) {
     return !githubReleaseParts(url).isEmpty();
 }
 
+bool isGitHubUpdateManifestUrl(const QUrl &url) {
+    const QStringList parts = githubReleaseParts(url);
+    return !parts.isEmpty() && parts.at(5) == QStringLiteral("manifest.json");
+}
+
 bool isGitHubReleasePair(const QUrl &manifestUrl, const QUrl &packageUrl) {
     const QStringList manifestParts = githubReleaseParts(manifestUrl);
     const QStringList packageParts = githubReleaseParts(packageUrl);
@@ -61,15 +58,12 @@ bool isGitHubReleasePair(const QUrl &manifestUrl, const QUrl &packageUrl) {
            manifestParts.at(1).compare(packageParts.at(1), Qt::CaseInsensitive) == 0;
 }
 
-bool isAllowedUpdateRedirect(const QUrl &initialUrl, const QUrl &targetUrl,
-                             bool allowInsecureHttp) {
+bool isAllowedUpdateRedirect(const QUrl &initialUrl, const QUrl &targetUrl) {
     if (!targetUrl.isValid() || targetUrl.isRelative() || !targetUrl.host().size() ||
         (targetUrl.port(-1) != -1 && targetUrl.port(-1) != 443) ||
         !targetUrl.userInfo().isEmpty() || !targetUrl.fragment().isEmpty())
         return false;
-    if (targetUrl.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0 &&
-        !(allowInsecureHttp && targetUrl.scheme().compare(QStringLiteral("http"), Qt::CaseInsensitive) == 0 &&
-          initialUrl.scheme().compare(QStringLiteral("http"), Qt::CaseInsensitive) == 0))
+    if (targetUrl.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0)
         return false;
     if (!isGitHubReleaseUrl(initialUrl))
         return false;
@@ -88,36 +82,19 @@ bool isAllowedUpdateRedirect(const QUrl &initialUrl, const QUrl &targetUrl,
                targetParts.at(3) == QStringLiteral("download") &&
                initialParts.at(5).compare(targetParts.at(5), Qt::CaseInsensitive) == 0;
     }
-    return targetUrl.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0 &&
-           isGitHubAssetHost(targetUrl.host());
-}
-
-bool isCompatiblePackageUrl(const QUrl &manifestUrl, const QUrl &packageUrl,
-                            bool allowInsecureHttp) {
-    if (!safeUpdateUrl(packageUrl, allowInsecureHttp))
-        return false;
-    if (isGitHubReleaseUrl(manifestUrl))
-        return isGitHubReleasePair(manifestUrl, packageUrl);
-    const QUrl manifestAuthority = manifestUrl.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveFragment |
-                                                        QUrl::RemoveQuery);
-    const QUrl packageAuthority = packageUrl.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveFragment |
-                                                       QUrl::RemoveQuery);
-    if (manifestAuthority.scheme().compare(packageAuthority.scheme(), Qt::CaseInsensitive) == 0 &&
-        manifestAuthority.authority().compare(packageAuthority.authority(), Qt::CaseInsensitive) == 0)
-        return true;
-    return isGitHubReleasePair(manifestUrl, packageUrl);
+    return isGitHubAssetHost(targetUrl.host());
 }
 
 bool parseUpdateManifest(const QByteArray &json, const QUrl &manifestUrl,
-                         bool allowInsecureHttp, const QString &expectedProduct,
+                         const QString &expectedProduct,
                          const QString &expectedExecutable, UpdateManifest *manifest,
                          QString *error) {
     if (!manifest)
         return fail(error, QStringLiteral("更新清单接收对象无效。"));
     if (json.size() > 1024 * 1024)
         return fail(error, QStringLiteral("更新清单超过 1 MiB 限制。"));
-    if (!safeUpdateUrl(manifestUrl, allowInsecureHttp))
-        return fail(error, QStringLiteral("更新清单地址必须使用 HTTPS。"));
+    if (!isGitHubUpdateManifestUrl(manifestUrl))
+        return fail(error, QStringLiteral("更新清单必须是 GitHub Releases 上的 HTTPS manifest.json 附件。"));
 
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(json, &parseError);
@@ -142,8 +119,8 @@ bool parseUpdateManifest(const QByteArray &json, const QUrl &manifestUrl,
     }
 
     const QUrl packageUrl = manifestUrl.resolved(QUrl(packagePath));
-    if (!isCompatiblePackageUrl(manifestUrl, packageUrl, allowInsecureHttp)) {
-        return fail(error, QStringLiteral("安装包必须来自同一更新源，或同一 GitHub 仓库的 Release。"));
+    if (!isGitHubReleasePair(manifestUrl, packageUrl)) {
+        return fail(error, QStringLiteral("安装包必须是同一 GitHub 仓库的 Release 附件。"));
     }
 
     manifest->product = expectedProduct;

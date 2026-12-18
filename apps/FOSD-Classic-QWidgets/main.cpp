@@ -75,7 +75,11 @@ void configureHighDpiEnvironment() {
 } // namespace
 #endif
 
+#ifdef FOSD_CLASSIC_RUNTIME_DLL
+extern "C" __declspec(dllexport) int FosdRunApplication(int argc, char *argv[]) {
+#else
 int main(int argc, char *argv[]) {
+#endif
 #ifdef Q_OS_WIN
     configureHighDpiEnvironment();
 #else

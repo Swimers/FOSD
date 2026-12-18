@@ -7,7 +7,7 @@ FOSD（Fiber Optic Sensing Demodulator）的三维变形场支持 **FBG · IFE**
 
 许可证：[GNU GPL v3 或更新版本（GPL-3.0-or-later）](LICENSE)。
 
-源码与真实工程数据分开管理：仓库中的 `data` 仅保留 QSS 样式与许可证，模型、点阵、标定和采集数据由使用者在本地提供。详细边界见 [私有数据说明](doc/Architectural/private-data-boundary.md)。
+源码与真实工程数据分开管理：仓库中的 `data` 仅允许 QSS 样式、许可证和两个算法默认模型，其余模型、点阵、标定和采集数据由使用者在本地提供。详细边界见 [私有数据说明](doc/Architectural/private-data-boundary.md)。
 
 ## 功能与应用入口
 
@@ -101,16 +101,16 @@ cmake --build --preset fosd-widgets-release
 
 $env:PATH = "$qtRoot/bin;$vtkBin;$env:PATH"
 ctest --test-dir build/fosd-widgets -C Release --output-on-failure
-& ./build/fosd-widgets/bin/Release/FOSD-Classic-QWidgets.exe
+& ./build/fosd-widgets/deploy/Release/FOSD-Classic-QWidgets.exe
 ```
 
 私有仓库的克隆需要相应访问权限。上面的 `ctest` 命令使用当前终端的 Qt / VTK 路径，适用于本机依赖安装位置与仓库默认预设不同的情况。完整图形测试需要可用桌面和 OpenGL 上下文。
 
-调试时使用 `cmake --build --preset fosd-widgets-debug`，运行 `build/fosd-widgets/bin/Debug/FOSD-Classic-QWidgets.exe`，测试时将 `-C Release` 改为 `-C Debug`。启动前确认 `PATH` 和已部署的 DLL 对应当前配置。若 Qt 报告缺少窗口或 SQLite 插件，可在当前终端设置 `$env:QT_PLUGIN_PATH = "$qtRoot/plugins"` 并检查对应插件是否已安装。
+调试时使用 `cmake --build --preset fosd-widgets-debug`，运行 `build/fosd-widgets/deploy/Debug/FOSD-Classic-QWidgets.exe`，测试时将 `-C Release` 改为 `-C Debug`。CMake 会部署主程序依赖到对应的 `deploy/<配置>/lib`；测试和模拟器仍在 `bin/<配置>`，并通过 `PATH` 查找测试依赖。Qt 插件由部署根目录的 `qt.conf` 指向 `lib/plugins`。
 
 ### IDE 配置与调试
 
-**Visual Studio 2017** 可以打开配置生成的 `build/fosd-widgets/FOSD.sln`。选择 `x64` 和 `Debug`，将 `FOSD-Classic-QWidgets` 设为启动项目。CMake 会为该目标生成包含 Qt 和 VTK DLL 路径的调试环境。
+**Visual Studio 2017** 可以打开配置生成的 `build/fosd-widgets/FOSD.sln`。选择 `x64` 和 `Debug`，将 `FOSD-Classic-QWidgets` 设为启动项目，调试工作目录就是该配置的部署目录。
 
 **VS Code** 使用 C/C++ 和 CMake Tools 扩展，从已配置 `PATH` 的开发终端运行 `code .`，打开仓库根目录。工作区的 `cmake.cmakePath` 应指向上面校验过的 CMake。若本机 Qt / VTK 路径与默认值不同，可在根目录创建本地 `CMakeUserPresets.json`，将安装路径写入用户预设。
 
@@ -191,7 +191,7 @@ python tools/check-public-data.py --history
 git ls-files data
 ```
 
-最后一项应只列出 QSS 资源。忽略规则和路径扫描不能替代保密审查，禁止将真实数据强制加入 Git；重新发布二进制前也应检查其资源与配置内容。历史数据已清理并重写提交 ID，协作者应重新克隆，避免将旧历史合并或推送回来。完整范围及服务器缓存处理事项见 [公开源码与私有数据边界](doc/Architectural/private-data-boundary.md)。
+最后一项应只列出 QSS 资源和两个白名单模型。忽略规则和路径扫描不能替代保密审查，禁止将其他真实数据强制加入 Git；重新发布二进制前也应检查其资源与配置内容。历史数据已清理并重写提交 ID，协作者应重新克隆，避免将旧历史合并或推送回来。完整范围及服务器缓存处理事项见 [公开源码与私有数据边界](doc/Architectural/private-data-boundary.md)。
 
 ## 目录与开发文档
 
@@ -228,7 +228,8 @@ FOSD_Project/
 | 文档 | 内容 |
 | --- | --- |
 | [开发文档入口](doc/README.md) | 各模块与历史记录索引 |
-| [独立更新组件](Updater/README.md) | 远端发布、拉取、校验、替换、回滚及验证 |
+| [构建、打包与更新](Updater/README.md) | Windows 手动构建、GitHub Release 发布及客户端更新 |
+| [Agent 发布流程](Updater/RELEASE-AGENT.md) | 自动化构建、发布与验证顺序 |
 | [Classic 界面](ui/FOSD-Classic-QWidgets/README.md) | 当前目录、MVP 分工和装配 |
 | [三层 MVP 连接指南](doc/Architectural/classic-mvp-ui-backend-connection.md) | View / Presenter / Model 的接口与状态传递 |
 | [协议与共享数据](doc/Architectural/protocol-integration.md) | 通信、解析及只读数据交换 |

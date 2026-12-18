@@ -1,203 +1,149 @@
-# FOSD 上位机更新操作
+# FOSD Windows 构建、发布与更新
 
-本文说明 Windows 发行包的构建与打包、GitHub Releases 发布，以及用户在上位机内检查和安装更新的操作。当前在线更新仓库为 `Swimers/FOSD`，客户端默认清单地址为：
+上位机从公开仓库 [Swimers/FOSD](https://github.com/Swimers/FOSD) 的 GitHub Releases 检查并下载更新。默认清单：
 
-```text
-https://github.com/Swimers/FOSD/releases/latest/download/manifest.json
-```
+`https://github.com/Swimers/FOSD/releases/latest/download/manifest.json`
 
-仓库及正式 Release 附件需要公开，客户端匿名下载不需要 GitHub Token。发布人员需要对该仓库有写权限，并在发布电脑安装 GitHub CLI（`gh`）。
+客户机无需登录 GitHub。以下命令从仓库根目录在 PowerShell 中运行；自动化发布见 [Agent 发布流程](RELEASE-AGENT.md)。
 
-## 发布新版本
+## 1. 确定版本并手动构建
 
-### 1. 配置版本并构建 Release
+选择尚未发布的三段版本号，将根目录 [CMakeLists.txt](../CMakeLists.txt) 中的 `FOSD_CLASSIC_VERSION` 改为该版本。打包参数只控制包名和元数据，应用版本在编译时写入。正式版统一使用大写 `V` 标签，如 `V4.0.0`；实际操作前核对该标签和 Release 是否已存在。
 
-先确定一个尚未使用的三段版本号，例如 `3.0.3`。同一版本号必须用于程序、ZIP 和 GitHub 标签。仅给打包脚本传 `-Version` 不会改变程序显示的版本。
+使用 Windows x64、Visual Studio 2017（含 v141 x64 和 Windows SDK）、CMake（例如已验证的 3.31.12）、Qt 5.12.2 `msvc2017_64`、与 Qt/MSVC 匹配的 VTK 8.2。仓库 VTK SDK 主要提供头文件和链接库；另需完整的 VTK Release 运行 DLL。建议从 **x64 Native Tools Command Prompt for VS 2017** 启动 `powershell -NoLogo`。若系统有多套 CMake，下面的 `cmake` 可替换为已校验的完整路径。
 
-在项目根目录配置并构建目标程序。请使用与 Qt 安装包相匹配的 Visual Studio/MSVC 工具链和现有 CMake 预设或构建目录：
+~~~powershell
+$version = '4.0.0' # 示例，按本次发布修改
+$tag = "V$version"
+$repo = 'Swimers/FOSD'
+$qtRoot = 'D:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64'
+$vtkRoot = (Resolve-Path '.\lib\VTK\VTK-Win-release').Path
+$vtkBin = 'D:/VTK/VTK-complete/bin' # 改为本机匹配的 VTK DLL 目录
+$build = Join-Path (Get-Location) "build\release-$version"
+$deploy = Join-Path $build 'deploy\Release'
 
-```powershell
-$version = '3.0.3'
+cmake --preset fosd-widgets -B $build `
+  "-DFOSD_CLASSIC_VERSION=$version" "-DFOSD_QT_ROOT=$qtRoot" `
+  "-DFOSD_VTK_TYPES_INCLUDE_DIR=$vtkRoot/include/vtk-8.2" `
+  "-DFOSD_VISUALIZATION_VTK_ROOT=$vtkRoot" "-DFOSD_VISUALIZATION_VTK_RUNTIME_DIR=$vtkBin"
+cmake --build $build --config Release --target FOSD-Classic-QWidgets test_update_features --parallel
 
-cmake -S . -B .\build\fosd-widgets `
-  -DFOSD_CLASSIC_VERSION=$version
+$previousPath = $env:PATH
+$previousPluginPath = $env:QT_QPA_PLATFORM_PLUGIN_PATH
+$env:PATH = "$qtRoot/bin;$vtkBin;$previousPath"
+$env:QT_QPA_PLATFORM_PLUGIN_PATH = "$qtRoot/plugins/platforms"
+ctest --test-dir $build -C Release -R '^test_update_features$' --output-on-failure
+$env:PATH = $previousPath
+$env:QT_QPA_PLATFORM_PLUGIN_PATH = $previousPluginPath
+~~~
 
-cmake --build .\build\fosd-widgets `
-  --config Release `
-  --target FOSD-Classic-QWidgets
-```
+任一命令失败先处理再继续。CMake 会在 `deploy/Release` 生成可直接运行的部署目录，运行 `windeployqt` 并部署 VTK、应用运行库、配置和更新脚本。可执行测试仍在 `bin/Release`，不要用该目录打包。完整构建选项见[构建说明](../doc/build-presets.md)。
 
-打包前需要有完整的 Windows x64 Release 部署目录，目录根部包含 `FOSD-Classic-QWidgets.exe`，并包含脚本要求的 Qt、VTK 运行库和插件。常用目录为 `build/fosd-widgets/bin/Release`。如果构建产物尚未部署 Qt/VTK 依赖，请先用项目已有的部署流程完成部署。打包脚本只筛选和压缩部署文件，不会编译程序或收集运行库。
+~~~text
+deploy/Release/                 # ZIP 解压后的同一布局
+├── FOSD-Classic-QWidgets.exe   # 启动入口
+├── qt.conf
+├── lib/
+│   ├── FOSD-Classic-Application.dll
+│   ├── Qt5*.dll、vtk*.dll 等运行库
+│   └── plugins/               # platforms/、sqldrivers/ 等 Qt 插件类别
+├── config/
+├── Updater/
+└── data/                       # 发行 ZIP 中由打包脚本加入默认模型
+~~~
 
-### 2. 生成发行 ZIP
+无需设置 Qt / VTK 的 `PATH` 来启动部署目录中的程序。不要把 DLL 手动复制回根目录。若在干净机器上仍缺少 MSVC 运行库，安装 x64 Visual C++ Redistributable 后复测。
 
-在项目根目录运行：
+## 2. 打包并检查 ZIP
 
-```powershell
+~~~powershell
 Set-ExecutionPolicy -Scope Process Bypass
-$version = '3.0.3'
+$package = .\Updater\Pack-Release.ps1 -SourceDir $deploy -Version $version -Label 'FOSD'
+$package | Format-List
+~~~
 
-.\Updater\Pack-Release.ps1 `
-  -SourceDir '.\build\fosd-widgets\bin\Release' `
-  -Version $version `
-  -Label 'FOSD_IMU'
-```
+`-SourceDir` 指向本次构建的 `deploy/Release`。打包脚本会检查启动所需文件，把其他编译步骤生成的独立 DLL 归入 `lib/`，并保留 Qt 插件类别。如果两个文件映射到同一个位置，脚本会中止，避免打包时静默覆盖。脚本将 ZIP 和 SHA-256 校验文件写到 `Release/`，用 `$package.Archive` 取实际 ZIP。发布脚本校验包内 `BUILD-INFO.json` 的版本及产品信息；打包不会修改程序版本或把 ZIP 纳入 Git。
 
-`-SourceDir` 必须指向部署目录，而不是源码仓库根目录。可按实际情况替换为其他部署路径。脚本默认把结果写入项目根目录的 `Release` 文件夹，生成带时间戳的 ZIP 和 `.zip.sha256`，并在 ZIP 内生成 `BUILD-INFO.json`、`SHA256SUMS.txt` 和 `Updater` 子目录所需的客户端脚本。
+打包时从源码树的 `data/Model`（Windows 上 `data/model` 等价）读取两个默认 STL，放入包内对应目录：`LeftWing2_new.stl` 用于机翼算法，`imu_flat_reference_800x400mm.stl` 用于 IMU B 样条算法。可以用 `-ModelSourceDir` 指定这两个文件所在目录；任一缺失会中止打包。其他模型、采集数据、本机配置、日志和调试文件不打包；包内保留默认配置及部署目录已有的 QSS 资源。
 
-打包会排除本机 `config/parameters.ini`、其他运行配置、`data` 下的模型/标定/采集文件、日志、测试程序和调试文件。它保留 `config/core-defaults.ini` 和 QSS 主题文件。检查脚本输出的排除数量，并抽查最终 ZIP 内容，确认其中没有本机数据或敏感文件。
+发布前抽查 ZIP 路径和资源，确认只有这两个默认模型；在没有开发环境 PATH 的干净 Windows x64 目录解压启动，检查版本、界面和算法的默认模型绑定。不要复用上次打包的 ZIP。
 
-版本与文件名示例：
+## 3. 推送提交和标签
 
-```text
-Release/FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-20261217-153000.zip
-Release/FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-20261217-153000.zip.sha256
-```
+确认当前发布提交已包含版本变更以及两个默认模型，且工作区无未纳入本次构建的变更。检查 `origin` 指向 `https://github.com/Swimers/FOSD.git`，将要发布的提交按仓库流程合入并推送到 `main`；在该提交上创建标签。以下命令假设已切到正确的发布提交，且已先确认同名标签不存在：
 
-实际文件名的时间戳由脚本生成。传给发布脚本时使用刚生成的完整 ZIP 路径。
+~~~powershell
+git status --short --branch
+git remote -v
+git fetch origin main --tags
+git merge-base --is-ancestor HEAD origin/main
+# 上一条退出码必须为 0；HEAD 必须与实际构建的提交一致。
+git tag -a $tag -m "FOSD $version"
+git push origin "refs/tags/$tag"
+~~~
 
-### 3. 将发布提交和版本标签推送到目标仓库
+## 4. 发布到 GitHub Releases
 
-确保要发布的源代码提交已推送到 `Swimers/FOSD`，然后在该提交上创建版本标签并推送。以下示例假设目标版本为 `3.0.3`，标签必须唯一：
+两种方式任选其一。使用同一份说明作为 Release 正文及应用内更新说明（最多 8,000 字符）：
 
-```powershell
-git status
-git tag v3.0.3
-git push https://github.com/Swimers/FOSD.git HEAD
-git push https://github.com/Swimers/FOSD.git v3.0.3
-```
+~~~powershell
+$notes = "修复……；新增……" # 改为本次发行说明，可用 Get-Content -Raw -Encoding UTF8 读取文件
+~~~
 
-如果目标仓库的默认分支或认证方式不同，按仓库配置调整推送命令。不要只把标签推送到其他仓库。发布脚本会检查标签是否已经存在于目标仓库，并且不会覆盖已存在的标签或 Release。
+**使用 GitHub 网页手动上传**：生成三个待上传附件，无需 GitHub CLI 或联网。准备目录必须尚不存在：
 
-在 GitHub CLI 登录有仓库写权限的账号：
+~~~powershell
+$prepared = .\Updater\Publish-GitHubRelease.ps1 -PackagePath $package.Archive `
+  -Version $version -Tag $tag -GitHubRepository $repo -ReleaseNotes $notes `
+  -PrepareDirectory ".\build\release-assets-$version"
+$prepared | Format-List
+~~~
 
-```powershell
-gh auth login
-gh auth status
-```
+到 [GitHub Releases](https://github.com/Swimers/FOSD/releases) 新建草稿，选择已推送的 `$tag`，将 `release-notes.md` 内容填到正文，上传 `manifest.json`、`FOSD-Classic-QWidgets-<版本>-win64.zip` 和对应的 `.zip.sha256`。不要改附件名或上传带时间戳的原名 ZIP；清单引用的是标准文件名。
 
-### 4. 创建并检查 GitHub Release 草稿
+**使用 GitHub CLI 上传**：确保 `gh` 在 PATH，且 `gh auth status` 显示已登录有写权限的账号：
 
-从打包脚本输出中复制本次 ZIP 的实际完整路径，填写发布说明并运行：
+~~~powershell
+$draft = .\Updater\Publish-GitHubRelease.ps1 -PackagePath $package.Archive `
+  -Version $version -Tag $tag -GitHubRepository $repo -ReleaseNotes $notes
+$draft | Format-List
+~~~
 
-```powershell
-$package = '.\Release\FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-实际时间戳.zip'
+脚本默认创建草稿并下载三个附件回验。审阅草稿后，在 GitHub 页面发布并设为 **Latest**，或运行 `gh release edit $tag --repo $repo --draft=false --latest`。预发布版和只有说明的历史 Release 不应设为 Latest。正式版有问题时，递增版本号重新发布。
 
-.\Updater\Publish-GitHubRelease.ps1 `
-  -PackagePath $package `
-  -Version '3.0.3' `
-  -ReleaseNotes '修复已知问题并改进更新流程'
-```
+## 5. 验证公网更新
 
-脚本默认使用 `v` 加版本号作为标签；如果仓库约定使用其他标签格式，可通过 `-Tag` 显式指定，例如 `-Tag 'V3.5.2'`。标签必须与要发布的提交已推送到同一 GitHub 仓库。
+正式发布后，用匿名请求检查 `latest`，确认版本、说明和下载包哈希：
 
-脚本默认创建草稿 Release，上传 `manifest.json`、标准命名安装包 `FOSD-Classic-QWidgets-3.0.3-win64.zip` 和对应的 `.sha256`。它会校验 ZIP、生成 SHA-256 清单，并通过 GitHub CLI 下载回传附件进行哈希与清单核对。成功后会输出草稿地址、清单地址、包地址和哈希。
+~~~powershell
+$manifestUrl = 'https://github.com/Swimers/FOSD/releases/latest/download/manifest.json'
+$manifest = Invoke-RestMethod -Uri $manifestUrl
+if ($manifest.version -ne $version) { throw "Latest 指向了 $($manifest.version)" }
+$manifest | Format-List version, releaseNotes, packageUrl, sha256
+$download = Join-Path $env:TEMP ("FOSD-verify-" + [guid]::NewGuid() + '.zip')
+Invoke-WebRequest -UseBasicParsing -Uri $manifest.packageUrl -OutFile $download
+if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ine $manifest.sha256) {
+    throw 'Release ZIP SHA-256 不匹配'
+}
+~~~
 
-在输出的 GitHub 草稿页面检查标题、版本、说明和三个附件。确认正确后，在 GitHub 页面点击 **Publish release**。只有准备立即公开发布时，才在脚本命令末尾加 `-Publish`。使用 `-Prerelease` 创建预发布版本。预发布版本不会成为稳定版的 `latest` 更新源。
+再用可写目录中的旧版测试副本执行“立即检查”→“立即更新”。应显示新版号和说明，安装后自动重启；检查应用版本、`config/parameters.ini`、已有模型和本地数据。更新会补齐缺失的两个默认模型，同名已有模型保持原样。
 
-正式发布后，固定清单地址会提供最新正式版本。已发布版本不要替换附件；发现错误时递增版本号并重新发布。
+较旧版本在线升级后，原目录里可能保留旧 DLL，因为更新器只覆盖包中的文件。新启动程序使用 `lib/` 下的依赖；如需无旧文件的安装目录，用新 ZIP 解压到空目录后迁移本机配置和数据。
 
-### 5. 上线前验证
+## 用户如何检查和更新
 
-在干净的测试安装目录安装旧版本，确认应用显示的版本低于新版本。通过上位机启动检查或设置窗口手动检查，确认新版本号和 Release Notes 显示正确；点击更新，等待更新程序下载、校验、覆盖并重新启动应用。检查应用版本号已更新，且本地 `config/parameters.ini` 和 `data` 文件仍在。
+启动时默认显示简洁的检查窗口。找到新版时可“立即更新”或“忽略并启动”；没有新版、检查失败或达到连接超时会进入主界面。左下角 **软件设置 → 更新** 可手动检查、启停启动检查、设置超时（默认 8 秒，可设 1–30 秒）。
 
-发布端还可检查 Release 附件和清单：
+清单地址留空保存会恢复默认。也可填写公开 GitHub Release 的指定标签清单，例如 `https://github.com/Swimers/FOSD/releases/download/V3.5.2/manifest.json`。新版首次运行时会把旧配置中不受支持的地址换成默认源；如果旧版无法通过原地址更新，可先在旧版中改为上述默认地址，或手动安装新版。安装包必须来自清单所在仓库的 Release；下载走 HTTPS 并核对 SHA-256。
 
-```powershell
-gh release view v3.0.3 --repo Swimers/FOSD
-Invoke-WebRequest `
-  -Uri 'https://github.com/Swimers/FOSD/releases/latest/download/manifest.json' `
-  -OutFile "$env:TEMP\fosd-manifest.json"
-Get-Content "$env:TEMP\fosd-manifest.json" -Raw
-```
+需要手动运行时，将发行包的 `Updater` 文件夹复制到安装目录之外，关闭上位机：
 
-首次真实 GitHub Release 的匿名下载及公网客户端更新，需要在 Release 正式发布后验证。仅有本地测试或草稿 Release 不能证明 `releases/latest` 已可供客户端使用。
-
-## 上位机更新设置
-
-主界面左下角的设置按钮打开“软件设置”窗口。进入左侧的“更新”页面可设置以下项目：
-
-| 设置项 | 操作说明 |
-| --- | --- |
-| 清单地址 | 默认是 `https://github.com/Swimers/FOSD/releases/latest/download/manifest.json`。切换到其他更新源时填写完整清单 URL。 |
-| 连接超时 | 默认 8 秒，可设为 1–30 秒。超时后跳过启动检查并进入主界面。 |
-| 启动软件时自动检查更新 | 默认启用。关闭后启动时不显示检查窗口，仍可从本页手动检查。 |
-| 允许可信局域网使用 HTTP 更新源 | 默认关闭。仅在可信局域网测试 HTTP 更新服务时启用。GitHub Releases 使用 HTTPS，无需开启。 |
-
-修改后点击“保存并关闭”以保存设置。点击“取消”会放弃尚未保存的修改。“立即检查”使用当前窗口中的设置检查更新。配置的 HTTP 地址只有在启用 HTTP 选项后才可访问。
-
-## 启动检查与拉起更新
-
-启动检查默认开启。启动程序时会先显示简洁更新窗口并检查清单，找到新版本后显示当前版本、可用版本和发行说明：
-
-- 点击“忽略并启动”会关闭检查窗口并进入主界面，本次更新不会安装。
-- 点击“立即更新”会启动独立 PowerShell 更新进程并退出当前上位机。更新器会重新读取清单，核对预期版本及 SHA-256，等待程序关闭后覆盖程序文件并启动新版本。
-- 当前已是最新版本时显示最新状态。连接超时或检查失败会自动跳过启动检查并进入主界面。
-
-也可以在主界面打开“设置”→“更新”→“立即检查”。发现新版本后点“立即更新”即可拉起相同的更新流程。更新器要求目标安装目录可写。若安装在受 Windows 保护的目录，需使用具有相应写入权限的账户运行程序。
-
-GitHub Release 的下载通过 HTTPS，并校验清单中的 SHA-256。客户端只接受当前 GitHub 仓库 Release 路径和允许的 GitHub 附件重定向。SHA-256 用于确认下载内容与清单一致，不是发布者数字签名。
-
-## 手动运行更新器
-
-发行包中包含 `Updater/UpdateClient.ps1` 和 `Updater/Updater.Core.psm1`。应用内更新会自动把它们复制到应用数据目录并调用。手动执行时，先把发行包内的 `Updater` 文件夹复制到安装目录之外，例如 `C:\FOSD-Updater`，再关闭上位机并运行：
-
-```powershell
+~~~powershell
 Set-ExecutionPolicy -Scope Process Bypass
-
 & 'C:\FOSD-Updater\UpdateClient.ps1' `
   -ManifestUrl 'https://github.com/Swimers/FOSD/releases/latest/download/manifest.json' `
-  -InstallDir 'C:\FOSD' `
-  -Product 'FOSD-Classic-QWidgets' `
-  -Executable 'FOSD-Classic-QWidgets.exe'
-```
+  -InstallDir 'C:\FOSD' -StartAfterUpdate
+~~~
 
-将示例中的 `C:\FOSD` 替换为实际安装目录。安装目录根部必须有 `FOSD-Classic-QWidgets.exe`。仅检查下载并预检包而不安装，可添加 `-CheckOnly`。更新成功后自动启动新版本可添加 `-StartAfterUpdate`。
-
-更新器可用于可信局域网 HTTP 源，但必须明确传入 `-AllowInsecureHttp`，例如：
-
-```powershell
-& 'C:\FOSD-Updater\UpdateClient.ps1' `
-  -ManifestUrl 'http://发布主机IP:8765/manifest.json' `
-  -InstallDir 'C:\FOSD' `
-  -AllowInsecureHttp
-```
-
-HTTP 不加密且没有身份认证，不应用于公网发布。GitHub 更新不需要此参数。
-
-## 局域网发布源
-
-本地或隔离网络仍可使用 `Publish-Update.ps1` 和只读文件服务。先将 ZIP 发布到本机更新仓库，再启动服务：
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-
-.\Updater\Publish-Update.ps1 `
-  -PackagePath '.\Release\实际发行包.zip' `
-  -Version '3.0.3' `
-  -ReleaseNotes '修复已知问题'
-
-.\Updater\Serve-Updates.ps1 -Prefix 'http://+:8765/'
-```
-
-目标客户端的清单地址填写 `http://发布主机IP:8765/manifest.json`，并在设置中启用“允许可信局域网使用 HTTP 更新源”。主机防火墙需要允许 TCP 8765，网络隔离策略也必须允许客户端访问发布主机。该服务只用于可信内网。
-
-## 失败恢复与验证
-
-更新会在安装目录旁创建 `<安装目录>.updater` 状态目录，保留备份和恢复记录。更新意外中断时，先关闭上位机，再运行：
-
-```powershell
-& 'C:\FOSD-Updater\UpdateClient.ps1' `
-  -InstallDir 'C:\FOSD' `
-  -Recover
-```
-
-更新不会覆盖本机 `config/parameters.ini` 和 `data` 内容。更新失败时会尝试自动回滚；若文件仍被占用，关闭相关程序后再执行恢复命令。更新器默认等待目标程序正常关闭。`-ForceStop` 可能丢失未保存数据，仅在确认可以强制退出时使用。
-
-运行完整的本地更新组件回归测试：
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Updater\tests\Run-Tests.ps1
-```
-
-测试在独立临时目录中运行，覆盖发行包筛选与校验、本地 HTTP 下载、预检和覆盖、配置与数据保留、哈希错误、恶意 ZIP 路径、并行锁、自动回滚和中断恢复。真实 GitHub 发布仍需在有仓库权限且能访问 GitHub 的环境完成发布后端到端验证。
+用实际路径替换示例。先预检可使用 `-CheckOnly`（下载和校验，不覆盖程序）。如果更新中断并提示存在未完成事务，执行 `& 'C:\FOSD-Updater\UpdateClient.ps1' -InstallDir 'C:\FOSD' -Recover`；备份和更新记录在安装目录旁的 `FOSD.updater` 中。维护者可用 `.\Updater\tests\Run-Tests.ps1` 离线验证打包、安装及回滚。

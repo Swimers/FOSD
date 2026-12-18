@@ -37,7 +37,6 @@ private:
     QLineEdit *m_manifestUrl = nullptr;
     QSpinBox *m_timeout = nullptr;
     QCheckBox *m_autoCheck = nullptr;
-    QCheckBox *m_allowHttp = nullptr;
 };
 
 } // namespace classic

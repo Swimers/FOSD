@@ -1,4 +1,4 @@
-/Repository/*
-!/Repository/manifest.example.json
+# Ignore any generated files left by pre-GitHub versions in other checkouts.
+/Repository/
 /Output/
 *.log

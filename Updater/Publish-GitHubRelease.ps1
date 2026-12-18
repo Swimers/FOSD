@@ -1,4 +1,4 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Release')]
 param(
     [Parameter(Mandatory = $true)][string]$PackagePath,
     [Parameter(Mandatory = $true)][ValidatePattern('^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$')][string]$Version,
@@ -7,8 +7,9 @@ param(
     [string]$Executable = 'FOSD-Classic-QWidgets.exe',
     [string]$Tag = '',
     [string]$ReleaseNotes = '',
-    [switch]$Publish,
-    [switch]$Prerelease
+    [Parameter(ParameterSetName = 'Release')][switch]$Publish,
+    [Parameter(ParameterSetName = 'Release')][switch]$Prerelease,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Prepare')][string]$PrepareDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,8 +31,10 @@ if ($Executable -match '[/\\]' -or -not $Executable.EndsWith('.exe', [StringComp
     throw 'Executable must be a root-level .exe filename.'
 }
 
-$gh = Get-Command 'gh' -ErrorAction SilentlyContinue
-if (-not $gh) { throw 'GitHub CLI (gh) is required. Install it and run gh auth login first.' }
+if (-not $PrepareDirectory) {
+    $gh = Get-Command 'gh' -ErrorAction SilentlyContinue
+    if (-not $gh) { throw 'GitHub CLI (gh) is required. Install it and run gh auth login first.' }
+}
 $package = (Get-Item -LiteralPath $PackagePath -ErrorAction Stop).FullName
 Assert-PlainPath $package
 if ((Get-Item -LiteralPath $package).Length -gt 1GB) { throw 'Package exceeds 1 GiB download limit.' }
@@ -43,22 +46,22 @@ $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('FOSD-GitHub-release-' + [guid
 New-Item -ItemType Directory -Path $tempRoot | Out-Null
 Assert-PlainPath $tempRoot
 try {
-    $null = Expand-UpdateArchive $package (Join-Path $tempRoot 'verify') $Executable
+    $payload = Expand-UpdateArchive $package (Join-Path $tempRoot 'verify') $Executable
+    $buildInfoPath = Join-Path $payload 'BUILD-INFO.json'
+    if (-not (Test-Path -LiteralPath $buildInfoPath -PathType Leaf)) {
+        throw 'BUILD-INFO.json is missing; rebuild the ZIP using Pack-Release.ps1.'
+    }
+    $buildInfo = Get-Content -LiteralPath $buildInfoPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($buildInfo.schemaVersion -ne 1 -or $buildInfo.version -cne $Version -or
+        $buildInfo.product -cne $Product -or $buildInfo.executable -cne $Executable -or
+        $buildInfo.platform -cne 'win64') {
+        throw 'The package metadata does not match the requested release version, product, platform, or executable.'
+    }
     $stagedPackage = Join-Path $tempRoot $assetName
     Copy-Item -LiteralPath $package -Destination $stagedPackage -ErrorAction Stop
     $hash = (Get-FileHash -LiteralPath $stagedPackage -Algorithm SHA256).Hash.ToLowerInvariant()
     $checksumPath = $stagedPackage + '.sha256'
     [IO.File]::WriteAllText($checksumPath, "$hash  $assetName`n", [Text.UTF8Encoding]::new($false))
-
-    $tagRef = & $gh.Source api "repos/$GitHubRepository/git/ref/tags/$tag" 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        throw "GitHub tag '$tag' does not exist. Create and push the version tag before publishing its release."
-    }
-    $null = $tagRef
-    $existingRelease = & $gh.Source release view $tag --repo $GitHubRepository --json tagName 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        throw "Release '$tag' already exists. Releases and their assets are immutable; publish a new version instead."
-    }
 
     $manifest = [ordered]@{
         schemaVersion = 1
@@ -76,8 +79,28 @@ try {
 
     $notesPath = Join-Path $tempRoot 'release-notes.md'
     [IO.File]::WriteAllText($notesPath, $ReleaseNotes.Trim(), [Text.UTF8Encoding]::new($false))
+    if ($PrepareDirectory) {
+        $destination = [IO.Path]::GetFullPath($PrepareDirectory)
+        Assert-PlainPath $destination
+        if (Test-Path -LiteralPath $destination) { throw "Choose a new preparation directory: $destination" }
+        New-Item -ItemType Directory -Path $destination | Out-Null
+        Copy-Item -LiteralPath @($manifestPath, $stagedPackage, $checksumPath, $notesPath) -Destination $destination
+        [pscustomobject]@{
+            Tag = $tag
+            Directory = $destination
+            SHA256 = $hash
+            Assets = @('manifest.json', $assetName, "$assetName.sha256")
+        }
+        return
+    }
+
+    $existingRelease = & $gh.Source release view $tag --repo $GitHubRepository --json tagName 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        throw "Release '$tag' already exists. Releases and their assets are immutable; publish a new version instead."
+    }
     $arguments = @('release', 'create', $tag, $manifestPath, $stagedPackage, $checksumPath,
-                   '--repo', $GitHubRepository, '--title', "$Product $Version", '--notes-file', $notesPath)
+                   '--repo', $GitHubRepository, '--title', "$Product $Version", '--notes-file', $notesPath,
+                   '--verify-tag')
     if (-not $Publish) { $arguments += '--draft' }
     if ($Prerelease) { $arguments += '--prerelease' }
     & $gh.Source @arguments
@@ -108,7 +131,11 @@ try {
     }
     $remoteManifest = Get-Content -LiteralPath $downloadedManifest -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($remoteManifest.product -cne $Product -or $remoteManifest.version -cne $Version -or
-        $remoteManifest.packageUrl -cne $manifest.packageUrl -or $remoteManifest.sha256 -ine $hash) {
+        $remoteManifest.packageUrl -cne $manifest.packageUrl -or $remoteManifest.sha256 -ine $hash -or
+        $remoteManifest.executable -cne $Executable -or $remoteManifest.schemaVersion -ne 1 -or
+        ($remoteManifest.PSObject.Properties['releaseNotes'] -and
+         $remoteManifest.releaseNotes -cne $ReleaseNotes.Trim()) -or
+        ($ReleaseNotes.Trim() -and -not $remoteManifest.PSObject.Properties['releaseNotes'])) {
         throw 'Uploaded manifest does not match the release package.'
     }
     if ((Get-Content -LiteralPath $downloadedChecksum -Raw -Encoding UTF8).Trim() -cne "$hash  $assetName") {

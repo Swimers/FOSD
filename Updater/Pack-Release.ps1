@@ -5,6 +5,7 @@ param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\Release'),
     [string]$Product = 'FOSD-Classic-QWidgets',
     [string]$Executable = 'FOSD-Classic-QWidgets.exe',
+    [string]$ModelSourceDir = (Join-Path $PSScriptRoot '..\data\Model'),
     [string]$Label = ''
 )
 
@@ -55,15 +56,31 @@ $verifyDir = Join-Path $work 'verify'
 $tempArchive = Join-Path $output ('.' + $archiveName + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
 $tempChecksum = $checksumPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
 
+# Keep Qt's plugin categories intact; ordinary DLLs belong on the loader's
+# library search path even if an extra build step emitted them elsewhere.
+function Get-ReleasePath([string]$Relative, [IO.FileInfo]$File) {
+    $top = $Relative.Split('/')[0]
+    if ($top -ieq 'lib') { return $Relative }
+    if ($top -in @('bearer', 'iconengines', 'imageformats', 'platforms', 'platformthemes',
+                   'printsupport', 'sqldrivers', 'styles', 'tls')) {
+        return "lib/plugins/$Relative"
+    }
+    if ($top -in @('plugins', 'translations')) { return "lib/$Relative" }
+    if ($File.Extension -ieq '.dll') { return "lib/$($File.Name)" }
+    return $Relative
+}
+
 try {
     New-Item -ItemType Directory -Path $payload | Out-Null
     $sourceFiles = @(Get-ChildItem -LiteralPath $source -File -Recurse -Force | Sort-Object FullName)
     $included = [Collections.Generic.List[object]]::new()
+    $destinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $excludedCount = 0
     $requiredFiles = @(
-        'Qt5Core.dll', 'Qt5Gui.dll', 'Qt5Widgets.dll', 'Qt5Network.dll',
-        'Qt5SerialPort.dll', 'Qt5Sql.dll', 'platforms/qwindows.dll',
-        'sqldrivers/qsqlite.dll', 'vtkCommonCore-8.2.dll', "config/core-defaults.ini"
+        'lib/FOSD-Classic-Application.dll', 'lib/Qt5Core.dll', 'lib/Qt5Gui.dll',
+        'lib/Qt5Widgets.dll', 'lib/Qt5Network.dll', 'lib/Qt5SerialPort.dll', 'lib/Qt5Sql.dll',
+        'lib/plugins/platforms/qwindows.dll', 'lib/plugins/sqldrivers/qsqlite.dll',
+        'lib/vtkCommonCore-8.2.dll', 'qt.conf', 'config/core-defaults.ini'
     )
 
     foreach ($file in $sourceFiles) {
@@ -96,6 +113,10 @@ try {
         )) { $include = $false }
 
         if (-not $include) { $excludedCount++; continue }
+        $relative = Get-ReleasePath $relative $file
+        if (-not $destinations.Add($relative)) {
+            throw "Multiple deployment files map to '$relative'. Rebuild in a clean deployment directory."
+        }
         $target = Join-SafePath $payload $relative
         New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
         Copy-Item -LiteralPath $file.FullName -Destination $target -ErrorAction Stop
@@ -116,8 +137,19 @@ try {
 
     foreach ($required in $requiredFiles) {
         if (-not (Test-Path -LiteralPath (Join-SafePath $payload $required) -PathType Leaf)) {
-            throw "Deployment is incomplete; required runtime file is missing: $required"
+            throw "Deployment is incomplete; required runtime file is missing: $required. Build FOSD-Classic-QWidgets in Release and use deploy/Release."
         }
+    }
+    foreach ($modelPath in Get-BundledModelPaths) {
+        $modelName = Split-Path -Leaf $modelPath
+        $modelSource = Join-SafePath $ModelSourceDir $modelName
+        if (-not (Test-Path -LiteralPath $modelSource -PathType Leaf)) {
+            throw "Required default model is missing: $modelSource"
+        }
+        $modelTarget = Join-SafePath $payload $modelPath
+        New-Item -ItemType Directory -Path (Split-Path -Parent $modelTarget) -Force | Out-Null
+        Copy-Item -LiteralPath $modelSource -Destination $modelTarget -ErrorAction Stop
+        $included.Add([pscustomobject]@{ Source = $modelTarget; Relative = $modelPath })
     }
     if ($included.Count -gt 20000) { throw 'Deployment has too many files (maximum 20,000).' }
     [long]$uncompressedBytes = 0

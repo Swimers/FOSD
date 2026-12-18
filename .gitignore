@@ -29,10 +29,14 @@ lib/VTK/VTK-Linux-debug/include/vtk-9.5/
 # 忽略上述工具可能生成的散落配置文件
 .mcp.json
 
-# Private device/model data: retain only the audited QSS resources.
+# Private device/model data: retain QSS and the two bundled default models.
 /[Dd][Aa][Tt][Aa]/*
 !/[Dd][Aa][Tt][Aa]/[Qq][Ss][Ss]/
 !/[Dd][Aa][Tt][Aa]/[Qq][Ss][Ss]/**
+!/[Dd][Aa][Tt][Aa]/[Mm]odel/
+/[Dd][Aa][Tt][Aa]/[Mm]odel/**
+!/[Dd][Aa][Tt][Aa]/[Mm]odel/LeftWing2_new.stl
+!/[Dd][Aa][Tt][Aa]/[Mm]odel/imu_flat_reference_800x400mm.stl
 
 # Historical generated copies and unaudited application packages.
 /[Bb][Uu][Ii][Ll][Dd]/

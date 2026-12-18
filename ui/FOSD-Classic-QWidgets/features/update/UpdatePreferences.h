@@ -14,7 +14,6 @@ struct UpdatePreferences {
     QString manifestUrl = defaultUpdateManifestUrl();
     int timeoutSeconds = 8;
     bool checkOnStartup = true;
-    bool allowInsecureHttp = false;
 };
 
 UpdatePreferences loadUpdatePreferences();

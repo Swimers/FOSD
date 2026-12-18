@@ -1,8 +1,0 @@
-{
-  "schemaVersion": 1,
-  "product": "FOSD-Classic-QWidgets",
-  "version": "3.0.1",
-  "packageUrl": "packages/FOSD-Classic-QWidgets-3.0.1-win64.zip",
-  "sha256": "REPLACE_WITH_64_HEX_SHA256_CHARACTERS",
-  "executable": "FOSD-Classic-QWidgets.exe"
-}
