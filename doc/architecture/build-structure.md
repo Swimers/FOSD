@@ -56,20 +56,20 @@ FOSD-ReArc/
 
 | 目标 | 类型 | 定义位置 | 说明 |
 | --- | --- | --- | --- |
-| `fosd_communication` | 静态库 | [src/communication/CMakeLists.txt](../src/communication/CMakeLists.txt) | 通信模块，封装 TCP / UDP / 串口 |
-| `fosd_core` | 静态库 | [src/core/CMakeLists.txt](../src/core/CMakeLists.txt) | 共享数据类型和只读快照仓库 |
-| `fosd_protocol` | 静态库 | [src/protocol/CMakeLists.txt](../src/protocol/CMakeLists.txt) | 协议解析、数据发布和通知 |
+| `fosd_communication` | 静态库 | [src/communication/CMakeLists.txt](../../src/communication/CMakeLists.txt) | 通信模块，封装 TCP / UDP / 串口 |
+| `fosd_core` | 静态库 | [src/core/CMakeLists.txt](../../src/core/CMakeLists.txt) | 共享数据类型和只读快照仓库 |
+| `fosd_protocol` | 静态库 | [src/protocol/CMakeLists.txt](../../src/protocol/CMakeLists.txt) | 协议解析、数据发布和通知 |
 | `fosd_storage` | 静态库 | `src/storage/CMakeLists.txt` | CSV/SQLite 写入，PUBLIC 链接 fosd_core、Qt5::Core、Qt5::Sql |
 | `fosd_calculation` | 静态库 | `src/calculation/CMakeLists.txt` | 解算及存储线程管理，PUBLIC 链接 fosd_core、fosd_storage、Qt5::Core |
 | `test_storage` | 可执行程序 | `test/CMakeLists.txt` | 两种格式、数据筛选、事务、线程托管及解算到存储测试 |
 | `test_end_to_end` | 可执行程序 | `test/CMakeLists.txt` | 真实 UDP/TCP 分片收包到 CSV/SQLite 的全链路测试 |
-| `FOSD` | 可执行程序 (WIN32) | [apps/FOSD-Win/CMakeLists.txt](../apps/FOSD-Win/CMakeLists.txt) | Windows 桌面应用 |
-| `fosd_assistant_presenter` | 静态库（可选） | [ui/communication-assistant-QML/CMakeLists.txt](../ui/communication-assistant-QML/CMakeLists.txt) | QML 通信助手的 MVP Presenter |
-| `communication-assistant-QML` | 可执行程序（可选） | [apps/communication-assistant-QML/CMakeLists.txt](../apps/communication-assistant-QML/CMakeLists.txt) | 三合一原始通信助手，独立构建与部署见 [说明](communication-assistant-QML.md) |
-| `CommunicationAssistantWidgets` | 可执行程序（可选） | [apps/CommunicationAssistantWidgets/CMakeLists.txt](../apps/CommunicationAssistantWidgets/CMakeLists.txt) | 复用 Presenter 的 QWidgets 前端，见 [说明](communication-assistant-widgets.md) |
-| `test_communication` | 可执行程序 (控制台) | [test/CMakeLists.txt](../test/CMakeLists.txt) | `communication` 模块单元测试，注册到 CTest |
-| `test_packet_decoders` | 可执行程序 (控制台) | [test/CMakeLists.txt](../test/CMakeLists.txt) | 拆帧规则与错误信号测试 |
-| `test_protocol` | 可执行程序 (控制台) | [test/CMakeLists.txt](../test/CMakeLists.txt) | 协议解析、并发读取与真实通信全链路测试 |
+| `FOSD` | 可执行程序 (WIN32) | [apps/FOSD-Win/CMakeLists.txt](../../apps/FOSD-Win/CMakeLists.txt) | Windows 桌面应用 |
+| `fosd_assistant_presenter` | 静态库（可选） | [ui/communication-assistant-QML/CMakeLists.txt](../../ui/communication-assistant-QML/CMakeLists.txt) | QML 通信助手的 MVP Presenter |
+| `communication-assistant-QML` | 可执行程序（可选） | [apps/communication-assistant-QML/CMakeLists.txt](../../apps/communication-assistant-QML/CMakeLists.txt) | 三合一原始通信助手，独立构建与部署见 [说明](communication-assistant-QML.md) |
+| `CommunicationAssistantWidgets` | 可执行程序（可选） | [apps/CommunicationAssistantWidgets/CMakeLists.txt](../../apps/CommunicationAssistantWidgets/CMakeLists.txt) | 复用 Presenter 的 QWidgets 前端，见 [说明](communication-assistant-widgets.md) |
+| `test_communication` | 可执行程序 (控制台) | [test/CMakeLists.txt](../../test/CMakeLists.txt) | `communication` 模块单元测试，注册到 CTest |
+| `test_packet_decoders` | 可执行程序 (控制台) | [test/CMakeLists.txt](../../test/CMakeLists.txt) | 拆帧规则与错误信号测试 |
+| `test_protocol` | 可执行程序 (控制台) | [test/CMakeLists.txt](../../test/CMakeLists.txt) | 协议解析、并发读取与真实通信全链路测试 |
 
 ---
 
@@ -100,7 +100,7 @@ FOSD-ReArc/
 要点：
 
 - **模块以静态库形式提供**，链接名为 `fosd_communication`、`fosd_core`、`fosd_protocol`，公共头文件根目录统一为 `src/`。
-- Qt 依赖声明为 `PUBLIC`，因为 [ITransportTypes.h](../src/communication/ITransportTypes.h) 在公共接口上直接使用了 `QSerialPort`、`QHostAddress`、`QString` 等 Qt 类型——使用方无需重复声明这些依赖。
+- Qt 依赖声明为 `PUBLIC`，因为 [ITransportTypes.h](../../src/communication/ITransportTypes.h) 在公共接口上直接使用了 `QSerialPort`、`QHostAddress`、`QString` 等 Qt 类型——使用方无需重复声明这些依赖。
 - protocol 的公共接口包含通信来源及 core 数据类型，因此这两个模块依赖也声明为 `PUBLIC`。core 不链接 protocol 或 communication。
 - 应用与测试都**不需要**直接写 Qt 的 `target_link_libraries` 来获取通信能力，只需链接 `fosd_communication` 即可（`FOSD` 额外需要 `Qt5::Widgets`，测试额外需要 `Qt5::Test`）。
 
@@ -133,14 +133,14 @@ target_include_directories(fosd_communication
 
 | 文件 | 职责 |
 | --- | --- |
-| [CMakeLists.txt](../CMakeLists.txt) | `project()`、C++ 标准、AUTOMOC/UIC/RCC、输出目录、`find_package(Qt5)`、`include(Windows)`，最后按顺序 `add_subdirectory(src)` → `apps/FOSD-Win` → `test` |
-| [cmake/Windows.cmake](../cmake/Windows.cmake) | MSVC 专属编译选项（`/utf-8`、`/MP`），用 `if(NOT MSVC) return()` 保护，非 Windows 工具链自动跳过 |
-| [src/CMakeLists.txt](../src/CMakeLists.txt) | 聚合 communication、core、protocol 模块 |
-| [src/communication/CMakeLists.txt](../src/communication/CMakeLists.txt) | 声明 `fosd_communication`、公共包含路径、Qt 依赖 |
-| [src/core/CMakeLists.txt](../src/core/CMakeLists.txt) | 声明 `fosd_core` 和 Qt Core 依赖 |
-| [src/protocol/CMakeLists.txt](../src/protocol/CMakeLists.txt) | 声明 `fosd_protocol`，PUBLIC 链接 core 与 communication |
-| [apps/FOSD-Win/CMakeLists.txt](../apps/FOSD-Win/CMakeLists.txt) | 声明 `FOSD` 并链接 communication、protocol 与 Widgets |
-| [test/CMakeLists.txt](../test/CMakeLists.txt) | 提供 `fosd_add_test()` 封装，声明测试目标并注册到 CTest |
+| [CMakeLists.txt](../../CMakeLists.txt) | `project()`、C++ 标准、AUTOMOC/UIC/RCC、输出目录、`find_package(Qt5)`、`include(Windows)`，最后按顺序 `add_subdirectory(src)` → `apps/FOSD-Win` → `test` |
+| [cmake/Windows.cmake](../../cmake/Windows.cmake) | MSVC 专属编译选项（`/utf-8`、`/MP`），用 `if(NOT MSVC) return()` 保护，非 Windows 工具链自动跳过 |
+| [src/CMakeLists.txt](../../src/CMakeLists.txt) | 聚合 communication、core、protocol 模块 |
+| [src/communication/CMakeLists.txt](../../src/communication/CMakeLists.txt) | 声明 `fosd_communication`、公共包含路径、Qt 依赖 |
+| [src/core/CMakeLists.txt](../../src/core/CMakeLists.txt) | 声明 `fosd_core` 和 Qt Core 依赖 |
+| [src/protocol/CMakeLists.txt](../../src/protocol/CMakeLists.txt) | 声明 `fosd_protocol`，PUBLIC 链接 core 与 communication |
+| [apps/FOSD-Win/CMakeLists.txt](../../apps/FOSD-Win/CMakeLists.txt) | 声明 `FOSD` 并链接 communication、protocol 与 Widgets |
+| [test/CMakeLists.txt](../../test/CMakeLists.txt) | 提供 `fosd_add_test()` 封装，声明测试目标并注册到 CTest |
 
 ---
 
@@ -200,7 +200,7 @@ cmake --build --preset windows-debug    # 构建（或 windows-release）
 ctest --preset windows-debug            # 测试
 ```
 
-预设定义见 [CMakePresets.json](../CMakePresets.json)：
+预设定义见 [CMakePresets.json](../../CMakePresets.json)：
 
 - configure：`windows-msvc2017` —— VS 2017 x64，`binaryDir` 为 `${sourceDir}/build`
 - build：`windows-debug`、`windows-release`
@@ -257,13 +257,13 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
         PRIVATE fosd_communication)   # 按需声明模块间依赖
     ```
 
-2. 在 [src/CMakeLists.txt](../src/CMakeLists.txt) 中加一行 `add_subdirectory(<module>)`。
+2. 在 [src/CMakeLists.txt](../../src/CMakeLists.txt) 中加一行 `add_subdirectory(<module>)`。
 
 > 注意：**只链接真实存在的目标**。模块间依赖用 `PRIVATE`（实现细节）还是 `PUBLIC`（公共头文件里出现）取决于该依赖是否暴露在接口上。
 
 ### 新增一个测试
 
-在 [test/CMakeLists.txt](../test/CMakeLists.txt) 末尾追加：
+在 [test/CMakeLists.txt](../../test/CMakeLists.txt) 末尾追加：
 
 ```cmake
 fosd_add_test(test_<name> <name>_tests.cpp)
@@ -274,7 +274,7 @@ target_link_libraries(test_<name> PRIVATE fosd_<module>)
 
 ### 新增一个平台
 
-参照 [cmake/Windows.cmake](../cmake/Windows.cmake) 的做法新建 `cmake/<Platform>.cmake`，全部内容用条件判断保护，再从顶层 include 进来。（`apps/FOSD-RK3588/` 预留了该方向的空目录。）
+参照 [cmake/Windows.cmake](../../cmake/Windows.cmake) 的做法新建 `cmake/<Platform>.cmake`，全部内容用条件判断保护，再从顶层 include 进来。（`apps/FOSD-RK3588/` 预留了该方向的空目录。）
 
 ---
 

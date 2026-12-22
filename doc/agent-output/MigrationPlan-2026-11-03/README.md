@@ -48,7 +48,7 @@
 
 ### W1：16 通道协议与 TCP 通信（P0）
 
-修改 [JCSWavelengthParser.cpp](../../src/protocol/JCSWavelengthParser.cpp)、[PacketDecoders.cpp](../../src/communication/PacketDecoders.cpp) 及对应头文件、测试和发送样例。以旧 `pocketsconfig.h` 与 `analyzepackets::processMain()` 的真实布局为标准：
+修改 [JCSWavelengthParser.cpp](../../../src/protocol/JCSWavelengthParser.cpp)、[PacketDecoders.cpp](../../../src/communication/PacketDecoders.cpp) 及对应头文件、测试和发送样例。以旧 `pocketsconfig.h` 与 `analyzepackets::processMain()` 的真实布局为标准：
 
 | 字节偏移 | 含义 |
 | --- | --- |
@@ -62,7 +62,7 @@
 
 移除 7 通道回退、相关样例和“格式尚待确认”的旧说明。协议布局常量集中定义，Decoder 和 Parser 共享，避免再次出现前层拒收、后层可解析的矛盾。
 
-TCP 复用现有 [Tcp.cpp](../../src/communication/Tcp.cpp) 的双角色接口，两种角色共享同一套字节流拆包器与协议解析器，不复制 ClientParser/ServerParser。补齐连接关闭/替换时拆包缓存清理，禁止上一连接半帧串入下一连接。当前单客户端策略沿用新版；不增加多客户端广播或设备控制协议。
+TCP 复用现有 [Tcp.cpp](../../../src/communication/Tcp.cpp) 的双角色接口，两种角色共享同一套字节流拆包器与协议解析器，不复制 ClientParser/ServerParser。补齐连接关闭/替换时拆包缓存清理，禁止上一连接半帧串入下一连接。当前单客户端策略沿用新版；不增加多客户端广播或设备控制协议。
 
 Classic 通信页提供角色选择、Client 目标地址/端口、Server 本地地址/端口、打开/关闭或监听/停止、收发区、清空和状态/错误显示。TCP 仅作通用通信助手；收到有效支持协议帧可进入既有数据链，不要求解调仪专用握手。原始文本/字节可以收发，未识别内容不能显示为成功解包；保持手动发送现有字节语义，不隐式补 CRLF。
 
@@ -70,7 +70,7 @@ Classic 通信页提供角色选择、Client 目标地址/端口、Server 本地
 
 ### W2：均值置零与统一 JSON 配置（A03 P0，A05 P1）
 
-优先接入 A03 必需的 JSON 读写接口，再完成统一业务配置覆盖；不让 P0 基线功能先使用临时文本格式，后续再重写。撰写时工作区已存在 [IConfigStore.h](../../src/config/IConfigStore.h)、[JsonConfigStore.h](../../src/config/JsonConfigStore.h) 及其实现，提供统一读写、分区、锁与原子写入，见[现有配置模块说明](../Architectural/config-integration.md)。后续应复用 `fosd_config`，核验其测试并补 Classic Runtime 的业务接线，不重复新增文件读写层。当前模块没有主动接入业务配置，不能据此认为 A03/A05 的业务闭环已完成。
+优先接入 A03 必需的 JSON 读写接口，再完成统一业务配置覆盖；不让 P0 基线功能先使用临时文本格式，后续再重写。撰写时工作区已存在 [IConfigStore.h](../../../src/config/IConfigStore.h)、[JsonConfigStore.h](../../../src/config/JsonConfigStore.h) 及其实现，提供统一读写、分区、锁与原子写入，见[现有配置模块说明](../../architecture/config-integration.md)。后续应复用 `fosd_config`，核验其测试并补 Classic Runtime 的业务接线，不重复新增文件读写层。当前模块没有主动接入业务配置，不能据此认为 A03/A05 的业务闭环已完成。
 
 建议在应用配置适配层补 `ConfigurationTypes` 定义结构与 schemaVersion、`ConfigurationCodec` 负责 JSON 转换与业务字段校验；文件操作继续委托已有 `IConfigStore/JsonConfigStore`。统一返回业务错误及有效配置，不向前端暴露底层可变对象。现有局部读写接口可继续保留，应用一组有关联的基线/标定参数时须先验证完整对象再提交，不靠隐式合并残缺字段覆盖当前有效状态。
 
@@ -147,7 +147,7 @@ Classic 通信页提供角色选择、Client 目标地址/端口、Server 本地
 
 还需同步清理原审计之外发现的同类死入口，但不得借此删除已经工作的新功能或扩大实施范围。通用 FeatureBackend 的“未知/不支持请求”错误通道可以保留；产品已删除功能不应继续出现在可用能力列表中。
 
-需要特别处理 [UiTypes.h](../../ui/FOSD-Classic-QWidgets/common/UiTypes.h)、[ViewFactory.cpp](../../ui/FOSD-Classic-QWidgets/common/ViewFactory.cpp)、[WorkbenchPresenter.cpp](../../ui/FOSD-Classic-QWidgets/application/WorkbenchPresenter.cpp)、[WorkbenchView.cpp](../../ui/FOSD-Classic-QWidgets/application/WorkbenchView.cpp) 和 [WorkbenchBackend.cpp](../../ui/FOSD-Classic-QWidgets/application/WorkbenchBackend.cpp)：目前按 `Main..Account` 连续枚举创建面板/Presenter，删除末尾账户枚举后必须改成明确的保留面板/feature 注册表，不能留下循环边界和空面板解引用。硬件表的 feature 映射、工厂和注册必须同步调整。
+需要特别处理 [UiTypes.h](../../../ui/FOSD-Classic-QWidgets/common/UiTypes.h)、[ViewFactory.cpp](../../../ui/FOSD-Classic-QWidgets/common/ViewFactory.cpp)、[WorkbenchPresenter.cpp](../../../ui/FOSD-Classic-QWidgets/application/WorkbenchPresenter.cpp)、[WorkbenchView.cpp](../../../ui/FOSD-Classic-QWidgets/application/WorkbenchView.cpp) 和 [WorkbenchBackend.cpp](../../../ui/FOSD-Classic-QWidgets/application/WorkbenchBackend.cpp)：目前按 `Main..Account` 连续枚举创建面板/Presenter，删除末尾账户枚举后必须改成明确的保留面板/feature 注册表，不能留下循环边界和空面板解引用。硬件表的 feature 映射、工厂和注册必须同步调整。
 
 共享 UI 代码也被 FOSD-Win 引用，公共类型/签名清理时不得顺带改动 FOSD-Win 业务；尽量保持其当前引用可编译。若确有编译依赖冲突，应在共享契约处解决或缩小 Classic 专属清理范围，不以此启动 FOSD-Win 的功能开发。旧项目目录仅作参考，不在本轮删除或改写。
 

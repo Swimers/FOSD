@@ -7,7 +7,7 @@ FOSD（Fiber Optic Sensing Demodulator）的三维变形场支持 **FBG · IFE**
 
 许可证：[GNU GPL v3 或更新版本（GPL-3.0-or-later）](LICENSE)。
 
-源码与真实工程数据分开管理：仓库中的 `data` 仅保留 QSS 样式与许可证，模型、点阵、标定和采集数据由使用者在本地提供。详细边界见 [私有数据说明](doc/Architectural/private-data-boundary.md)。
+源码与真实工程数据分开管理：仓库中的 `data` 仅保留 QSS 样式与许可证，模型、点阵、标定和采集数据由使用者在本地提供。详细边界见 [私有数据说明](doc/architecture/private-data-boundary.md)。
 
 ## 功能与应用入口
 
@@ -138,7 +138,7 @@ ctest --test-dir build/fosd-widgets -C Release --output-on-failure
 
 在 CMake Tools 中选择 `fosd-local` 和 `fosd-local-debug`，配置后将调试目标设为 `FOSD-Classic-QWidgets`。本机依赖路径与默认预设一致时，也可直接选择 `fosd-widgets` 和 `fosd-widgets-debug`。将 `C_Cpp.default.configurationProvider` 设为 `ms-vscode.cmake-tools`，由 CMake Tools 提供头文件路径和编译定义。
 
-切换编译器或 Qt / VTK 套件后，使用独立构建目录重新配置。更多预设及编辑器诊断见 [构建说明](doc/build-presets.md)。
+切换编译器或 Qt / VTK 套件后，使用独立构建目录重新配置。更多预设及编辑器诊断见 [构建说明](doc/user-guides/build-presets.md)。
 
 ## 无设备验证与基本流程
 
@@ -167,9 +167,9 @@ cmake --build --preset fosd-widgets-release --target MPWavelengthSimulator
 
 STL 顶点坐标按毫米解释，并与 IMU 安装坐标系对齐。当前重构域为 **X 50–850 mm、Y 110–510 mm**，网格顶点须全部位于该范围内。例如，初始状态为平整薄膜时，可使用这一范围内 **800 × 400 mm、Z = 0** 的平面网格。八个测点按 4×2 排列，两行的 Y 为 210、410 mm，每行的 X 为 150、350、550、750 mm。
 
-换装传感器后，在 **IMU 采集 → IMU 安装顺序标定** 中，按 X、Y 坐标为每个安装位置选择实际的 Modbus 地址（`0x50`–`0x57`），每个地址使用一次。点击 **保存并应用** 后，重构会立即使用新映射，并写入本地 `config/parameters.ini` 的 `[calculation.imu]` 节。**恢复默认顺序** 会填回按地址递增的排列，仍需点击 **保存并应用**。相对位移和直接曲面共用映射，换序后请重新采集相对位移参考帧。 [安装顺序配置示例](doc/Architectural/calculation-integration.md#imu-安装顺序标定)
+换装传感器后，在 **IMU 采集 → IMU 安装顺序标定** 中，按 X、Y 坐标为每个安装位置选择实际的 Modbus 地址（`0x50`–`0x57`），每个地址使用一次。点击 **保存并应用** 后，重构会立即使用新映射，并写入本地 `config/parameters.ini` 的 `[calculation.imu]` 节。**恢复默认顺序** 会填回按地址递增的排列，仍需点击 **保存并应用**。相对位移和直接曲面共用映射，换序后请重新采集相对位移参考帧。 [安装顺序配置示例](doc/architecture/calculation-integration.md#imu-安装顺序标定)
 
-B 样条由四元数估计测点法向，在固定的 X/Y 网格上拟合高度场，并将当前曲面与参考曲面的高度差 `Δz = z_t − z_0` 叠加到 STL 原高度。输出为模型坐标系的相对 Z 位移。 [C++ 求解器](src/calculation/imu/ImuBSplineIFE.cpp) · [MATLAB 参考实现](doc/IMU/reconstruct_bspline_paper_from_normals.m)
+B 样条由四元数估计测点法向，在固定的 X/Y 网格上拟合高度场，并将当前曲面与参考曲面的高度差 `Δz = z_t − z_0` 叠加到 STL 原高度。输出为模型坐标系的相对 Z 位移。 [C++ 求解器](src/calculation/imu/ImuBSplineIFE.cpp) · [MATLAB 参考实现](doc/references/IMU/IMU/reconstruct_bspline_paper_from_normals.m)
 
 ## 配置与本地数据
 
@@ -181,7 +181,7 @@ B 样条由四元数估计测点法向，在固定的 X/Y 网格上拟合高度�
 输出应变[j] = 标定应变[channelIndices[j]] × calibrationFactors[j] + calibrationOffsets[j]
 ```
 
-偏置数组默认为空，等价于全部为零；显式提供时须与映射等长，且全部为有限数值。设备连接、标定与存储仍需显式启用。接口、校验和配置恢复行为见 [核心参数](doc/Architectural/core-parameters.md) 与 [解算说明](doc/Architectural/calculation-integration.md)。
+偏置数组默认为空，等价于全部为零；显式提供时须与映射等长，且全部为有限数值。设备连接、标定与存储仍需显式启用。接口、校验和配置恢复行为见 [核心参数](doc/architecture/core-parameters.md) 与 [解算说明](doc/architecture/calculation-integration.md)。
 
 真实模型、点阵、标定与采集数据不随源码分发。`data` 下除 `QSS` 外的内容，以及历史构建副本和 FOSD 主程序 ZIP，均由忽略规则隔离。缺少工程模型不会阻止源码构建，运行时请自行导入有权使用的数据。提交前检查：
 
@@ -191,7 +191,7 @@ python tools/check-public-data.py --history
 git ls-files data
 ```
 
-最后一项应只列出 QSS 资源。忽略规则和路径扫描不能替代保密审查，禁止将真实数据强制加入 Git；重新发布二进制前也应检查其资源与配置内容。历史数据已清理并重写提交 ID，协作者应重新克隆，避免将旧历史合并或推送回来。完整范围及服务器缓存处理事项见 [公开源码与私有数据边界](doc/Architectural/private-data-boundary.md)。
+最后一项应只列出 QSS 资源。忽略规则和路径扫描不能替代保密审查，禁止将真实数据强制加入 Git；重新发布二进制前也应检查其资源与配置内容。历史数据已清理并重写提交 ID，协作者应重新克隆，避免将旧历史合并或推送回来。完整范围及服务器缓存处理事项见 [公开源码与私有数据边界](doc/architecture/private-data-boundary.md)。
 
 ## 目录与开发文档
 
@@ -230,11 +230,11 @@ FOSD_Project/
 | [开发文档入口](doc/README.md) | 各模块与历史记录索引 |
 | [独立更新组件](Updater/README.md) | 远端发布、拉取、校验、替换、回滚及验证 |
 | [Classic 界面](ui/FOSD-Classic-QWidgets/README.md) | 当前目录、MVP 分工和装配 |
-| [三层 MVP 连接指南](doc/Architectural/classic-mvp-ui-backend-connection.md) | View / Presenter / Model 的接口与状态传递 |
-| [协议与共享数据](doc/Architectural/protocol-integration.md) | 通信、解析及只读数据交换 |
-| [存储对接](doc/Architectural/storage-integration.md) | 线程托管、数据类型及写入扩展 |
-| [关键点与拾取](doc/Architectural/keypoint-picking-integration.md) | 三类点集合、标记与交互 |
-| [场景与相机](doc/Architectural/scene-environment-integration.md) | 网格、坐标轴、背景和相机 |
+| [三层 MVP 连接指南](doc/architecture/classic-mvp-ui-backend-connection.md) | View / Presenter / Model 的接口与状态传递 |
+| [协议与共享数据](doc/architecture/protocol-integration.md) | 通信、解析及只读数据交换 |
+| [存储对接](doc/architecture/storage-integration.md) | 线程托管、数据类型及写入扩展 |
+| [关键点与拾取](doc/architecture/keypoint-picking-integration.md) | 三类点集合、标记与交互 |
+| [场景与相机](doc/architecture/scene-environment-integration.md) | 网格、坐标轴、背景和相机 |
 
 ## 参与开发
 
@@ -248,7 +248,7 @@ FOSD_Project/
 
 该许可证允许使用、学习、修改、分发及商业使用。再分发受 GPL 约束的软件及其修改版本时，应遵守对应源码提供、许可与版权声明保留等要求；软件按许可证约定不提供担保，具体权利与义务以许可证正文为准。
 
-Qt、VTK、QCustomPlot、QSS 等第三方组件和资源保留各自的版权及许可证声明，使用与分发时需同时遵守对应条款。未随仓库分发的工程模型、点阵、标定和采集数据不在本项目源码许可的授权范围内，详见 [私有数据边界](doc/Architectural/private-data-boundary.md)。
+Qt、VTK、QCustomPlot、QSS 等第三方组件和资源保留各自的版权及许可证声明，使用与分发时需同时遵守对应条款。未随仓库分发的工程模型、点阵、标定和采集数据不在本项目源码许可的授权范围内，详见 [私有数据边界](doc/architecture/private-data-boundary.md)。
 
 ## 致谢与联系
 

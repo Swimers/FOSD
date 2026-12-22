@@ -24,9 +24,9 @@
 
 | 能力 | 当前证据与实际边界 |
 | --- | --- |
-| Classic 业务组合与渲染宿主 | [ClassicWorkbench.cpp](../../ui/FOSD-Classic-QWidgets/application/ClassicWorkbench.cpp) 创建 Runtime、注入 Services、挂载 QVTK；不同于仍是骨架的 FOSD-Win |
+| Classic 业务组合与渲染宿主 | [ClassicWorkbench.cpp](../../../ui/FOSD-Classic-QWidgets/application/ClassicWorkbench.cpp) 创建 Runtime、注入 Services、挂载 QVTK；不同于仍是骨架的 FOSD-Win |
 | 三种传输与波长链路 | `src/communication` 已有串口、UDP、TCP 客户端/服务器能力和拆包；`src/protocol` 有 MP/JCS 波长解析。Classic 已接打开、关闭、发送、清屏和状态回显，但旧 JCS 布局与 TCP 角色接入仍有 P0 差异 |
-| 标定和 HYY/Plate | [CalculationControl.cpp](../../src/calculation/CalculationControl.cpp) 有标定、通道重排、模型遍历、结果版本和硬件数据出口；Classic 可置零、改 A/B、改 12 路映射/系数、选择 HYY/内置 Plate。存在输入配置兼容与数值验收缺口 |
+| 标定和 HYY/Plate | [CalculationControl.cpp](../../../src/calculation/CalculationControl.cpp) 有标定、通道重排、模型遍历、结果版本和硬件数据出口；Classic 可置零、改 A/B、改 12 路映射/系数、选择 HYY/内置 Plate。存在输入配置兼容与数值验收缺口 |
 | STL、三维变形、位移着色 | 加载/清理、倍率、四种位移量、正负/绝对值、自动/手动色域、归一化均有 Runtime 分支及 Control。三维加载/配置回执用于屏蔽部分旧结果 |
 | 基础场景与网格选点 | 三平面网格、坐标轴及尺寸、六视角、相机锁；拾取、原始/显示/真实位移坐标、关键点全选/清空及部分增删已接；模型点数、面数和最大位移已回传 |
 | 硬件表与二维结果表 | 无几何模型也可产出标定数据；二维观察有结果表和观察开关，但不等价于旧版独立坐标文件工作流 |
@@ -37,9 +37,9 @@
 
 ### A01 · P0 · JCS 波长布局仍用推测格式，未对齐旧项目实际常量【差异】
 
-旧 [pocketsconfig.h](../../../FOSD_Project/src/protocol/pocketsconfig.h) 第 20–22 行明确 `MAX_CHANNELS=16`、`DataAddress=24`；[analyzepackets.cpp](../../../FOSD_Project/src/protocol/analyzepackets.cpp) `processMain()` 从 `[4..19]` 读各通道数量，从 `[20]` 读总数，从 `[24]` 开始读 float32 波长。
+旧 [pocketsconfig.h](../../../../FOSD_Project/src/protocol/pocketsconfig.h) 第 20–22 行明确 `MAX_CHANNELS=16`、`DataAddress=24`；[analyzepackets.cpp](../../../../FOSD_Project/src/protocol/analyzepackets.cpp) `processMain()` 从 `[4..19]` 读各通道数量，从 `[20]` 读总数，从 `[24]` 开始读 float32 波长。
 
-新 [JCSWavelengthParser.cpp](../../src/protocol/JCSWavelengthParser.cpp) `parse()` 固定 **7 通道、总数 `[11]`、波长起点 `[12]`**；[PacketDecoders.cpp](../../src/communication/PacketDecoders.cpp) `JCS_Data_PacketRule()` 也固定相同布局。新解析器注释仍将原文件定义称为未确认假设，但原项目现在可直接提供这些定义。
+新 [JCSWavelengthParser.cpp](../../../src/protocol/JCSWavelengthParser.cpp) `parse()` 固定 **7 通道、总数 `[11]`、波长起点 `[12]`**；[PacketDecoders.cpp](../../../src/communication/PacketDecoders.cpp) `JCS_Data_PacketRule()` 也固定相同布局。新解析器注释仍将原文件定义称为未确认假设，但原项目现在可直接提供这些定义。
 
 影响：例如只有旧版 CH1 有 1 个传感器时，旧包 `[4]=1`、`[11]=0`、`[20]=1`，新拆包规则会因 `sum([4..10]) != [11]` 拒绝；某些巧合满足计数条件的包也可能从错误偏移取波长。仅修改 Parser 不够，Decoder 也会提前拦截。新 UI 虽提供 CH1–16，解析器实际上只会发布 CH1–7。
 
@@ -47,15 +47,15 @@
 
 ### A02 · P0 · Classic 的 TCP 被固定成客户端【能力已有、入口未接】
 
-旧 [connectwindow.cpp](../../../FOSD_Project/src/app/conncect/connectwindow.cpp) `on_pbtn_OpenNet_clicked()` 将本地 IP/端口交给 `tcpOpen()`；旧 [tcptask.cpp](../../../FOSD_Project/src/Communication/tcptask.cpp) 执行 `QTcpServer::listen()`，设备作为客户端连接上位机。
+旧 [connectwindow.cpp](../../../../FOSD_Project/src/app/conncect/connectwindow.cpp) `on_pbtn_OpenNet_clicked()` 将本地 IP/端口交给 `tcpOpen()`；旧 [tcptask.cpp](../../../../FOSD_Project/src/Communication/tcptask.cpp) 执行 `QTcpServer::listen()`，设备作为客户端连接上位机。
 
-新 [WorkbenchConnection.cpp](../../ui/FOSD-Classic-QWidgets/application/runtime/WorkbenchConnection.cpp) `pbtn_OpenNet` TCP 分支仅设置 `host=目标地址`、`port=目标端口`；[ITransportTypes.h](../../src/communication/ITransportTypes.h) 的 `TcpConfig::role` 默认 Client。底层 [Tcp.cpp](../../src/communication/Tcp.cpp) 已实现 Server，Classic 没有选择角色或设置 `listenAddress` 的路径。
+新 [WorkbenchConnection.cpp](../../../ui/FOSD-Classic-QWidgets/application/runtime/WorkbenchConnection.cpp) `pbtn_OpenNet` TCP 分支仅设置 `host=目标地址`、`port=目标端口`；[ITransportTypes.h](../../../src/communication/ITransportTypes.h) 的 `TcpConfig::role` 默认 Client。底层 [Tcp.cpp](../../../src/communication/Tcp.cpp) 已实现 Server，Classic 没有选择角色或设置 `listenAddress` 的路径。
 
 迁移：恢复旧版默认“监听本地 IP/端口”的业务，或提供明确的客户端/服务器选择；显示监听中、设备已接入、设备断开和监听失败。验收必须从 Classic 窗口让模拟设备主动连接，并验证断开后再次接入。旧版新客户端替换旧连接、新版拒绝第二客户端的策略也应明确并比对。
 
 ### A03 · P1 · 置零从 20 帧平均变成单帧，并丢失基线文件恢复【差异/缺失】
 
-旧 `analyzepackets.cpp:26,128` 构造时读 `data/calibration/初始波长.txt`；按置零后累计 20 帧求均值、写文件并发送完成信号。新 [WorkbenchRuntime.cpp](../../ui/FOSD-Classic-QWidgets/application/runtime/WorkbenchRuntime.cpp) `baseline():225` 直接复制最近一帧到 `originalWavelength`，不做平均或持久化。
+旧 `analyzepackets.cpp:26,128` 构造时读 `data/calibration/初始波长.txt`；按置零后累计 20 帧求均值、写文件并发送完成信号。新 [WorkbenchRuntime.cpp](../../../ui/FOSD-Classic-QWidgets/application/runtime/WorkbenchRuntime.cpp) `baseline():225` 直接复制最近一帧到 `originalWavelength`，不做平均或持久化。
 
 影响：基线抗噪策略和重启后的工作流程不同；不能声称已经实测精度变差。迁移：恢复可配置的采样平均（兼容默认 20 帧）、采样进度/完成状态、数量与传感器身份一致性检查、基线保存/恢复。验收：输入已知波动的 20 帧，对照均值；采样中断/换设备不能混入同一基线。
 
@@ -69,7 +69,7 @@
 
 ### A05 · P1 · 配置持久化和“恢复参数”语义未迁移【缺失/差异】
 
-旧 `connectwindow.cpp:77` 的读写配置覆盖 A/B、阈值、采样显示频率和保存间隔；旧 [ConfigManager.cpp](../../../FOSD_Project/src/utils/config/ConfigManager.cpp) 有 JSON 加载/保存；旧 `IFE.cpp::loadConfig/saveConfig` 读写 12 路 order/para 和 axis；旧三维窗口保存所选模型路径。
+旧 `connectwindow.cpp:77` 的读写配置覆盖 A/B、阈值、采样显示频率和保存间隔；旧 [ConfigManager.cpp](../../../../FOSD_Project/src/utils/config/ConfigManager.cpp) 有 JSON 加载/保存；旧 `IFE.cpp::loadConfig/saveConfig` 读写 12 路 order/para 和 axis；旧三维窗口保存所选模型路径。
 
 新 Runtime 配置只存在成员变量中；没有接这些 JSON/INI/波长文件的读取、导入和保存。`pbtn_ParaRest` 直接设 A=1、B=0，旧版同名操作重新读取已保存配置。`m_modelPath` 只作内存记录，不能作为路径已持久化的证据。
 

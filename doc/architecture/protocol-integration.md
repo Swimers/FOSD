@@ -25,15 +25,15 @@ core 不包含通信对象、socket 类型或协议解析算法。仓库仅前�
 
 源码入口：
 
-- [ProtocolControl.h](../src/protocol/ProtocolControl.h)：解析门面、通知信号、共享仓库入口。
-- [IFrameParser.h](../src/protocol/IFrameParser.h)：协议扩展接口。
-- [MPWavelengthParser.cpp](../src/protocol/parsers/MPWavelengthParser.cpp)：当前 MP 波长解析实现。
-- [FrameData.h](../src/core/Datamodel/FrameData.h)：数据结构与只读指针类型。
-- [FrameRepository.h](../src/core/Datamodel/FrameRepository.h)：仓库读取接口。
+- [ProtocolControl.h](../../src/protocol/ProtocolControl.h)：解析门面、通知信号、共享仓库入口。
+- [IFrameParser.h](../../src/protocol/IFrameParser.h)：协议扩展接口。
+- [MPWavelengthParser.cpp](../../src/protocol/parsers/MPWavelengthParser.cpp)：当前 MP 波长解析实现。
+- [FrameData.h](../../src/core/Datamodel/FrameData.h)：数据结构与只读指针类型。
+- [FrameRepository.h](../../src/core/Datamodel/FrameRepository.h)：仓库读取接口。
 
 ## 2. 当前波长协议
 
-依据 [QT解析代码.txt](QT解析代码.txt)，解析器标识为 `mp.wavelength`。完整帧长为 `10 + recordCount × 6`，多字节整数和浮点位模式均按小端读取。
+依据 [QT解析代码.txt](../references/CommunicationProtocol/QT解析代码.txt)，解析器标识为 `mp.wavelength`。完整帧长为 `10 + recordCount × 6`，多字节整数和浮点位模式均按小端读取。
 
 | 帧头偏移 | 长度 / 字节 | 字段 | 说明 |
 | --- | --- | --- | --- |
@@ -239,8 +239,8 @@ Get-Content build/protocol_result.txt
 
 | 测试文件 | 主要覆盖 |
 | --- | --- |
-| [communication_tests.cpp](../test/communication_tests.cpp) | 真实 UDP/TCP、连接状态、拆包与错误转发 |
-| [packet_decoder_tests.cpp](../test/packet_decoder_tests.cpp) | 半包、粘包、规则、JCS 16 通道、异常与恢复 |
-| [protocol_tests.cpp](../test/protocol_tests.cpp) | 波长字段、小端浮点、边界、异常帧、扩展解析器、共享线程归属、主线程不调度时的 UDP 解析、托管生命周期与关闭释放端口、真实 UDP/TCP 全链路、并发读取与快照生命周期 |
+| [communication_tests.cpp](../../test/communication_tests.cpp) | 真实 UDP/TCP、连接状态、拆包与错误转发 |
+| [packet_decoder_tests.cpp](../../test/packet_decoder_tests.cpp) | 半包、粘包、规则、JCS 16 通道、异常与恢复 |
+| [protocol_tests.cpp](../../test/protocol_tests.cpp) | 波长字段、小端浮点、边界、异常帧、扩展解析器、共享线程归属、主线程不调度时的 UDP 解析、托管生命周期与关闭释放端口、真实 UDP/TCP 全链路、并发读取与快照生命周期 |
 
 整体构建组织见 [build-structure.md](build-structure.md)。
