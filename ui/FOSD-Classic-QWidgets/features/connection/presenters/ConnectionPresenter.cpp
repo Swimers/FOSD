@@ -258,7 +258,7 @@ void ConnectionPresenter::refresh() {
     if (!m_model)
         return;
     const auto s = m_model->state();
-    const bool fbg = !Calculation::isImuMethod(s.reconstructionMethod);
+    const bool fbg = Calculation::isFbgMethod(s.reconstructionMethod);
     if (m_panel == PanelId::ChannelCalibration) {
         presentOwn(m_panel, {{"pbtn_SenerSet.enabled", fbg && !s.configurationPending}});
         return;

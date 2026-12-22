@@ -110,10 +110,12 @@ private slots:
     QVERIFY(methods && capture && status && start && pause && stop && reset && pointStatus);
     QVERIFY(scale && scalar && scalarField && realScale && metric && metricValue);
     QVERIFY(coordinates && pointTable);
-    QCOMPARE(methods->count(), 4);
-    QCOMPARE(methods->currentIndex(), 0);
+    QCOMPARE(methods->count(), 5);
+    QCOMPARE(methods->currentIndex(), 4);
     QVERIFY(capture->isHidden());
     QVERIFY(!capture->isEnabled());
+    QTest::keyClick(methods, Qt::Key_Home);
+    QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
 
     Calculation::CalculationConfiguration calibration;
     calibration.strainCalibration.A = 1.0;
@@ -195,7 +197,7 @@ private slots:
     scalar->click();
     QVERIFY(model.scalarColorSettings().enabled);
     stop->trigger();
-    QTest::keyClick(methods, Qt::Key_End);
+    QTest::keyClick(methods, Qt::Key_Down);
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSplineSurface);
     QVERIFY(!model.state().imuReferenceReady && capture->isHidden());
     QVERIFY(!scale->isEnabled() && !scalar->isEnabled() && !scalarField->isEnabled());
@@ -517,9 +519,8 @@ private slots:
   blockedInput(); QCOMPARE(mouseEvents,0);
   QVERIFY(w.model().visualization().cameraPose().positionMm==camera.positionMm);
   QVERIFY(w.model().visualization().cameraPose().focalPointMm==camera.focalPointMm);
-  const auto cardPosition=card->pos();
   QTest::mousePress(card,Qt::LeftButton); QTest::mouseMove(card,QPoint(20,20)); QTest::mouseRelease(card,Qt::LeftButton);
-  QCOMPARE(card->pos(),cardPosition);
+  QTRY_VERIFY(verifyCentered());
   hint->setFocus(); QTest::keyClick(hint,Qt::Key_Escape); QVERIFY(hint->isVisible());
   w.resize(w.size()+QSize(80,40)); QCoreApplication::processEvents(); QTRY_VERIFY(verifyCentered());
   auto *top=hint->parentWidget()->childAt(card->mapTo(hint->parentWidget(),card->rect().center()));
@@ -788,6 +789,7 @@ private slots:
   QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE",dir.filePath("scene.ini").toUtf8());
   TestWindow w; w.resize(1600,1000); w.show(); w.selectPage(1);
   QVERIFY(QTest::qWaitForWindowExposed(&w));
+  QVERIFY(w.model().setReconstructionMethod(Calculation::ReconstructionMethod::HyyIfe));
   auto *scene=w.panelWidget(PanelId::ScenePanel); auto *page=w.panelWidget(PanelId::Visualization);
   auto *status=page->findChild<QStatusBar *>("statusBar_SelectedPoint"); QVERIFY(status);
   QTRY_VERIFY(status->isVisible()); QVERIFY(status->currentMessage().contains(QString::fromUtf8("未选择")));
@@ -908,6 +910,9 @@ private slots:
   for(int i=0;i<12;++i){initial.channelCalibration.channelIndices.push_back(i);initial.channelCalibration.calibrationFactors.push_back(1.);}
   QString error; QVERIFY(config::ParameterStore().write(initial,true,&error));
   TestWindow w; w.resize(1360,900); w.show(); QVERIFY(QTest::qWaitForWindowExposed(&w)); QTest::qWait(180);
+  QVERIFY(!w.model().state().fbgConfigured && !w.model().state().configurationPending);
+  QVERIFY(w.model().setReconstructionMethod(Calculation::ReconstructionMethod::HyyIfe));
+  QTRY_VERIFY(w.model().state().fbgConfigured);
   QVERIFY(!w.findChild<QPushButton *>("pbtn_2DPlot"));
   auto *panel=w.panelWidget(PanelId::Connection); auto *tabs=panel->findChild<QTabWidget *>("tabWidget");
   auto *filter=panel->findChild<QWidget *>("groupBox_select"); auto *wave=panel->findChild<QWidget *>("tab_guangpu");
@@ -1070,6 +1075,7 @@ private slots:
   w.model().protocol().parseFrame(Channel::Serial, serialPkt, {});
   QTRY_VERIFY(w.model().frame());
   QCOMPARE(w.model().frame()->source.transport, core::TransportKind::Serial);
+  QTRY_VERIFY(table->model());
   QTRY_COMPARE(table->model()->rowCount(), 3);
   qunsetenv("FOSD_CONFIG_FILE");
  }
@@ -1423,6 +1429,7 @@ private slots:
   using namespace fosd; using namespace fosd::ui::classic;
   QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE",dir.filePath("配置.ini").toUtf8());
   TestWindow w; w.show(); QVERIFY(QTest::qWaitForWindowExposed(&w)); QTest::qWait(100);
+  QVERIFY(w.model().setReconstructionMethod(Calculation::ReconstructionMethod::HyyIfe));
   auto *connection=w.panelView(PanelId::Connection); auto *cw=w.panelWidget(PanelId::Connection);
   QUdpSocket reserve; QVERIFY(reserve.bind(QHostAddress(QHostAddress::LocalHost),quint16(0))); quint16 port=reserve.localPort(); reserve.close();
   connection->applyFields({{"cbox_CommuteChoose",QVariantMap{{"index",0}}},{"cbox_LocakIP",QVariantMap{{"text","127.0.0.1"}}},{"edit_LocalPort",QString::number(port)},{"edit_TargetIP","127.0.0.1"},{"edit_TargetPort","9000"}});
@@ -1535,15 +1542,24 @@ private slots:
   QVERIFY(methods && hint && replaceBtn);
   QCOMPARE(replaceBtn->text(), QString::fromUtf8("替换模型"));
 
-  // 1. Startup auto-loads LeftWing2_new.stl for default method HyyIfe.
+  // 1. Startup stays in preview even with a model available for HyyIfe.
+  QCOMPARE(methods->currentIndex(), 4);
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ModelPreview);
+  QVERIFY(!model.state().hasModel && !model.state().solving);
+  QVERIFY(!model.state().modelPending);
+  QTRY_VERIFY(hint->isVisible());
+  QSignalSpy loadedSpy(&model.visualization(), &visualization::VisualizationControl::modelLoaded);
+  QTest::keyClick(methods, Qt::Key_Home);
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
   QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+  QCOMPARE(loadedSpy.count(), 1);
   QCOMPARE(QFileInfo(model.loadedModelPath()).canonicalFilePath(),
            QFileInfo(wingStl).canonicalFilePath());
   QVERIFY(model.isModelAutoLoaded());
   QCOMPARE(model.originalModel()->size(), 3);
   QTRY_VERIFY(!hint->isVisible());
 
-  QSignalSpy loadedSpy(&model.visualization(), &visualization::VisualizationControl::modelLoaded);
+  loadedSpy.clear();
   auto select = [methods](int index) {
    methods->setCurrentIndex(index);
    return QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, index));
@@ -1593,6 +1609,38 @@ private slots:
   QVERIFY(!model.state().hasModel);
   QTRY_VERIFY(hint->isVisible());
   QVERIFY(noticeSpy.count() > 0);
+
+  // The empty preset starts blank and keeps imported meshes out of reconstruction.
+  QVERIFY(select(0));
+  QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+  auto *start = page->findChild<QAction *>("actionStart");
+  QVERIFY(start && start->isEnabled());
+  start->trigger();
+  QCOMPARE(model.state().display, application::DisplayState::Running);
+  loadedSpy.clear();
+  QTest::keyClick(methods, Qt::Key_End);
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ModelPreview);
+  QCOMPARE(model.state().display, application::DisplayState::Stopped);
+  QVERIFY(!model.state().hasModel && !model.state().solving);
+  QCOMPARE(loadedSpy.count(), 0);
+  QTRY_VERIFY(hint->isVisible());
+
+  replaceBtn->click();
+  QCOMPARE(loadedSpy.count(), 1);
+  QVERIFY(model.state().hasModel && !model.state().modelPending);
+  QVERIFY(!model.isModelAutoLoaded());
+  QCOMPARE(model.originalModel()->size(), 9);
+  QTRY_VERIFY(!hint->isVisible());
+  QVERIFY(!start->isEnabled());
+  QVERIFY(!model.setDisplayState(application::DisplayState::Running));
+  QVERIFY(!model.setCalculationRunning(true));
+  QVERIFY(!model.displayedResult());
+
+  QVERIFY(select(0));
+  QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+  QVERIFY(model.isModelAutoLoaded());
+  QCOMPARE(model.originalModel()->size(), 3);
+  QVERIFY(start->isEnabled());
  }};
 int main(int argc,char **argv) { QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat()); QApplication a(argc,argv); WorkbenchMainTests t; return QTest::qExec(&t,argc,argv); }
 #include "workbench_main_tests.moc"

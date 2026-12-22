@@ -160,6 +160,8 @@ void CalculationWorker::setModel(const core::ModelData &model) {
 }
 
 void CalculationWorker::pollLatest() {
+    if (m_stopping || !m_running || m_method == ReconstructionMethod::ModelPreview)
+        return;
     const bool imu = isImuMethod(m_method);
     const auto &input = imu ? m_imuInput : m_input;
     const IFrameIFE *fbgAlgorithm =
@@ -167,7 +169,7 @@ void CalculationWorker::pollLatest() {
     const bool ready = imu ? m_imuMountingOrderReady &&
                              (m_method == ReconstructionMethod::ImuBSplineSurface || m_imuDisplacementAlgorithm)
                            : bool(fbgAlgorithm);
-    if (m_stopping || !m_running || !input || !ready)
+    if (!input || !ready)
         return;
     const auto snapshot = input->latest();
     if (snapshot && snapshot != m_seenFrame)
@@ -199,7 +201,7 @@ void CalculationWorker::setExternalPoints(const core::PointMap &points) {
 }
 
 void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
-    if (m_stopping)
+    if (m_stopping || m_method == ReconstructionMethod::ModelPreview)
         return;
     const quint64 revision = snapshot ? snapshot->revision : 0;
     if (isImuMethod(m_method)) {

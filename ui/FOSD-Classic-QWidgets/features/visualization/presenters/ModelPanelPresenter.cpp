@@ -401,8 +401,9 @@ void ModelPanelPresenter::publishPointMarkerControls() {
 
 void ModelPanelPresenter::publishScalar() {
     const auto settings = m_model->scalarColorSettings();
-    const bool displacement =
-        m_model->state().reconstructionMethod != Calculation::ReconstructionMethod::ImuBSplineSurface;
+    const auto method = m_model->state().reconstructionMethod;
+    const bool direct = method == Calculation::ReconstructionMethod::ImuBSplineSurface;
+    const bool displacement = !direct && method != Calculation::ReconstructionMethod::ModelPreview;
     const bool manual = displacement && settings.rangeMode == ColorRangeMode::Manual &&
                         settings.mappingMode == ScalarMappingMode::Physical;
     QVariantMap fields
@@ -418,7 +419,7 @@ void ModelPanelPresenter::publishScalar() {
          {"le_MapRangeMax.enabled", manual},
          {"label_RangeMin.enabled", manual},
          {"label_RangeSep.enabled", manual},
-         {"label_SurfaceDisplayMode.visible", !displacement}};
+         {"label_SurfaceDisplayMode.visible", direct}};
     for (const auto &control : {"label_5", "cbox_ScalarSelect", "pbtn_ScalarSet", "pbtn_ScalarClear",
                                 "pbtn_Normalize", "label_ValueMode", "cbox_ScalarValue",
                                 "label_RangeMode", "cbox_RangeMode", "label_DeformationScale",

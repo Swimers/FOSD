@@ -20,7 +20,11 @@ struct CalculationError {
     quint64 sourceRevision = 0;
 };
 using IFEFactory = std::function<std::unique_ptr<IFrameIFE>()>;
-enum class ReconstructionMethod { HyyIfe, Wing3FbgIfe, ImuBSpline, ImuBSplineSurface };
+enum class ReconstructionMethod { HyyIfe, Wing3FbgIfe, ImuBSpline, ImuBSplineSurface, ModelPreview };
+
+inline bool isFbgMethod(ReconstructionMethod method) {
+    return method == ReconstructionMethod::HyyIfe || method == ReconstructionMethod::Wing3FbgIfe;
+}
 
 inline bool isImuMethod(ReconstructionMethod method) {
     return method == ReconstructionMethod::ImuBSpline ||

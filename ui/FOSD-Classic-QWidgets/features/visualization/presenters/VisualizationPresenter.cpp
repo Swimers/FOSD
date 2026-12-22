@@ -15,9 +15,10 @@ namespace ui {
 namespace classic {
 namespace {
 using Calculation::ReconstructionMethod;
-constexpr std::array<ReconstructionMethod, 4> ReconstructionMethods{{
+constexpr std::array<ReconstructionMethod, 5> ReconstructionMethods{{
     ReconstructionMethod::HyyIfe, ReconstructionMethod::Wing3FbgIfe,
-    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface}};
+    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface,
+    ReconstructionMethod::ModelPreview}};
 constexpr const char *MarkerAxisControls[] = {
     "ckbox_MarkerAxisX", "ckbox_MarkerAxisY", "ckbox_MarkerAxisZ"};
 constexpr const char *MarkerAngleControls[] = {
@@ -221,6 +222,7 @@ void VisualizationPresenter::refresh() {
     auto s = m_model->state();
     if (m_panel == PanelId::Visualization) {
         const bool running = s.display == application::DisplayState::Running;
+        const bool preview = s.reconstructionMethod == ReconstructionMethod::ModelPreview;
         const bool imu = Calculation::isImuMethod(s.reconstructionMethod);
         const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
         const auto method = std::find(ReconstructionMethods.begin(), ReconstructionMethods.end(),
@@ -228,7 +230,9 @@ void VisualizationPresenter::refresh() {
         const bool imuReady = s.imuConnected && s.imuFrameAvailable && s.imuModelSupported &&
                               (direct || s.imuReferenceReady);
         QString status;
-        if (s.configurationPending)
+        if (preview)
+            status = s.hasModel ? tr("正在预览原始模型") : tr("请手动导入 STL 模型");
+        else if (s.configurationPending)
             status = tr("正在应用解算配置…");
         else if (imu && !s.imuConnected)
             status = tr("请在 IMU 采集页启动采集");
@@ -255,11 +259,11 @@ void VisualizationPresenter::refresh() {
              {"pbtn_CaptureImuReference.enabled",
               imu && !direct && s.imuConnected && s.imuFrameAvailable && !s.configurationPending},
              {"label_ReconstructionStatus", status},
-             {"actionStart.enabled", s.hasModel && !running &&
+             {"actionStart.enabled", !preview && s.hasModel && !running &&
                                          (!imu || (imuReady && !s.modelPending && !s.configurationPending))},
              {"actionPause.enabled", s.hasModel && running},
              {"actionStop.enabled", s.hasModel && s.display != application::DisplayState::Stopped},
-             {"actionReset.enabled", s.hasModel}});
+             {"actionReset.enabled", !preview && s.hasModel}});
         selectionChanged(m_model->selectedPoint());
     } else if (m_panel == PanelId::InfoPanel) {
         const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
@@ -303,12 +307,14 @@ void VisualizationPresenter::poll() {
     m_presentedResult = result->revision;
 }
 void VisualizationPresenter::selectionChanged(const visualization::PickedPointInfo &info) {
-    const bool direct = m_model->state().reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
+    const auto method = m_model->state().reconstructionMethod;
+    const bool direct = method == ReconstructionMethod::ImuBSplineSurface;
     present(PanelId::Visualization,
             {{"statusBar_SelectedPoint",
               selectedPointStatus(info.valid ? QString::number(qlonglong(info.pointId)) : QString(),
                                   info.originalPositionMm, info.displayPositionMm, direct,
-                                  !direct || bool(m_model->displayedResult()))}});
+                                  method != ReconstructionMethod::ModelPreview &&
+                                      (!direct || bool(m_model->displayedResult())))}});
     if (info.valid) {
         present(PanelId::KeyPointEdit,
                 {{"edit_IDKeyPoint", QString::number(qlonglong(info.pointId))},

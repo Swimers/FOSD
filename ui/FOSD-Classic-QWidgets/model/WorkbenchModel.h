@@ -28,10 +28,10 @@ struct DisplayedPointImportResult {
     int externalPointCount = 0;
 };
 struct WorkbenchState {
-    bool hasModel = false, solving = true, configurationPending = false, modelPending = false;
+    bool hasModel = false, solving = false, configurationPending = false, modelPending = false;
     bool fbgConfigured = false, imuConnected = false, imuFrameAvailable = false, imuReferenceReady = false;
     bool imuModelSupported = false;
-    Calculation::ReconstructionMethod reconstructionMethod = Calculation::ReconstructionMethod::HyyIfe;
+    Calculation::ReconstructionMethod reconstructionMethod = Calculation::ReconstructionMethod::ModelPreview;
     protocol::WavelengthSource wavelengthSource = protocol::WavelengthSource::Network;
     DisplayState display = DisplayState::Stopped;
     RecordingState recording = RecordingState::Stopped;
@@ -223,7 +223,7 @@ class WorkbenchModel final : public QObject {
     void refreshImuMarkerOrientations();
     void syncCalculationExternalPoints();
     bool loadModelInternal(const QString &path, bool autoLoaded);
-    bool syncModelForMethod(Calculation::ReconstructionMethod method, bool startup);
+    bool syncModelForMethod(Calculation::ReconstructionMethod method);
     std::unique_ptr<protocol::ProtocolControl> m_protocol;
     std::unique_ptr<Calculation::CalculationControl> m_calculation;
     std::unique_ptr<visualization::VisualizationControl> m_visualization;
@@ -245,13 +245,13 @@ class WorkbenchModel final : public QObject {
     QTimer m_baselineTimer;
     quint64 m_baselineRevision = 0, m_runStartFrameRevision = 0, m_modelRevision = 0,
             m_configurationRevision = 0, m_modelGeneration = 0;
-    bool m_solving = true, m_running = false, m_displayPaused = false, m_recording = false,
+    bool m_solving = false, m_running = false, m_displayPaused = false, m_recording = false,
          m_storagePending = false, m_modelPending = false, m_configurationPending = false;
     bool m_fbgConfigured = false, m_fbgSolving = true, m_imuConnected = false,
          m_imuReferenceReady = false, m_imuReferencePending = false, m_imuModelSupported = false;
     bool m_imuSurfaceModelSupported = false, m_captureImuOnModelLoad = false;
     bool m_modelAutoLoaded = false, m_inManagedModelLoad = false;
-    Calculation::ReconstructionMethod m_method = Calculation::ReconstructionMethod::HyyIfe;
+    Calculation::ReconstructionMethod m_method = Calculation::ReconstructionMethod::ModelPreview;
     StoragePreferences m_storagePreferences;
     QQueue<quint64> m_modelRequests;
     communication::ConnectionState m_states[3] = {communication::ConnectionState::Closed,

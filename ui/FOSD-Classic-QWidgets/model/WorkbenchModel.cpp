@@ -129,7 +129,6 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
     });
     m_baselineTimer.start();
     m_configuration.strainCalibration.A = 1.0;
-    QString error;
     m_storagePreferences.directory = defaultDesktopDirectory();
     {
         config::IniConfigStore store(config::ParameterStore::runtimePath());
@@ -163,14 +162,7 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
         if (store.readValue("classic.storage", "customFilePath", &customVal))
             m_storagePreferences.customFilePath = customVal.toString().trimmed();
     }
-    Calculation::CalculationConfiguration saved;
-    if (m_parameters.read(&saved, true, &error)) {
-        config::IniConfigStore store(config::ParameterStore::runtimePath());
-        QVariant identity;
-        if (store.readValue("classic.baseline", "identity", &identity))
-            m_activeIdentity = identity.toString();
-        applyCalibration(saved, &error);
-    }
+    m_configurationRevision = m_calculation->selectReconstructionMethod(m_method);
 }
 WorkbenchModel::~WorkbenchModel() {
     m_baselineTimer.stop();
@@ -180,12 +172,12 @@ WorkbenchModel::~WorkbenchModel() {
 }
 void WorkbenchModel::initialize() {
     m_visualization->setfreshFPS(40);
-    if (!originalModel())
-        syncModelForMethod(m_method, true);
     emit stateChanged();
     emit configurationChanged();
     emit dataChanged();
-    if (originalModel() && m_modelAutoLoaded && !m_loadedModelPath.isEmpty()) {
+    if (m_method == ReconstructionMethod::ModelPreview) {
+        notice(tr("就绪：可在三维显示中手动导入 STL 模型。"));
+    } else if (originalModel() && m_modelAutoLoaded && !m_loadedModelPath.isEmpty()) {
         notice(tr("就绪：已自动加载当前算法对应模型（%1）。")
                    .arg(QFileInfo(m_loadedModelPath).fileName()));
     } else {
@@ -225,6 +217,8 @@ QString WorkbenchModel::configuredModelPath(ReconstructionMethod method) {
         return models.imuBSpline;
     case ReconstructionMethod::ImuBSplineSurface:
         return models.imuBSplineSurface;
+    case ReconstructionMethod::ModelPreview:
+        return {};
     }
     return QString();
 }
@@ -284,7 +278,7 @@ QString WorkbenchModel::resolveModelPath(const QString &configuredPath) {
     return QString();
 }
 
-bool WorkbenchModel::syncModelForMethod(ReconstructionMethod method, bool startup) {
+bool WorkbenchModel::syncModelForMethod(ReconstructionMethod method) {
     const QString rawPath = configuredModelPath(method).trimmed();
     if (rawPath.isEmpty())
         return true;
@@ -304,7 +298,7 @@ bool WorkbenchModel::syncModelForMethod(ReconstructionMethod method, bool startu
     const bool hadAutoModel = m_modelAutoLoaded && bool(originalModel());
     if (hadAutoModel)
         clearModel();
-    if ((!isolatedConfig || hadAutoModel) && (!startup || !originalModel()))
+    if (!isolatedConfig || hadAutoModel)
         notice(tr("模型加载失败：未找到解算算法对应的模型文件 %1").arg(rawPath));
     return false;
 }
@@ -352,7 +346,7 @@ void WorkbenchModel::transportState(communication::Channel c, communication::Con
 void WorkbenchModel::frameReceived(const core::FrameSnapshotPtr &frame) {
     m_frame = frame;
     emit frameObserved(frame);
-    if (Calculation::isImuMethod(m_method))
+    if (!Calculation::isFbgMethod(m_method))
         return;
 
     const auto layout = wavelengthLayout(frame);
@@ -455,7 +449,7 @@ void WorkbenchModel::imuTransportState(ConnectionState state) {
 }
 
 void WorkbenchModel::hardwareReady(const core::CalibratedDataPtr &data) {
-    if (!Calculation::isImuMethod(m_method) && m_solving && !m_configurationPending &&
+    if (Calculation::isFbgMethod(m_method) && m_solving && !m_configurationPending &&
         data && data->sourceFrame &&
         data->sourceFrame->revision > m_runStartFrameRevision &&
         data->configurationRevision == m_configurationRevision)
@@ -482,6 +476,10 @@ void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
     if (!m_inManagedModelLoad) {
         m_loadedModelPath.clear();
         m_modelAutoLoaded = false;
+    }
+    if (m_method == ReconstructionMethod::ModelPreview) {
+        emit stateChanged();
+        return;
     }
     const Calculation::ImuBSplineIFE::Settings imuSettings;
     m_imuModelSupported = std::all_of(model->cbegin(), model->cend(), [&](const QVector<double> &xyz) {
@@ -583,7 +581,7 @@ void WorkbenchModel::configurationAccepted(quint64 revision) {
 
 bool WorkbenchModel::applyCalibration(const Calculation::CalculationConfiguration &configuration,
                                       QString *error) {
-    if (Calculation::isImuMethod(m_method)) {
+    if (!Calculation::isFbgMethod(m_method)) {
         if (error)
             *error = tr("请切换到 FBG 解算模式后设置波长标定");
         return false;
@@ -611,7 +609,7 @@ bool WorkbenchModel::applyCalibration(const Calculation::CalculationConfiguratio
 }
 
 bool WorkbenchModel::baseline(QString *error) {
-    if (Calculation::isImuMethod(m_method)) {
+    if (!Calculation::isFbgMethod(m_method)) {
         if (error)
             *error = tr("请切换到 FBG 解算模式后进行波长置零");
         return false;
@@ -831,11 +829,25 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
     m_calculation->setRunning(false);
     m_configurationRevision = m_calculation->selectReconstructionMethod(method);
     const bool wasImu = Calculation::isImuMethod(m_method);
+    const bool wasPreview = m_method == ReconstructionMethod::ModelPreview;
     m_method = method;
     m_captureImuOnModelLoad = false;
+    if (method == ReconstructionMethod::ModelPreview) {
+        m_solving = false;
+        clearModel();
+        return true;
+    }
+    if (wasPreview && originalModel())
+        clearModel();
     const bool imu = Calculation::isImuMethod(m_method);
-    if (imu != wasImu)
+    if (wasPreview || imu != wasImu)
         setKeyPointShape(imu ? visualization::KeyPointShape::Cube : visualization::KeyPointShape::Sphere);
+    if (Calculation::isFbgMethod(method) && !m_fbgConfigured && loadCalibration()) {
+        config::IniConfigStore store(config::ParameterStore::runtimePath());
+        QVariant identity;
+        if (store.readValue("classic.baseline", "identity", &identity))
+            m_activeIdentity = identity.toString();
+    }
     const auto latest = (imu ? m_protocol->imuDataModel() : m_protocol->dataModel())->latest();
     if (!imu && latest && !m_activeIdentity.isEmpty() && wavelengthLayout(latest) != m_activeIdentity)
         m_fbgSolving = false;
@@ -844,7 +856,7 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
     m_solving = imu ? canSolveImu() && !m_modelPending : m_fbgSolving;
     clearReconstructionResult();
     m_calculation->setRunning(m_solving);
-    syncModelForMethod(m_method, false);
+    syncModelForMethod(m_method);
     emit stateChanged();
     return true;
 }
@@ -864,7 +876,7 @@ bool WorkbenchModel::setWavelengthSource(protocol::WavelengthSource source, QStr
     }
     m_protocol->setWavelengthSource(source);
     m_frame.reset();
-    if (!Calculation::isImuMethod(m_method))
+    if (Calculation::isFbgMethod(m_method))
         clearReconstructionResult();
     emit stateChanged();
     emit dataChanged();
@@ -892,6 +904,11 @@ bool WorkbenchModel::tryCaptureImuReferenceForModel() {
 }
 
 bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
+    if (enabled && m_method == ReconstructionMethod::ModelPreview) {
+        if (error)
+            *error = tr("请先选择解算方法");
+        return false;
+    }
     const bool imu = Calculation::isImuMethod(m_method);
     const bool direct = m_method == ReconstructionMethod::ImuBSplineSurface;
     if (enabled && (m_configurationPending || !(imu ? canSolveImu() : m_fbgConfigured))) {
@@ -902,7 +919,7 @@ bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
         return false;
     }
     m_solving = enabled;
-    if (!imu)
+    if (Calculation::isFbgMethod(m_method))
         m_fbgSolving = enabled;
     if (enabled) {
         const auto latest = (imu ? m_protocol->imuDataModel() : m_protocol->dataModel())->latest();
@@ -917,6 +934,11 @@ bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
     return true;
 }
 bool WorkbenchModel::setDisplayState(DisplayState state, QString *error) {
+    if (state != DisplayState::Stopped && m_method == ReconstructionMethod::ModelPreview) {
+        if (error)
+            *error = tr("模型预览仅显示原始模型");
+        return false;
+    }
     if (!originalModel()) {
         if (error)
             *error = tr("请先载入模型");
