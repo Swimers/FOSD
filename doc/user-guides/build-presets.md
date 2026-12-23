@@ -77,7 +77,7 @@ ctest --preset fosd-core-release
 
 ```powershell
 $env:PATH = 'D:/VTK/VTK-release/bin;D:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;' + $env:PATH
-& ./build/fosd-widgets/bin/Release/FOSD-Classic-QWidgets.exe
+& ./build/fosd-widgets/deploy/Release/FOSD-Classic-QWidgets.exe
 ```
 
 本机的 `D:/VTK/VTK-release/bin` 为 Release 运行库，Debug 启动必须另配 Debug DLL。Classic 使用 `FOSD_VISUALIZATION_VTK_RUNTIME_DIR` 指定匹配的 VTK 运行库目录，并设置 Visual Studio 调试环境。

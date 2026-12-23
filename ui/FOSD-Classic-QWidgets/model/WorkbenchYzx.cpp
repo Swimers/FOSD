@@ -40,7 +40,8 @@ void WorkbenchModel::loadYzxProfile() {
     const auto profile = readDocument(sidecar(m_loadedModelPath, ".json")).object();
     const auto solver = std::make_shared<YzxFiveIFE>(profile);
     m_yzxFileZero = parseScan(profile["referenceNm"].toArray());
-    if (profile["version"].toInt() != 1 || !solver->isValid() || m_yzxFileZero.empty() ||
+    if (profile["version"].toInt() != 1 || !solver->isValid() ||
+        (profile.contains("referenceNm") && m_yzxFileZero.empty()) ||
         !originalModel() || !YzxFiveIFE::matchesMesh(*originalModel(), profile)) {
         notice(tr("五梁模型与同名 JSON 不匹配，请用 prepare.py 生成毫米制覆膜模型"));
         return;
@@ -64,9 +65,10 @@ bool WorkbenchModel::toggleYzxReplay(QString *message) {
         *message = tr("五梁回放已停止");
         return true;
     }
-    if (m_method != Calculation::ReconstructionMethod::YzxFiveIfe || !m_yzx || m_modelPending ||
+    if (m_method != Calculation::ReconstructionMethod::YzxFiveIfe || !m_yzx || m_yzxFileZero.empty() ||
+        m_modelPending ||
         m_recording || m_storagePending || m_baselineClock.isValid()) {
-        *message = tr("请先载入五梁模型并停止录制或置零");
+        *message = tr("请先载入含参考波长的五梁配置并停止录制或置零");
         return false;
     }
     const auto frames = readDocument(sidecar(m_loadedModelPath, ".replay.json")).array();

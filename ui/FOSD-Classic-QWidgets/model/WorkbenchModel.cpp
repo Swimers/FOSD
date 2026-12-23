@@ -317,7 +317,10 @@ WorkbenchState WorkbenchModel::state() const {
     s.modelPending = m_modelPending;
     s.reconstructionMethod = m_method;
     s.wavelengthSource = m_protocol->wavelengthSource();
-    s.fbgConfigured = m_method == ReconstructionMethod::YzxFiveIfe ? bool(m_yzx) : m_fbgConfigured;
+    s.yzxProfileLoaded = bool(m_yzx);
+    s.yzxHasFileReference = m_yzx && !m_yzxFileZero.empty();
+    s.fbgConfigured = m_method == ReconstructionMethod::YzxFiveIfe
+                          ? m_yzx && !m_yzxZero.empty() : m_fbgConfigured;
     s.yzxReplaying = m_yzxTimer.isActive();
     s.imuConnected = m_imuConnected;
     s.imuFrameAvailable = bool(m_imuFrame);
@@ -412,6 +415,7 @@ void WorkbenchModel::frameReceived(const core::FrameSnapshotPtr &frame) {
             m_yzxZero = values;
             m_configurationRevision = m_calculation->setYzxProfile(m_yzx, m_yzxZero);
             clearReconstructionResult();
+            emit stateChanged();
             notice(tr("五梁 30 点已置零，仅本次加载有效"));
             return;
         }

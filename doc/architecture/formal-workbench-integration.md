@@ -2,7 +2,7 @@
 
 > 2026-11-08：Classic 已迁移为三层 MVP；旧 Backend 请求转发链已删除，当前边界与测试命名见 [MVP 迁移指南](classic-mvp-ui-backend-connection.md)。
 
-Classic 业务闭环由 `ui/FOSD-Classic-QWidgets/application` 组合，`apps/FOSD-Classic-QWidgets` 只保留启动入口与 EXE 构建，使用 `fosd-widgets` 预设，入口为 `build/fosd-widgets/bin/Release/FOSD-Classic-QWidgets.exe`。`apps/FOSD-Win` 继续使用共享界面库，不接入 Classic 应用服务。
+Classic 业务闭环由 `ui/FOSD-Classic-QWidgets/application` 组合，`apps/FOSD-Classic-QWidgets` 只保留启动入口与 EXE 构建，使用 `fosd-widgets` 预设，入口为 `build/fosd-widgets/deploy/Release/FOSD-Classic-QWidgets.exe`。`apps/FOSD-Win` 继续使用共享界面库，不接入 Classic 应用服务。
 
 ## 架构与线程
 
@@ -63,7 +63,7 @@ Presenter 只处理界面流程、文件选择、请求及响应。七类 Backen
 cmake --preset fosd-widgets
 cmake --build --preset fosd-widgets-release
 $env:PATH = 'D:/VTK/VTK-release/bin;D:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;' + $env:PATH
-& ./build/fosd-widgets/bin/Release/FOSD-Classic-QWidgets.exe
+& ./build/fosd-widgets/deploy/Release/FOSD-Classic-QWidgets.exe
 # 另一终端（同样设置 Qt DLL 路径）：
 & ./build/fosd-widgets/bin/Release/plate-udp-sender.exe --host 127.0.0.1 --port 9000 --rate 50 --frequency 0.35 --amplitude 15
 ```

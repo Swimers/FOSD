@@ -31,6 +31,7 @@ struct WorkbenchState {
     bool hasModel = false, solving = false, configurationPending = false, modelPending = false;
     bool fbgConfigured = false, imuConnected = false, imuFrameAvailable = false, imuReferenceReady = false;
     bool imuModelSupported = false, yzxReplaying = false;
+    bool yzxProfileLoaded = false, yzxHasFileReference = false;
     Calculation::ReconstructionMethod reconstructionMethod = Calculation::ReconstructionMethod::ModelPreview;
     protocol::WavelengthSource wavelengthSource = protocol::WavelengthSource::Network;
     DisplayState display = DisplayState::Stopped;

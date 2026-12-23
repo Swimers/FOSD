@@ -100,7 +100,7 @@ cmake --preset fosd-widgets `
 cmake --build --preset fosd-widgets-release
 
 $env:PATH = "$qtRoot/bin;$vtkBin;$env:PATH"
-& ./build/fosd-widgets/bin/Release/FOSD-Classic-QWidgets.exe
+& ./build/fosd-widgets/deploy/Release/FOSD-Classic-QWidgets.exe
 ```
 
 日常验证使用核心快测。改动工作台或准备发布时，构建完整回归所需目标并运行全套测试。

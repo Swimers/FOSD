@@ -1,7 +1,7 @@
 @echo off
 setlocal
 for %%I in ("%~dp0..\..") do set "FOSD_MODEL_ROOT=%%~fI"
-set "BIN=%FOSD_MODEL_ROOT%\build\fosd-widgets\bin\Release"
+set "BIN=%FOSD_MODEL_ROOT%\build\fosd-widgets\deploy\Release"
 set "FOSD_CONFIG_FILE=%BIN%\config\yzx-demo.ini"
 if not exist "%BIN%\FOSD-Classic-QWidgets.exe" (
     echo Build fosd-widgets-release first.

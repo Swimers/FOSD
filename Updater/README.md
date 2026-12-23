@@ -19,7 +19,7 @@ https://github.com/Swimers/FOSD/releases/latest/download/manifest.json
 ```powershell
 $version = '3.6.8'
 
-cmake -S . -B .\build\fosd-widgets `
+cmake --preset fosd-widgets -B .\build\fosd-widgets `
   "-DFOSD_CLASSIC_VERSION=$version"
 
 cmake --build .\build\fosd-widgets `
@@ -27,7 +27,7 @@ cmake --build .\build\fosd-widgets `
   --target FOSD-Classic-QWidgets
 ```
 
-打包前需要有完整的 Windows x64 Release 部署目录，目录根部包含 `FOSD-Classic-QWidgets.exe`，并包含脚本要求的 Qt、VTK 运行库和插件。常用目录为 `build/fosd-widgets/bin/Release`。如果构建产物尚未部署 Qt/VTK 依赖，请先用项目已有的部署流程完成部署。打包脚本只筛选和压缩部署文件，不会编译程序或收集运行库。
+Windows 构建目标输出到 `build/fosd-widgets/deploy/Release`。根目录启动器使用静态 CRT，从 `lib` 加载应用程序和依赖；Qt 插件路径由内嵌的 `qt.conf` 指定。开发机需安装匹配的 Qt、windeployqt、MSVC 运行库和 VTK，构建后请检查部署日志。
 
 ### 2. 生成发行 ZIP
 
@@ -38,14 +38,14 @@ Set-ExecutionPolicy -Scope Process Bypass
 $version = '3.6.8'
 
 .\Updater\Pack-Release.ps1 `
-  -SourceDir '.\build\fosd-widgets\bin\Release' `
+  -SourceDir '.\build\fosd-widgets\deploy\Release' `
   -Version $version `
   -Label 'FOSD_Updater'
 ```
 
-`-SourceDir` 必须指向部署目录，而不是源码仓库根目录。可按实际情况替换为其他部署路径。脚本默认把结果写入项目根目录的 `Release` 文件夹，生成带时间戳的 ZIP 和 `.zip.sha256`，并在 ZIP 内生成 `BUILD-INFO.json`、`SHA256SUMS.txt` 和 `Updater` 子目录所需的客户端脚本。
+`-SourceDir` 必须指向部署目录，而不是源码仓库根目录。可按实际情况替换为其他部署路径。脚本默认把结果写入项目根目录的 `Release` 文件夹，生成带时间戳的 ZIP 和 `.zip.sha256`，并在 ZIP 内生成 `config/BUILD-INFO.json`、`config/SHA256SUMS.txt` 和 `Updater` 子目录所需的客户端脚本。
 
-打包会排除本机 `config/parameters.ini`、其他运行配置、`data` 下的模型/标定/采集文件、日志、测试程序和调试文件。它保留 `config/core-defaults.ini` 和 QSS 主题文件。检查脚本输出的排除数量，并抽查最终 ZIP 内容，确认其中没有本机数据或敏感文件。
+脚本从仓库 `data/Model` 或 `-ModelSourceDir` 指定的目录读取四个默认模型文件，缺失时停止。YZX 配置只导出求解所需的几何字段。排除本机参数、其他模型、采集记录和调试文件。模型清单、目录结构和验证步骤见 [发行说明](../Release/README.md)。
 
 版本与文件名示例：
 

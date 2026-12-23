@@ -120,7 +120,7 @@ cmake --build .\build\fosd-widgets `
 
 ```powershell
 .\Updater\Pack-Release.ps1 `
-  -SourceDir '.\build\fosd-widgets\bin\Release' `
+  -SourceDir '.\build\fosd-widgets\deploy\Release' `
   -Version '3.6.8' `
   -Label 'FOSD_IMU'
 ```

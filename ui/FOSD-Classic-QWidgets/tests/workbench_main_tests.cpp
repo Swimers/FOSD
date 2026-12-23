@@ -72,6 +72,38 @@ class WorkbenchMainTests:public QObject {
 
 private slots:
 #ifdef Q_OS_WIN
+ void bundledModels() {
+    using namespace fosd;
+    using Method = Calculation::ReconstructionMethod;
+    if (qEnvironmentVariableIsEmpty("FOSD_BUNDLE_ROOT"))
+        QSKIP("Set FOSD_BUNDLE_ROOT to an extracted release directory");
+    ParameterTestIsolation settings;
+    settings.reset();
+    ClassicWorkbench w;
+    w.show();
+    w.selectPage(1);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    auto &model = w.model();
+    const QDir root(qEnvironmentVariable("FOSD_BUNDLE_ROOT"));
+    for (const auto method : {Method::HyyIfe, Method::Wing3FbgIfe, Method::ImuBSpline,
+                              Method::ImuBSplineSurface, Method::YzxFiveIfe}) {
+        const bool imu = Calculation::isImuMethod(method);
+        const auto name = imu ? "imu_flat_reference_800x400mm.stl"
+                          : method == Method::YzxFiveIfe ? "YZX5.stl" : "LeftWing2_new.stl";
+        const auto old = qgetenv("FOSD_MODEL_ROOT");
+        qputenv("FOSD_MODEL_ROOT",root.absolutePath().toUtf8());
+        const bool selected = model.setReconstructionMethod(method);
+        if (old.isNull()) qunsetenv("FOSD_MODEL_ROOT"); else qputenv("FOSD_MODEL_ROOT",old);
+        QVERIFY(selected);
+        QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+        QCOMPARE(QFileInfo(model.loadedModelPath()), QFileInfo(root.filePath(QString("data/Model/")+name)));
+        QVERIFY(model.originalModel() && model.originalModel()->size() > 0);
+        qInfo() << name << model.originalModel()->size() << "nodes";
+        if (imu) QVERIFY(model.state().imuModelSupported);
+    }
+    QVERIFY(model.state().yzxProfileLoaded && !model.state().fbgConfigured);
+    QVERIFY(!model.state().yzxHasFileReference);
+ }
  void yzxUdpLoopback() {
     using namespace fosd;
     using ui::classic::PanelId;
@@ -95,11 +127,13 @@ private slots:
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     auto &model=w.model();
     const auto old=qgetenv("FOSD_MODEL_ROOT");
-    qputenv("FOSD_MODEL_ROOT",root.absolutePath().toUtf8());
+    const bool bundle = !qEnvironmentVariableIsEmpty("FOSD_BUNDLE_ROOT");
+    qputenv("FOSD_MODEL_ROOT",bundle ? qgetenv("FOSD_BUNDLE_ROOT") : root.absolutePath().toUtf8());
     const bool selected=model.setReconstructionMethod(Calculation::ReconstructionMethod::YzxFiveIfe);
     if (old.isNull()) qunsetenv("FOSD_MODEL_ROOT"); else qputenv("FOSD_MODEL_ROOT",old);
     QVERIFY(selected);
-    QTRY_VERIFY(model.state().hasModel && model.state().fbgConfigured && !model.state().modelPending);
+    QTRY_VERIFY(model.state().hasModel && model.state().yzxProfileLoaded && !model.state().modelPending);
+    QCOMPARE(model.state().fbgConfigured, !bundle);
     QCOMPARE(model.wavelengthSource(),protocol::WavelengthSource::Network);
 
     QUdpSocket reserve;
@@ -113,8 +147,6 @@ private slots:
     auto *panel=w.panelWidget(PanelId::Connection);
     panel->findChild<QPushButton *>("pbtn_OpenNet")->click();
     QTRY_COMPARE(model.connectionState(communication::Channel::Udp),communication::ConnectionState::Ready);
-    panel->findChild<QPushButton *>("pbtn_CalculationStart")->click();
-    QTRY_VERIFY(model.state().solving && !model.state().yzxReplaying);
     w.showPanel(PanelId::InfoPanel);
     model.setCameraLocked(true);
     model.setDeformationScale(20.);
@@ -122,8 +154,6 @@ private slots:
     colors.enabled=true;
     colors.rangeMode=visualization::ColorRangeMode::Automatic;
     QVERIFY(model.setScalarColorSettings(colors));
-    w.findChild<QAction *>("actionStart")->trigger();
-    QTRY_COMPARE(model.state().display,application::DisplayState::Running);
     auto *vtk=w.renderHost()->surface()->findChild<QVTKOpenGLNativeWidget *>();
     QVERIFY(vtk && vtk->isVisible());
 
@@ -202,6 +232,16 @@ private slots:
     sender.start("cmd.exe",{"/d","/c","Start-YZX-UDP.cmd","--port",port,
                             "--interval",QString::number(interval),"--count",QString::number(count)});
     QVERIFY(sender.waitForStarted());
+    if (bundle) {
+        QTRY_VERIFY(parsed > 0);
+        panel->findChild<QPushButton *>("pbtn_WaveLengthReset")->click();
+        QTRY_VERIFY(model.state().fbgConfigured);
+        QVERIFY(parsed < warmup);
+    }
+    panel->findChild<QPushButton *>("pbtn_CalculationStart")->click();
+    QTRY_VERIFY(model.state().solving && !model.state().yzxReplaying);
+    w.findChild<QAction *>("actionStart")->trigger();
+    QTRY_COMPARE(model.state().display,application::DisplayState::Running);
     QTRY_COMPARE_WITH_TIMEOUT(sender.state(),QProcess::NotRunning,(warmup+count)*interval+15000);
     const auto log=sender.readAll();
     QVERIFY2(sender.exitStatus()==QProcess::NormalExit && sender.exitCode()==0,log.constData());

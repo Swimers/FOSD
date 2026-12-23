@@ -5,6 +5,7 @@ param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\Release'),
     [string]$Product = 'FOSD-Classic-QWidgets',
     [string]$Executable = 'FOSD-Classic-QWidgets.exe',
+    [string]$ModelSourceDir = (Join-Path $PSScriptRoot '..\data\Model'),
     [string]$Label = ''
 )
 
@@ -55,15 +56,31 @@ $verifyDir = Join-Path $work 'verify'
 $tempArchive = Join-Path $output ('.' + $archiveName + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
 $tempChecksum = $checksumPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
 
+# Keep Qt's plugin categories intact; ordinary DLLs belong on the loader's
+# library search path even if an extra build step emitted them elsewhere.
+function Get-ReleasePath([string]$Relative, [IO.FileInfo]$File) {
+    $top = $Relative.Split('/')[0]
+    if ($top -ieq 'lib') { return $Relative }
+    if ($top -in @('bearer', 'iconengines', 'imageformats', 'platforms', 'platformthemes',
+                   'printsupport', 'sqldrivers', 'styles', 'tls')) {
+        return "lib/plugins/$Relative"
+    }
+    if ($top -in @('plugins', 'translations')) { return "lib/$Relative" }
+    if ($File.Extension -ieq '.dll') { return "lib/$($File.Name)" }
+    return $Relative
+}
+
 try {
     New-Item -ItemType Directory -Path $payload | Out-Null
     $sourceFiles = @(Get-ChildItem -LiteralPath $source -File -Recurse -Force | Sort-Object FullName)
     $included = [Collections.Generic.List[object]]::new()
+    $destinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $excludedCount = 0
     $requiredFiles = @(
-        'Qt5Core.dll', 'Qt5Gui.dll', 'Qt5Widgets.dll', 'Qt5Network.dll',
-        'Qt5SerialPort.dll', 'Qt5Sql.dll', 'platforms/qwindows.dll',
-        'sqldrivers/qsqlite.dll', 'vtkCommonCore-8.2.dll', "config/core-defaults.ini"
+        'lib/FOSD-Classic-Application.dll', 'lib/Qt5Core.dll', 'lib/Qt5Gui.dll',
+        'lib/Qt5Widgets.dll', 'lib/Qt5Network.dll', 'lib/Qt5SerialPort.dll', 'lib/Qt5Sql.dll',
+        'lib/plugins/platforms/qwindows.dll', 'lib/plugins/sqldrivers/qsqlite.dll',
+        'lib/vtkCommonCore-8.2.dll', 'lib/msvcp140.dll', 'lib/vcruntime140.dll', 'config/core-defaults.ini'
     )
 
     foreach ($file in $sourceFiles) {
@@ -74,6 +91,9 @@ try {
         $include = $true
 
         if ($parts | Where-Object { $_ -in @('.git', '.vs', '.vscode', 'Testing', 'tests', 'test', 'logs', 'log', 'CrashDumps') }) {
+            $include = $false
+        }
+        elseif ($parts.Count -eq 1 -and $relative -ine $Executable -and $file.Extension -ine '.dll') {
             $include = $false
         }
         elseif ($parts[0] -ieq 'Updater') { $include = $false }
@@ -96,6 +116,10 @@ try {
         )) { $include = $false }
 
         if (-not $include) { $excludedCount++; continue }
+        $relative = Get-ReleasePath $relative $file
+        if (-not $destinations.Add($relative)) {
+            throw "Multiple deployment files map to '$relative'. Rebuild in a clean deployment directory."
+        }
         $target = Join-SafePath $payload $relative
         New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
         Copy-Item -LiteralPath $file.FullName -Destination $target -ErrorAction Stop
@@ -116,8 +140,43 @@ try {
 
     foreach ($required in $requiredFiles) {
         if (-not (Test-Path -LiteralPath (Join-SafePath $payload $required) -PathType Leaf)) {
-            throw "Deployment is incomplete; required runtime file is missing: $required"
+            throw "Deployment is incomplete; required runtime file is missing: $required. Build FOSD-Classic-QWidgets in Release and use deploy/Release."
         }
+    }
+    foreach ($modelPath in Get-BundledModelPaths) {
+        $modelName = Split-Path -Leaf $modelPath
+        $modelSource = Join-SafePath $ModelSourceDir $modelName
+        if (-not (Test-Path -LiteralPath $modelSource -PathType Leaf)) {
+            throw "Required default model is missing: $modelSource"
+        }
+        $modelTarget = Join-SafePath $payload $modelPath
+        New-Item -ItemType Directory -Path (Split-Path -Parent $modelTarget) -Force | Out-Null
+        if ($modelName -ieq 'YZX5.json') {
+            # Publish only geometry. referenceNm is a measurement from the local instrument.
+            $profile = Get-Content -LiteralPath $modelSource -Raw -Encoding UTF8 | ConvertFrom-Json
+            $geometry = [ordered]@{}
+            foreach ($key in @('version', 'sensorPos', 'sectionX', 'beta', 'bounds')) {
+                $geometry[$key] = $profile.$key
+            }
+            if ($geometry.version -ne 1 -or $geometry.sensorPos.Count -ne 5 -or $geometry.bounds.Count -ne 2) {
+                throw "Invalid five-beam geometry: $modelSource"
+            }
+            [IO.File]::WriteAllText($modelTarget, ($geometry | ConvertTo-Json -Depth 12 -Compress), [Text.UTF8Encoding]::new($false))
+        }
+        else {
+            Copy-Item -LiteralPath $modelSource -Destination $modelTarget -ErrorAction Stop
+        }
+        $included.Add([pscustomobject]@{ Source = $modelTarget; Relative = $modelPath })
+    }
+    foreach ($doc in @('LICENSE', "Release/V$Version.md")) {
+        $docSource = Join-Path $PSScriptRoot "../$doc"
+        if (-not (Test-Path -LiteralPath $docSource -PathType Leaf)) { continue }
+        $relative = if ($doc -eq 'LICENSE') { 'docs/LICENSE' } else { 'docs/RELEASE-NOTES.md' }
+        if (-not $destinations.Add($relative)) { throw "Duplicate document: $relative" }
+        $target = Join-SafePath $payload $relative
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Copy-Item -LiteralPath $docSource -Destination $target
+        $included.Add([pscustomobject]@{ Source = $target; Relative = $relative })
     }
     if ($included.Count -gt 20000) { throw 'Deployment has too many files (maximum 20,000).' }
     [long]$uncompressedBytes = 0
@@ -134,17 +193,17 @@ try {
         fileCount = $included.Count + 2
         excludedLocalOrBuildFiles = $excludedCount
     }
-    $metadataPath = Join-Path $payload 'BUILD-INFO.json'
+    $metadataPath = Join-Path $payload 'config/BUILD-INFO.json'
     [IO.File]::WriteAllText($metadataPath, ($buildInfo | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
-    $included.Add([pscustomobject]@{ Source = $metadataPath; Relative = 'BUILD-INFO.json' })
+    $included.Add([pscustomobject]@{ Source = $metadataPath; Relative = 'config/BUILD-INFO.json' })
 
     $checksumLines = foreach ($item in $included | Sort-Object Relative) {
         $hash = (Get-FileHash -LiteralPath $item.Source -Algorithm SHA256).Hash.ToLowerInvariant()
         "$hash  $($item.Relative)"
     }
-    $checksumFile = Join-Path $payload 'SHA256SUMS.txt'
+    $checksumFile = Join-Path $payload 'config/SHA256SUMS.txt'
     [IO.File]::WriteAllLines($checksumFile, [string[]]$checksumLines, [Text.UTF8Encoding]::new($false))
-    $included.Add([pscustomobject]@{ Source = $checksumFile; Relative = 'SHA256SUMS.txt' })
+    $included.Add([pscustomobject]@{ Source = $checksumFile; Relative = 'config/SHA256SUMS.txt' })
 
     $stream = [IO.File]::Open($tempArchive, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     try {

@@ -241,7 +241,8 @@ void VisualizationPresenter::refresh() {
         const bool yzx = s.reconstructionMethod == ReconstructionMethod::YzxFiveIfe;
         QString status;
         if (yzx)
-            status = !s.fbgConfigured ? tr("请载入 YZX5.stl 和同名 JSON")
+            status = !s.yzxProfileLoaded ? tr("请载入 YZX5.stl 和同名 JSON")
+                     : !s.fbgConfigured ? tr("请在无载状态下采集波长并置零")
                      : s.yzxReplaying && !running ? tr("实测回放已暂停")
                      : s.yzxReplaying ? tr("实测回放中 · 覆膜插值")
                      : tr("CH0/2/4/6/8 各 6 点 · 覆膜插值");
@@ -282,7 +283,7 @@ void VisualizationPresenter::refresh() {
         selectionChanged(m_model->selectedPoint());
     } else if (m_panel == PanelId::ReplayPanel) {
         const bool yzx = s.reconstructionMethod == ReconstructionMethod::YzxFiveIfe;
-        const bool ready = yzx && s.fbgConfigured && s.hasModel && !s.modelPending;
+        const bool ready = yzx && s.yzxProfileLoaded && s.hasModel && !s.modelPending;
         const bool recording = s.recording != application::RecordingState::Stopped;
         const QString source = ready ? QFileInfo(m_model->loadedModelPath()).completeBaseName() +
                                            QStringLiteral(".replay.json")
@@ -290,12 +291,13 @@ void VisualizationPresenter::refresh() {
         const QString status = s.yzxReplaying
             ? (s.display == application::DisplayState::Paused ? tr("已暂停") : tr("回放中"))
             : s.modelPending ? tr("载入中") : !ready ? tr("等待模型")
+            : !s.yzxHasFileReference ? tr("回放需要含参考波长的 JSON")
             : recording ? tr("请先停止录制") : tr("待回放");
         present(m_panel, {{"label_ReplayHint.visible", !yzx},
                           {"group_YzxReplay.visible", yzx},
                           {"label_ReplaySource", source},
                           {"label_ReplayStatus", status},
-                          {"pbtn_YzxReplay.enabled", s.yzxReplaying || (ready && !recording)},
+                          {"pbtn_YzxReplay.enabled", s.yzxReplaying || (ready && s.yzxHasFileReference && !recording)},
                           {"pbtn_YzxReplay", s.yzxReplaying ? tr("停止回放") : tr("实测回放")}});
         poll();
     } else if (m_panel == PanelId::InfoPanel) {

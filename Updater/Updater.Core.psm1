@@ -1,6 +1,13 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Get-BundledModelPaths {
+    'data/Model/LeftWing2_new.stl'
+    'data/Model/imu_flat_reference_800x400mm.stl'
+    'data/Model/YZX5.stl'
+    'data/Model/YZX5.json'
+}
+
 function Assert-PlainPath([string]$Path) {
     $current = [IO.Path]::GetFullPath($Path)
     while ($current) {

@@ -98,6 +98,7 @@ try {
         $packOutput = Join-Path $testRoot 'pack-output'
         [IO.File]::WriteAllBytes((Join-Path $testRoot 'fixture-copy.exe'), [byte[]]@(1, 2, 3, 4))
         foreach ($runtime in @(
+            'lib/FOSD-Classic-Application.dll', 'extra/msvcp140.dll', 'vcruntime140.dll',
             'Qt5Core.dll', 'Qt5Gui.dll', 'Qt5Widgets.dll', 'Qt5Network.dll', 'Qt5SerialPort.dll',
             'Qt5Sql.dll', 'platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'vtkCommonCore-8.2.dll',
             'config/core-defaults.ini', 'config/parameters.ini', 'config/private.ini', 'data/QSS/theme.qss',
@@ -105,7 +106,11 @@ try {
             'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe', 'qt.conf', 'LICENSE'
         )) { Put (Join-Path $deploy $runtime) ("fixture: $runtime") }
         Copy-Item -LiteralPath (Join-Path $testRoot 'fixture-copy.exe') -Destination (Join-Path $deploy $executable)
-        $result = & $packScript -SourceDir $deploy -Version '3.0.1' -OutputDirectory $packOutput `
+        $models = Join-Path $testRoot 'models'
+        foreach ($path in Get-BundledModelPaths) { Put (Join-Path $models (Split-Path -Leaf $path)) 'fixture' }
+        Put (Join-Path $models 'YZX5.json') '{"version":1,"sensorPos":[1,2,3,4,5],"sectionX":[],"beta":[],"bounds":[[],[]],"referenceNm":[1550],"private":"secret"}'
+        Put (Join-Path $models 'YZX5.replay.json') 'private'
+        $result = & $packScript -ModelSourceDir $models -SourceDir $deploy -Version '3.0.1' -OutputDirectory $packOutput `
             -Product $product -Executable $executable -Label 'fixture'
         Assert-True (Test-Path -LiteralPath $result.Archive) 'ZIP was not created.'
         Assert-True (Test-Path -LiteralPath ($result.Archive + '.sha256')) 'ZIP checksum sidecar was not created.'
@@ -113,10 +118,21 @@ try {
         $zip = [IO.Compression.ZipFile]::OpenRead($result.Archive)
         try {
             $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-            foreach ($required in @("$product-3.0.1-win64-fixture-", "/$executable", '/config/core-defaults.ini', '/data/QSS/theme.qss', '/data/QSS/LICENSE', '/BUILD-INFO.json', '/SHA256SUMS.txt', '/Updater/UpdateClient.ps1', '/Updater/Updater.Core.psm1')) {
+            foreach ($required in @("$product-3.0.1-win64-fixture-", "/$executable", '/config/core-defaults.ini', '/data/QSS/theme.qss', '/data/QSS/LICENSE', '/config/BUILD-INFO.json', '/config/SHA256SUMS.txt',
+                    '/lib/msvcp140.dll', '/lib/Qt5Core.dll', '/lib/plugins/platforms/qwindows.dll', '/docs/LICENSE', '/Updater/UpdateClient.ps1', '/Updater/Updater.Core.psm1')) {
                 Assert-True ([bool]($names | Where-Object { $_.Contains($required) })) "Expected packaged path missing: $required"
             }
-            foreach ($forbidden in @('parameters.ini', 'private.ini', 'private.stl', 'capture.csv', 'runtime.log', 'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe')) {
+            $files = @($names | ForEach-Object { $_.Substring($_.IndexOf('/') + 1) })
+            Assert-True ((@($files -notmatch '/') -join ',') -eq $executable) 'Only the launcher belongs at the root.'
+            Assert-True (-not ($files -match '\.dll$' -notmatch '^lib/')) 'DLL outside lib.'
+            foreach ($path in Get-BundledModelPaths) {
+                Assert-True ($path -in $files) "Missing bundled model: $path"
+            }
+            $jsonEntry = $zip.Entries | Where-Object { $_.FullName -like '*/data/Model/YZX5.json' }
+            $reader = [IO.StreamReader]::new($jsonEntry.Open())
+            try { Assert-True ($reader.ReadToEnd() -notmatch 'referenceNm|secret') 'Private YZX fields leaked.' }
+            finally { $reader.Dispose() }
+            foreach ($forbidden in @('YZX5.replay.json', 'parameters.ini', 'private.ini', 'private.stl', 'capture.csv', 'runtime.log', 'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe')) {
                 Assert-True (-not [bool]($names | Where-Object { $_.EndsWith($forbidden, [StringComparison]::OrdinalIgnoreCase) })) "Private/build file leaked into package: $forbidden"
             }
         }
@@ -144,6 +160,8 @@ try {
     $payload = Join-Path $testRoot 'payload\version-wrapper'
     Put (Join-Path $payload 'config/parameters.ini') 'PUBLISHER PRIVATE CONFIG'
     Put (Join-Path $payload 'config/core-defaults.ini') 'new-defaults'
+    Put (Join-Path $payload 'data/Model/LeftWing2_new.stl') 'new-wing'
+    Put (Join-Path $payload 'data/Model/YZX5.json') 'default-geometry'
     Put (Join-Path $payload 'data/model.stl') 'PUBLISHER PRIVATE MODEL'
     Put (Join-Path $payload 'Qt5Core.dll') 'new-dll'
     Put (Join-Path $payload 'plugins/plugin.dll') 'new-plugin'
@@ -151,6 +169,7 @@ try {
     [IO.File]::WriteAllBytes((Join-Path $payload $executable), $exeBytes)
     Put (Join-Path $install 'config/parameters.ini') 'local-config'
     Put (Join-Path $install 'config/core-defaults.ini') 'old-defaults'
+    Put (Join-Path $install 'data/Model/YZX5.json') 'local-profile'
     Put (Join-Path $install 'data/model.stl') 'local-model'
     Put (Join-Path $install 'Qt5Core.dll') 'old-dll'
     Put (Join-Path $install 'obsolete.dll') 'keep-old-unmanaged'
@@ -291,6 +310,8 @@ try {
         Assert-True ((Read (Join-Path $install 'Qt5Core.dll')) -eq 'new-dll') 'DLL not updated.'
         Assert-True ((Read (Join-Path $install 'plugins/plugin.dll')) -eq 'new-plugin') 'New plugin missing.'
         Assert-True ((Read (Join-Path $install 'config/parameters.ini')) -eq 'local-config') 'Local parameters overwritten.'
+        Assert-True ((Read (Join-Path $install 'data/Model/LeftWing2_new.stl')) -eq 'new-wing') 'Default wing missing.'
+        Assert-True ((Read (Join-Path $install 'data/Model/YZX5.json')) -eq 'local-profile') 'Local profile overwritten.'
         Assert-True ((Read (Join-Path $install 'data/model.stl')) -eq 'local-model') 'Local model overwritten.'
         Assert-True ((Read (Join-Path $install 'config/core-defaults.ini')) -eq 'new-defaults') 'Defaults did not update.'
         Assert-True ((Read (Join-Path $install 'obsolete.dll')) -eq 'keep-old-unmanaged') 'Unmanaged file deleted.'

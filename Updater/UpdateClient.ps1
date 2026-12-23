@@ -96,11 +96,14 @@ try {
     if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ne $manifest.sha256) { throw 'Package SHA-256 mismatch.' }
     $payload = Expand-UpdateArchive $archivePath (Join-Path $transaction 'extract') $Executable
     $entries = @()
+    $bundledModels = @(Get-BundledModelPaths)
     foreach ($file in @(Get-ChildItem -LiteralPath $payload -File -Recurse -Force | Sort-Object FullName)) {
         $relative = $file.FullName.Substring($payload.TrimEnd('\').Length + 1).Replace('\', '/')
-        # Keep local runtime parameters and data; update the shipped defaults template.
-        if ($relative -ieq 'config/parameters.ini' -or $relative -imatch '^data(?:/|$)') { continue }
+        # Install missing preset models without replacing local meshes or calibration.
+        if ($relative -ieq 'config/parameters.ini' -or
+            ($relative -imatch '^data(?:/|$)' -and $relative -notin $bundledModels)) { continue }
         $target = Join-SafePath $installPath $relative
+        if ($relative -in $bundledModels -and (Test-Path -LiteralPath $target -PathType Leaf)) { continue }
         if (Test-Path -LiteralPath $target -PathType Container) { throw "File/directory conflict: $relative" }
         $entries += [pscustomobject]@{
             path = $relative; existed = (Test-Path -LiteralPath $target -PathType Leaf)
