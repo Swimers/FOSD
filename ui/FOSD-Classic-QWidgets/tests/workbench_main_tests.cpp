@@ -82,8 +82,19 @@ private slots:
     auto &model=w.model();
     auto *page=w.panelWidget(ui::classic::PanelId::Visualization);
     auto *methods=page->findChild<QComboBox *>("cbox_ReconstructionMethod");
-    auto *replay=page->findChild<QPushButton *>("pbtn_YzxReplay");
-    QVERIFY(methods && replay);
+    auto *panel=w.panelWidget(ui::classic::PanelId::ReplayPanel);
+    auto *replay=panel->findChild<QPushButton *>("pbtn_YzxReplay");
+    auto *progress=panel->findChild<QLabel *>("label_ReplayFrame");
+    auto *status=panel->findChild<QLabel *>("label_ReplayStatus");
+    auto *open=page->findChild<QAction *>("actionReplayDock");
+    auto *dock=qobject_cast<QDockWidget *>(panel->parentWidget());
+    QVERIFY(methods && replay && progress && status && open && dock);
+    QCOMPARE(page->findChildren<QPushButton *>("pbtn_YzxReplay").size(),1);
+    QVERIFY(!replay->isVisible());
+    dock->close();
+    open->trigger();
+    QTRY_VERIFY(!dock->visibleRegion().isEmpty());
+    QVERIFY(!replay->isVisible());
     methods->setCurrentIndex(3);
     QVERIFY(QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, 3)));
     if (old.isNull()) qunsetenv("FOSD_MODEL_ROOT"); else qputenv("FOSD_MODEL_ROOT",old);
@@ -137,11 +148,17 @@ private slots:
         QVERIFY(vtk);
         QVERIFY(vtk->grabFramebuffer().save(qEnvironmentVariable("YZX_SCREENSHOT")));
     }
-    QVERIFY(model.setDisplayState(application::DisplayState::Paused));
+    QTRY_VERIFY(progress->text().contains("/ 417"));
+    if (qEnvironmentVariableIsSet("YZX_WINDOW_SCREENSHOT"))
+        QVERIFY(w.grab().save(qEnvironmentVariable("YZX_WINDOW_SCREENSHOT")));
+    page->findChild<QAction *>("actionPause")->trigger();
+    QCOMPARE(model.state().display,application::DisplayState::Paused);
+    QCOMPARE(status->text(),QString::fromUtf8("已暂停"));
     const auto paused=model.displayedResult();
     QTest::qWait(250);
     QCOMPARE(model.displayedResult().get(),paused.get());
-    QVERIFY(model.setDisplayState(application::DisplayState::Running));
+    page->findChild<QAction *>("actionStart")->trigger();
+    QCOMPARE(model.state().display,application::DisplayState::Running);
     QTRY_VERIFY(model.displayedResult() && model.displayedResult()->sourceFrame->revision>
                 b->sourceFrame->revision);
     replay->click();
@@ -149,6 +166,8 @@ private slots:
     QVERIFY(!model.result());
     QVERIFY(model.setReconstructionMethod(Calculation::ReconstructionMethod::ModelPreview));
     QVERIFY(!model.originalModel());
+    QVERIFY(progress->text().isEmpty());
+    QVERIFY(!replay->isVisible());
  }
  void switchReconstructionMethod() {
     using namespace fosd;
@@ -740,8 +759,8 @@ private slots:
   w.selectPage(1); QCoreApplication::processEvents();
   auto *page=qobject_cast<QMainWindow *>(w.panelWidget(PanelId::Visualization));
   auto *model=page->findChild<QDockWidget *>("fosdDock0");
-  QCOMPARE(page->tabifiedDockWidgets(model).size(),2);
-  for(const auto panel:{PanelId::ModelPanel,PanelId::ScenePanel,PanelId::InfoPanel}) {
+  QCOMPARE(page->tabifiedDockWidgets(model).size(),3);
+  for(const auto panel:{PanelId::ModelPanel,PanelId::ScenePanel,PanelId::InfoPanel,PanelId::ReplayPanel}) {
    w.showPanel(panel); QCoreApplication::processEvents();
    auto *dock=qobject_cast<QDockWidget *>(w.panelWidget(panel)->parentWidget());
    QVERIFY(dock); QCOMPARE(page->dockWidgetArea(dock),Qt::LeftDockWidgetArea);

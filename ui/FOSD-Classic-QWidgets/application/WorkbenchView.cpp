@@ -21,6 +21,7 @@
 #include "FOSD-Classic-QWidgets/features/visualization/views/disp3dwindow.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dinfodockpanel.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dmodeldockpanel.h"
+#include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dreplaydockpanel.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dviewdockpanel.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointedit.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointselect.h"
@@ -50,6 +51,8 @@ QWidget *createPanelView(PanelId panel, QWidget *parent) {
             return new VisualizationView(parent);
         case PanelId::InfoPanel:
             return new InfoPanelView(parent);
+        case PanelId::ReplayPanel:
+            return new ReplayPanelView(parent);
         case PanelId::ScenePanel:
             return new ScenePanelView(parent);
         case PanelId::ModelPanel:
@@ -111,8 +114,9 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
 
     auto *visualization = qobject_cast<QMainWindow *>(
         panelWidget(PanelId::Visualization)); // Visualization 转化为 QMainWindow
-    const QVector<PanelId> docks{PanelId::ModelPanel, PanelId::ScenePanel, PanelId::InfoPanel};
-    const QStringList dockTitles{tr("模型配置"), tr("场景与相机"), tr("模型信息")};
+    const QVector<PanelId> docks{PanelId::ModelPanel, PanelId::ScenePanel, PanelId::InfoPanel,
+                                 PanelId::ReplayPanel};
+    const QStringList dockTitles{tr("模型配置"), tr("场景与相机"), tr("模型信息"), tr("数据回放")};
     for (int index = 0; index < docks.size(); ++index) {
         auto *dock = new QDockWidget(dockTitles[index], visualization);
         dock->setObjectName(QStringLiteral("fosdDock%1").arg(index));
@@ -123,7 +127,7 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
         m_docks.insert(int(docks[index]), dock);
     }
     auto *modelDock = m_docks.value(int(PanelId::ModelPanel));
-    for (auto panel : {PanelId::ScenePanel, PanelId::InfoPanel})
+    for (auto panel : docks.mid(1))
         visualization->tabifyDockWidget(modelDock, m_docks.value(int(panel)));
     visualization->setTabPosition(Qt::LeftDockWidgetArea, QTabWidget::North);
     visualization->resizeDocks({modelDock}, {280}, Qt::Horizontal);
@@ -177,8 +181,11 @@ void WorkbenchView::initializeWindowGeometry() {
          available.top() + qMax(0, (available.height() - height()) / 2));
     if (auto *visualization = qobject_cast<QMainWindow *>(panelWidget(PanelId::Visualization))) {
         if (auto *modelDock = m_docks.value(int(PanelId::ModelPanel))) {
-            const int fontBased = qMax(240, fontMetrics().averageCharWidth() * 34);
-            const int dockWidth = qBound(240, qMin(fontBased, width() / 4), 340);
+            // Reserve space for the four dock titles, including tab padding.
+            int tabsWidth = 0;
+            for (auto *dock : m_docks)
+                tabsWidth += dock->fontMetrics().horizontalAdvance(dock->windowTitle()) + 16;
+            const int dockWidth = qBound(280, qMin(tabsWidth, width() / 3), 360);
             visualization->resizeDocks({modelDock}, {dockWidth}, Qt::Horizontal);
         }
     }
@@ -273,8 +280,8 @@ void WorkbenchView::applyTheme(bool dark) {
     setPalette(colors);
     const QString mode = dark ? QStringLiteral("dark") : QStringLiteral("light");
     const QMap<QString, QString> toolbarIcons{{"actionModelDock", "cube"}, {"actionInforDock", "info"},
-        {"actionViewDock", "scene"}, {"actionStart", "play"}, {"actionPause", "pause"},
-        {"actionStop", "stop"}, {"actionReset", "reset"}};
+        {"actionViewDock", "scene"}, {"actionReplayDock", "replay"}, {"actionStart", "play"},
+        {"actionPause", "pause"}, {"actionStop", "stop"}, {"actionReset", "reset"}};
     for (auto it = toolbarIcons.constBegin(); it != toolbarIcons.constEnd(); ++it)
         panelWidget(PanelId::Visualization)->findChild<QAction *>(it.key())->setIcon(
             QIcon(QString(":/fosd-ui/icons/%1-%2.svg").arg(it.value(), mode)));

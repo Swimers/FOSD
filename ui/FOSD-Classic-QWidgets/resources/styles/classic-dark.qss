@@ -79,6 +79,7 @@ QTabBar::tab {
     background-color: #171e2b; color: #b1bfd2; border: 1px solid transparent;
     border-bottom: 2px solid transparent; padding: 8px 14px; margin-right: 3px; min-width: 56px;
 }
+QMainWindow#disp3dwindow > QTabBar::tab { padding: 8px 5px; margin-right: 1px; min-width: 52px; }
 QTabBar::tab:hover { background-color: #33455f; color: #e6edf7; }
 QTabBar::tab:selected { background-color: #202a3a; color: #357cca; border-bottom-color: #357cca; font-weight: 600; }
 QTabBar::tab:disabled { color: #8392a8; }

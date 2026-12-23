@@ -34,6 +34,7 @@ bool VisualizationPresenter::localAction(const QString &action, const QVariantMa
     const QMap<QString, PanelId> targets{{"actionModelDock", PanelId::ModelPanel},
                                          {"actionViewDock", PanelId::ScenePanel},
                                          {"actionInforDock", PanelId::InfoPanel},
+                                         {"actionReplayDock", PanelId::ReplayPanel},
                                          {"actionBackData", PanelId::HardwareData}};
     if (targets.contains(action))
         return showPanel(targets[action]);
@@ -60,6 +61,8 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
     const auto &a = action;
     const auto &f = fields;
     auto &view = *m_model;
+    if (m_panel == PanelId::ReplayPanel)
+        return a == "pbtn_YzxReplay" && view.toggleYzxReplay(&message);
     if (m_panel == PanelId::Visualization) {
         if (a == "cbox_ReconstructionMethod") {
             const int selected = index(f, a);
@@ -79,8 +82,6 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
             refresh();
             return success;
         }
-        if (a == "pbtn_YzxReplay")
-            return view.toggleYzxReplay(&message);
         if (a == "pbtn_CaptureImuReference")
             return view.captureImuReference(&message);
         if (a != "actionStart" && a != "actionPause" && a != "actionStop" && a != "actionReset")
@@ -95,6 +96,10 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
                                                 : application::DisplayState::Stopped;
         success = view.setDisplayState(state, &message);
         if (success) {
+            if (view.state().yzxReplaying) {
+                message = a == "actionStart" ? tr("已继续五梁回放") : tr("已暂停五梁回放");
+                return true;
+            }
             message = a == "actionStart" ? tr("已开始实时重构显示")
                       : a == "actionPause" ? tr("已暂停显示，通信、解算和存储继续运行")
                                           : tr("已停止显示更新");
@@ -189,6 +194,8 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
     return success;
 }
 void VisualizationPresenter::bindModel() {
+    if (m_panel == PanelId::ReplayPanel)
+        return; // State changes drive controls. The shared poll timer updates frame numbers.
     connect(m_model, &application::WorkbenchModel::dataChanged, this,
             &VisualizationPresenter::refresh);
     if (m_panel == PanelId::ScenePanel) {
@@ -235,6 +242,7 @@ void VisualizationPresenter::refresh() {
         QString status;
         if (yzx)
             status = !s.fbgConfigured ? tr("请载入 YZX5.stl 和同名 JSON")
+                     : s.yzxReplaying && !running ? tr("实测回放已暂停")
                      : s.yzxReplaying ? tr("实测回放中 · 覆膜插值")
                      : tr("CH0/2/4/6/8 各 6 点 · 覆膜插值");
         else if (preview)
@@ -262,9 +270,6 @@ void VisualizationPresenter::refresh() {
             {{"cbox_ReconstructionMethod",
               QVariantMap{{"index", int(method - ReconstructionMethods.begin())}}},
              {"cbox_ReconstructionMethod.enabled", !s.configurationPending},
-             {"pbtn_YzxReplay.visible", yzx},
-             {"pbtn_YzxReplay.enabled", yzx && s.fbgConfigured && !s.modelPending},
-             {"pbtn_YzxReplay", s.yzxReplaying ? tr("停止回放") : tr("实测回放")},
              {"pbtn_CaptureImuReference.visible", imu && !direct},
              {"pbtn_CaptureImuReference.enabled",
               imu && !direct && s.imuConnected && s.imuFrameAvailable && !s.configurationPending},
@@ -275,6 +280,24 @@ void VisualizationPresenter::refresh() {
              {"actionStop.enabled", s.hasModel && s.display != application::DisplayState::Stopped},
              {"actionReset.enabled", !preview && s.hasModel}});
         selectionChanged(m_model->selectedPoint());
+    } else if (m_panel == PanelId::ReplayPanel) {
+        const bool yzx = s.reconstructionMethod == ReconstructionMethod::YzxFiveIfe;
+        const bool ready = yzx && s.fbgConfigured && s.hasModel && !s.modelPending;
+        const bool recording = s.recording != application::RecordingState::Stopped;
+        const QString source = ready ? QFileInfo(m_model->loadedModelPath()).completeBaseName() +
+                                           QStringLiteral(".replay.json")
+                                     : tr("请载入五梁 STL 和同名 JSON");
+        const QString status = s.yzxReplaying
+            ? (s.display == application::DisplayState::Paused ? tr("已暂停") : tr("回放中"))
+            : s.modelPending ? tr("载入中") : !ready ? tr("等待模型")
+            : recording ? tr("请先停止录制") : tr("待回放");
+        present(m_panel, {{"label_ReplayHint.visible", !yzx},
+                          {"group_YzxReplay.visible", yzx},
+                          {"label_ReplaySource", source},
+                          {"label_ReplayStatus", status},
+                          {"pbtn_YzxReplay.enabled", s.yzxReplaying || (ready && !recording)},
+                          {"pbtn_YzxReplay", s.yzxReplaying ? tr("停止回放") : tr("实测回放")}});
+        poll();
     } else if (m_panel == PanelId::InfoPanel) {
         const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
         present(PanelId::InfoPanel,
@@ -287,7 +310,23 @@ void VisualizationPresenter::refresh() {
     }
 }
 void VisualizationPresenter::poll() {
-    if (!m_model || m_panel != PanelId::InfoPanel)
+    if (!m_model)
+        return;
+    if (m_panel == PanelId::ReplayPanel) {
+        const int total = m_model->yzxReplayFrameCount();
+        const auto result = m_model->displayedResult();
+        const auto frame = result ? result->sourceFrame : nullptr;
+        const quint64 revision = total && frame && frame->protocolId == QStringLiteral("YZX.Replay")
+                                     ? frame->revision : 0;
+        if (revision != m_presentedResult) {
+            m_presentedResult = revision;
+            const QString progress = revision ? tr("%1 / %2 帧").arg((revision - 1) % total + 1).arg(total)
+                                              : QString();
+            present(m_panel, {{"label_ReplayFrame", progress}});
+        }
+        return;
+    }
+    if (m_panel != PanelId::InfoPanel)
         return;
     const auto result = m_model->displayedResult();
     if (!result) {

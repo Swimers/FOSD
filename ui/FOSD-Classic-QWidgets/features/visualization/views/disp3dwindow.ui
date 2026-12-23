@@ -45,13 +45,6 @@
               </widget>
             </item>
             <item>
-              <widget class="QPushButton" name="pbtn_YzxReplay">
-                <property name="visible"><bool>false</bool></property>
-                <property name="text"><string>实测回放</string></property>
-                <property name="toolTip"><string>使用模型同目录的实测数据循环回放，关闭实时解算。膜内位移由边界插值。</string></property>
-              </widget>
-            </item>
-            <item>
               <widget class="QPushButton" name="pbtn_CaptureImuReference">
                 <property name="enabled"><bool>false</bool></property>
                 <property name="visible"><bool>false</bool></property>
@@ -61,14 +54,14 @@
             </item>
             <item>
               <widget class="QLabel" name="label_ReconstructionStatus">
+                <property name="sizePolicy">
+                  <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
+                    <horstretch>1</horstretch>
+                    <verstretch>0</verstretch>
+                  </sizepolicy>
+                </property>
                 <property name="wordWrap"><bool>true</bool></property>
               </widget>
-            </item>
-            <item>
-              <spacer name="spacer_ReconstructionControls">
-                <property name="orientation"><enum>Qt::Horizontal</enum></property>
-                <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
-              </spacer>
             </item>
           </layout>
         </item>
@@ -131,6 +124,7 @@
       <addaction name="actionModelDock" />
       <addaction name="actionInforDock" />
       <addaction name="actionViewDock" />
+      <addaction name="actionReplayDock" />
       <addaction name="separator" />
       <addaction name="actionStart" />
       <addaction name="actionPause" />
@@ -165,6 +159,10 @@
       <property name="text">
         <string>ViewDock</string>
       </property>
+    </action>
+    <action name="actionReplayDock">
+      <property name="text"><string>数据回放</string></property>
+      <property name="toolTip"><string>打开数据回放面板</string></property>
     </action>
     <action name="actionStart">
       <property name="enabled"><bool>false</bool></property>

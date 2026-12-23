@@ -14,7 +14,7 @@ WorkbenchPresenter::WorkbenchPresenter(IWorkbenchView *view, application::Workbe
         PanelId::Main,          PanelId::Connection,   PanelId::ChannelCalibration,
         PanelId::Visualization, PanelId::ModelPanel,   PanelId::ScenePanel,
         PanelId::InfoPanel,     PanelId::KeyPointEdit, PanelId::KeyPointSelect,
-        PanelId::HardwareData};
+        PanelId::ReplayPanel,   PanelId::HardwareData};
 
     for (auto panel : panels) {
         auto *v = view->panelView(panel);
@@ -32,6 +32,7 @@ WorkbenchPresenter::WorkbenchPresenter(IWorkbenchView *view, application::Workbe
         case PanelId::Visualization:
         case PanelId::ScenePanel:
         case PanelId::InfoPanel:
+        case PanelId::ReplayPanel:
             p = new VisualizationPresenter(panel, v, view, this);
             break;
         case PanelId::ModelPanel:

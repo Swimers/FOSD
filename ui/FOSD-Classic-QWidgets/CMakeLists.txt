@@ -46,6 +46,7 @@ add_library(fosd_classic_widgets STATIC
     features/connection/views/channlCalibration.h features/connection/views/channlCalibration.cpp features/connection/views/channlCalibration.ui
     features/visualization/views/disp3dwindow.h features/visualization/views/disp3dwindow.cpp features/visualization/views/disp3dwindow.ui
     features/visualization/views/docks/disp3dinfodockpanel.h features/visualization/views/docks/disp3dinfodockpanel.cpp features/visualization/views/docks/disp3dinfodockpanel.ui
+    features/visualization/views/docks/disp3dreplaydockpanel.h features/visualization/views/docks/disp3dreplaydockpanel.cpp features/visualization/views/docks/disp3dreplaydockpanel.ui
     features/visualization/views/docks/disp3dviewdockpanel.h features/visualization/views/docks/disp3dviewdockpanel.cpp features/visualization/views/docks/disp3dviewdockpanel.ui
     features/visualization/views/docks/disp3dmodeldockpanel.h features/visualization/views/docks/disp3dmodeldockpanel.cpp features/visualization/views/docks/disp3dmodeldockpanel.ui
     features/visualization/views/keypoints/disp3dkeypointedit.h features/visualization/views/keypoints/disp3dkeypointedit.cpp features/visualization/views/keypoints/disp3dkeypointedit.ui

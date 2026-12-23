@@ -73,6 +73,7 @@ class WorkbenchModel final : public QObject {
     protocol::WavelengthSource wavelengthSource() const {
         return m_protocol->wavelengthSource();
     }
+    int yzxReplayFrameCount() const { return m_yzxTimer.isActive() ? m_yzxFrames.size() : 0; }
     bool toggleYzxReplay(QString *message);
     bool captureImuReference(QString *error = nullptr);
     bool setDisplayState(DisplayState state, QString *error = nullptr);
