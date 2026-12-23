@@ -11,6 +11,10 @@
 #include "FOSD-Classic-QWidgets/model/WorkbenchModel.h"
 #include <QFile>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QUdpSocket>
 #include <QPushButton>
@@ -67,6 +71,152 @@ class WorkbenchMainTests:public QObject {
     Q_OBJECT
 
 private slots:
+#ifdef Q_OS_WIN
+ void yzxUdpLoopback() {
+    using namespace fosd;
+    using ui::classic::PanelId;
+    const QDir root(qEnvironmentVariable("YZX_UDP_ROOT"));
+    if (!qEnvironmentVariableIsSet("YZX_UDP_ROOT"))
+        QSKIP("Set YZX_UDP_ROOT to the checkout containing tools/yzx and data/Model");
+    QFile file(root.filePath("data/Model/YZX5.replay.json"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto scans=QJsonDocument::fromJson(file.readAll()).array();
+    QCOMPARE(scans.size(),417);
+    QFile profile(root.filePath("data/Model/YZX5.json"));
+    QVERIFY(profile.open(QIODevice::ReadOnly));
+    const auto zero=QJsonDocument::fromJson(profile.readAll()).object()["referenceNm"].toArray();
+    QCOMPARE(zero.size(),30);
+
+    ParameterTestIsolation settings;
+    settings.reset();
+    ClassicWorkbench w;
+    w.resize(1440,900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    auto &model=w.model();
+    const auto old=qgetenv("FOSD_MODEL_ROOT");
+    qputenv("FOSD_MODEL_ROOT",root.absolutePath().toUtf8());
+    const bool selected=model.setReconstructionMethod(Calculation::ReconstructionMethod::YzxFiveIfe);
+    if (old.isNull()) qunsetenv("FOSD_MODEL_ROOT"); else qputenv("FOSD_MODEL_ROOT",old);
+    QVERIFY(selected);
+    QTRY_VERIFY(model.state().hasModel && model.state().fbgConfigured && !model.state().modelPending);
+    QCOMPARE(model.wavelengthSource(),protocol::WavelengthSource::Network);
+
+    QUdpSocket reserve;
+    QVERIFY(reserve.bind(QHostAddress(QHostAddress::LocalHost),quint16(0)));
+    const auto port=QString::number(reserve.localPort());
+    reserve.close();
+    w.panelView(PanelId::Connection)->applyFields({
+        {"cbox_CommuteChoose",QVariantMap{{"index",0}}},
+        {"cbox_LocakIP",QVariantMap{{"text","127.0.0.1"}}},{"edit_LocalPort",port},
+        {"edit_TargetIP","127.0.0.1"},{"edit_TargetPort","9001"}});
+    auto *panel=w.panelWidget(PanelId::Connection);
+    panel->findChild<QPushButton *>("pbtn_OpenNet")->click();
+    QTRY_COMPARE(model.connectionState(communication::Channel::Udp),communication::ConnectionState::Ready);
+    panel->findChild<QPushButton *>("pbtn_CalculationStart")->click();
+    QTRY_VERIFY(model.state().solving && !model.state().yzxReplaying);
+    w.showPanel(PanelId::InfoPanel);
+    model.setCameraLocked(true);
+    model.setDeformationScale(20.);
+    visualization::ScalarColorSettings colors;
+    colors.enabled=true;
+    colors.rangeMode=visualization::ColorRangeMode::Automatic;
+    QVERIFY(model.setScalarColorSettings(colors));
+    w.findChild<QAction *>("actionStart")->trigger();
+    QTRY_COMPARE(model.state().display,application::DisplayState::Running);
+    auto *vtk=w.renderHost()->surface()->findChild<QVTKOpenGLNativeWidget *>();
+    QVERIFY(vtk && vtk->isVisible());
+
+    // Five seconds of reference, one full pass and five scans after wrap.
+    const int interval=qEnvironmentVariable("YZX_UDP_INTERVAL_MS","100").toInt();
+    QVERIFY(interval>=20 && interval<=200);
+    const int warmup=(5000+interval-1)/interval, count=scans.size()+5;
+    int parsed=0, solved=0, shown=0, last=0, solvedFirstPass=0;
+    double minUy=0, maxUy=0;
+    QVector<qint64> latency;
+    QImage samples[3];
+    QObject observer;
+    connect(&model.protocol(),&protocol::ProtocolControl::frameParsed,&observer,
+            [&](const core::FrameSnapshotPtr &snapshot) {
+        QCOMPARE(snapshot->source.transport,core::TransportKind::Udp);
+        QCOMPARE(snapshot->source.address,QStringLiteral("127.0.0.1"));
+        QCOMPARE(snapshot->protocolId,QStringLiteral("mp.wavelength"));
+        const auto frame=std::dynamic_pointer_cast<const core::WavelengthFrame>(snapshot->data);
+        QVERIFY(frame && frame->records.size()==30);
+        QCOMPARE(frame->sequence,quint32(parsed+1));
+        const auto expected=parsed<warmup ? zero : scans.at((parsed-warmup)%scans.size()).toArray();
+        QCOMPARE(expected.size(),30);
+        for (int i=0;i<30;++i) {
+            const auto &r=frame->records.at(i);
+            QCOMPARE(int(r.channel),1+2*(i/6));
+            QCOMPARE(int(r.sensor),1+i%6);
+            QVERIFY(r.wavelength==float(expected.at(i).toDouble()));
+        }
+        ++parsed;
+    });
+    connect(&model.calculation(),&Calculation::CalculationControl::resultReady,&observer,
+            [&](const core::CalculationResultPtr &r) {
+        const auto frame=std::dynamic_pointer_cast<const core::WavelengthFrame>(r->sourceFrame->data);
+        QVERIFY(frame);
+        const int scan=int(frame->sequence)-warmup;
+        if (scan>0 && scan<=scans.size()) ++solvedFirstPass;
+        QCOMPARE(r->algorithmId,QStringLiteral("YZX.Five.IFE"));
+        QCOMPARE(r->strains.size(),30);
+        QCOMPARE(r->nodeDofs.size(),46);
+        QCOMPARE(r->displacementMap.size(),model.originalModel()->size());
+        ++solved;
+    });
+    connect(&model.visualization(),&visualization::VisualizationControl::displayedPointsUpdated,
+            &observer,[&] {
+        const auto result=model.displayedResult();
+        if (!result) return;
+        const auto frame=std::dynamic_pointer_cast<const core::WavelengthFrame>(result->sourceFrame->data);
+        QVERIFY(frame);
+        const int seq=int(frame->sequence);
+        if (seq==last) return;
+        QVERIFY(seq>last);
+        last=seq;
+        ++shown;
+        const int scan=seq-warmup;
+        if (scan<1 || scan>scans.size()) return;
+        latency.append(result->sourceFrame->receivedAtUtc.msecsTo(QDateTime::currentDateTimeUtc()));
+        const double uy=result->nodeDofs.at(13);
+        if (latency.size()==1) minUy=maxUy=uy;
+        minUy=qMin(minUy,uy);
+        maxUy=qMax(maxUy,uy);
+        const int stage=scan<=138 ? 0 : scan<=277 ? 1 : 2;
+        // Read the actual OpenGL buffer after the synchronous VTK Render() returns.
+        const int stageStart[]={1,139,278};
+        if (samples[stage].isNull() && scan>=stageStart[stage]+10) {
+            QTimer::singleShot(0,&observer,[&,stage] {
+                samples[stage]=vtk->grabFramebuffer();
+                const auto out=qEnvironmentVariable("YZX_UDP_SCREENSHOTS");
+                if (!out.isEmpty())
+                    QVERIFY(w.grab().save(QDir(out).filePath(QString("yzx-udp-0%1.png").arg(stage+1))));
+            });
+        }
+    });
+    QProcess sender;
+    sender.setWorkingDirectory(root.filePath("tools/yzx"));
+    sender.setProcessChannelMode(QProcess::MergedChannels);
+    sender.start("cmd.exe",{"/d","/c","Start-YZX-UDP.cmd","--port",port,
+                            "--interval",QString::number(interval),"--count",QString::number(count)});
+    QVERIFY(sender.waitForStarted());
+    QTRY_COMPARE_WITH_TIMEOUT(sender.state(),QProcess::NotRunning,(warmup+count)*interval+15000);
+    const auto log=sender.readAll();
+    QVERIFY2(sender.exitStatus()==QProcess::NormalExit && sender.exitCode()==0,log.constData());
+    QTRY_COMPARE(parsed,warmup+count);
+    QTRY_COMPARE(last,parsed);
+    QVERIFY(!model.state().yzxReplaying);
+    for (const auto &sample : samples) QVERIFY(!sample.isNull());
+    QVERIFY(samples[0]!=samples[1] && samples[1]!=samples[2] && samples[0]!=samples[2]);
+    QVERIFY(maxUy-minUy>5.);
+    std::sort(latency.begin(),latency.end());
+    qInfo()<<"YZX UDP interval ms"<<interval<<"parsed/solved/displayed"<<parsed<<solved<<shown
+           <<"first pass solved/displayed"<<solvedFirstPass<<latency.size()<<"UY3 mm"<<minUy<<maxUy
+           <<"median/p95 ms to mesh update"<<latency[latency.size()/2]<<latency[latency.size()*95/100];
+ }
+#endif
  void yzxReplay() {
     using namespace fosd;
     if (!qEnvironmentVariableIsSet("YZX_MODEL_ROOT"))

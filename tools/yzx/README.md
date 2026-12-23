@@ -47,6 +47,37 @@ cmake --build build/fosd-widgets --config Release --target FOSD-Classic-QWidgets
 
 ## 回归检查
 
+### UDP 外部发送与三维显示
+
+Windows 下先完成模型生成和 Release 构建。在仓库根目录执行以下测试，测试程序会打开上位机窗口，使用独立配置、临时回环端口和上面的 CMD。无需另行启动模拟器或 MATLAB。
+
+```powershell
+$env:YZX_UDP_ROOT=(Get-Location).Path
+$env:YZX_UDP_SCREENSHOTS=(Resolve-Path build).Path
+$env:YZX_UDP_INTERVAL_MS='100'
+& .\build\fosd-widgets\bin\Release\test_workbench_main.exe yzxUdpLoopback -o build/yzx-udp.txt,txt
+Get-Content build/yzx-udp.txt
+```
+
+测试使用网口数据源、UDP 接收、五梁实时解算和 VTK 三维视图。每个数据报都核对来源、MP 序号、30 个测点编号和 float32 波长。发送 5 秒参考波长、完整一轮实测数据及下一轮的前 5 帧。测试还比较三个工况的 OpenGL 帧缓冲，检查第三节点 Y 向位移变化和循环后的最终帧。设置截图目录后保存 `yzx-udp-01.png` 至 `yzx-udp-03.png`。可省略截图目录以减少抓图开销。
+
+测试间隔可设为 20 至 200 毫秒，默认 100 毫秒。日志中的 `parsed/solved/displayed` 包含参考阶段和跨轮帧，`first pass` 只统计首轮 417 帧。`displayed` 按三维网格更新信号统计不同源帧，延迟从协议层记录接收时间算到网格更新，未包含后续 GPU 绘制和屏幕刷新。
+
+#### 本机联调记录
+
+Windows x64 Release、Qt 5.12.2、轻量模型、20 倍变形、自动范围合位移着色，固定相机。各档各取一次完整实测循环，排除无载和跨轮帧。仅 10 Hz 档额外保存窗口截图。5 Hz 测试期间 Qt 报告了窗口尺寸随显示缩放变化。结果可用于选择演示速率，具体帧数会受机器负载和窗口大小影响。
+
+| 发送频率 | 间隔 | 解析 | 解算 | 网格更新 | 已更新帧延迟中位数 / P95 |
+|---|---:|---:|---:|---:|---:|
+| 5 Hz | 200 ms | 417 | 417 | 417 | 41 / 65 ms |
+| 10 Hz | 100 ms | 417 | 417 | 405 | 45 / 70 ms |
+| 20 Hz | 50 ms | 417 | 417 | 402 | 42 / 65 ms |
+| 50 Hz | 20 ms | 417 | 417 | 178 | 29 / 46 ms |
+
+四档均通过序号、30 点波长、工况图像差异和跨轮检查。第三节点 Y 向位移在 −9.894 至 −2.607 mm 之间。三维视图按刷新周期读取最新结果，高频时会跳过部分中间帧。50 Hz 档的延迟仅覆盖已更新的 178 帧。如需逐帧观察，可用 `Start-YZX-UDP.cmd --interval 200`。
+
+### MATLAB 对照及内部回放
+
 从仓库根目录运行。下列测试需要本地生成的模型和 MATLAB 参考文件。
 
 ```powershell
