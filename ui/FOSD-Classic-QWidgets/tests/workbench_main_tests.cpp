@@ -84,7 +84,8 @@ private slots:
     auto *methods=page->findChild<QComboBox *>("cbox_ReconstructionMethod");
     auto *replay=page->findChild<QPushButton *>("pbtn_YzxReplay");
     QVERIFY(methods && replay);
-    QTest::keyClick(methods,Qt::Key_End);
+    methods->setCurrentIndex(3);
+    QVERIFY(QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, 3)));
     if (old.isNull()) qunsetenv("FOSD_MODEL_ROOT"); else qputenv("FOSD_MODEL_ROOT",old);
     QCOMPARE(model.state().reconstructionMethod,Calculation::ReconstructionMethod::YzxFiveIfe);
     QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
@@ -170,10 +171,16 @@ private slots:
     QVERIFY(scale && scalar && scalarField && realScale && metric && metricValue);
     QVERIFY(coordinates && pointTable);
     QCOMPARE(methods->count(), 6);
-    QCOMPARE(methods->currentIndex(), 4);
+    QVERIFY(methods->itemText(0).startsWith(QString::fromUtf8("空预设")));
+    for (int i = 1; i <= 3; ++i)
+        QVERIFY(methods->itemText(i).startsWith("FBG"));
+    QVERIFY(methods->itemText(3).contains("YZX"));
+    for (int i = 4; i <= 5; ++i)
+        QVERIFY(methods->itemText(i).startsWith("IMU"));
+    QCOMPARE(methods->currentIndex(), 0);
     QVERIFY(capture->isHidden());
     QVERIFY(!capture->isEnabled());
-    QTest::keyClick(methods, Qt::Key_Home);
+    QTest::keyClick(methods, Qt::Key_Down);
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
 
     Calculation::CalculationConfiguration calibration;
@@ -197,7 +204,7 @@ private slots:
         methods->setCurrentIndex(index);
         return QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, index));
     };
-    QVERIFY(select(2));
+    QVERIFY(select(4));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSpline);
     QVERIFY(capture->isVisible());
     QVERIFY(!capture->isEnabled() && !model.result());
@@ -234,7 +241,7 @@ private slots:
     QCOMPARE(imu->algorithmId, QStringLiteral("IMU.BSpline"));
     QTRY_VERIFY(qAbs(model.visualization().selectPoint(0).displacementMm[2] - 20.0) < 1e-9);
 
-    QVERIFY(select(0));
+    QVERIFY(select(1));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
     QVERIFY(capture->isHidden());
     QVERIFY(!model.result());
@@ -244,7 +251,7 @@ private slots:
     QTRY_VERIFY(model.result());
     QCOMPARE(model.result()->algorithmId, QStringLiteral("HYY.IFE"));
 
-    QVERIFY(select(2));
+    QVERIFY(select(4));
     QVERIFY(capture->isVisible());
     QVERIFY(model.state().imuReferenceReady);
     protocol.imuStateChanged(ConnectionState::Closed);
@@ -294,11 +301,11 @@ private slots:
     QCOMPARE(metricValue->text(), QStringLiteral("--"));
     QCOMPARE(pointTable->item(0, 3)->text(), QStringLiteral("--"));
 
-    QVERIFY(select(1));
+    QVERIFY(select(2));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::Wing3FbgIfe);
     QVERIFY(capture->isHidden());
 
-    QVERIFY(select(2));
+    QVERIFY(select(4));
     QVERIFY(!model.result() && !model.state().solving && capture->isVisible());
     QVERIFY(scale->isEnabled() && scalar->isEnabled() && scalarField->isEnabled());
     QVERIFY(realScale->isHidden() && model.scalarColorSettings().enabled);
@@ -1567,13 +1574,13 @@ private slots:
   QCOMPARE(replaceBtn->text(), QString::fromUtf8("替换模型"));
 
   // 1. Startup stays in preview even with a model available for HyyIfe.
-  QCOMPARE(methods->currentIndex(), 4);
+  QCOMPARE(methods->currentIndex(), 0);
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ModelPreview);
   QVERIFY(!model.state().hasModel && !model.state().solving);
   QVERIFY(!model.state().modelPending);
   QTRY_VERIFY(hint->isVisible());
   QSignalSpy loadedSpy(&model.visualization(), &visualization::VisualizationControl::modelLoaded);
-  QTest::keyClick(methods, Qt::Key_Home);
+  QTest::keyClick(methods, Qt::Key_Down);
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
   QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
   QCOMPARE(loadedSpy.count(), 1);
@@ -1590,13 +1597,13 @@ private slots:
   };
 
   // 2. Switching HyyIfe -> Wing3FbgIfe reuses LeftWing2_new.stl without reloading.
-  QVERIFY(select(1));
+  QVERIFY(select(2));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::Wing3FbgIfe);
   QCOMPARE(loadedSpy.count(), 0);
   QCOMPARE(model.originalModel()->size(), 3);
 
   // 3. Switching Wing3FbgIfe -> ImuBSpline auto-loads imu_flat_reference_800x400mm.stl.
-  QVERIFY(select(2));
+  QVERIFY(select(4));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSpline);
   QCOMPARE(loadedSpy.count(), 1);
   QTRY_VERIFY(!model.state().modelPending);
@@ -1605,7 +1612,7 @@ private slots:
   QCOMPARE(model.originalModel()->size(), 6);
 
   // 4. Switching ImuBSpline -> ImuBSplineSurface reuses imu_flat_reference_800x400mm.stl.
-  QVERIFY(select(3));
+  QVERIFY(select(5));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSplineSurface);
   QCOMPARE(loadedSpy.count(), 1);
   QCOMPARE(model.originalModel()->size(), 6);
@@ -1619,7 +1626,7 @@ private slots:
   QVERIFY(!model.isModelAutoLoaded());
   QCOMPARE(model.originalModel()->size(), 9);
 
-  QVERIFY(select(0));
+  QVERIFY(select(1));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
   QCOMPARE(loadedSpy.count(), 3);
   QTRY_VERIFY(!model.state().modelPending);
@@ -1629,20 +1636,20 @@ private slots:
   // 6. If the target algorithm's mapped model file is missing, unload the mismatched auto model.
   QVERIFY(QFile::remove(imuStl));
   QSignalSpy noticeSpy(&model, &application::WorkbenchModel::messageChanged);
-  QVERIFY(select(2));
+  QVERIFY(select(4));
   QVERIFY(!model.state().hasModel);
   QTRY_VERIFY(hint->isVisible());
   QVERIFY(noticeSpy.count() > 0);
 
   // The empty preset starts blank and keeps imported meshes out of reconstruction.
-  QVERIFY(select(0));
+  QVERIFY(select(1));
   QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
   auto *start = page->findChild<QAction *>("actionStart");
   QVERIFY(start && start->isEnabled());
   start->trigger();
   QCOMPARE(model.state().display, application::DisplayState::Running);
   loadedSpy.clear();
-  QVERIFY(select(4));
+  QVERIFY(select(0));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ModelPreview);
   QCOMPARE(model.state().display, application::DisplayState::Stopped);
   QVERIFY(!model.state().hasModel && !model.state().solving);
@@ -1660,7 +1667,7 @@ private slots:
   QVERIFY(!model.setCalculationRunning(true));
   QVERIFY(!model.displayedResult());
 
-  QVERIFY(select(0));
+  QVERIFY(select(1));
   QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
   QVERIFY(model.isModelAutoLoaded());
   QCOMPARE(model.originalModel()->size(), 3);

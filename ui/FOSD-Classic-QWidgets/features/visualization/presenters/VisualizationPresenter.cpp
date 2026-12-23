@@ -16,9 +16,9 @@ namespace classic {
 namespace {
 using Calculation::ReconstructionMethod;
 constexpr std::array<ReconstructionMethod, 6> ReconstructionMethods{{
-    ReconstructionMethod::HyyIfe, ReconstructionMethod::Wing3FbgIfe,
-    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface,
-    ReconstructionMethod::ModelPreview, ReconstructionMethod::YzxFiveIfe}};
+    ReconstructionMethod::ModelPreview,
+    ReconstructionMethod::HyyIfe, ReconstructionMethod::Wing3FbgIfe, ReconstructionMethod::YzxFiveIfe,
+    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface}};
 constexpr const char *MarkerAxisControls[] = {
     "ckbox_MarkerAxisX", "ckbox_MarkerAxisY", "ckbox_MarkerAxisZ"};
 constexpr const char *MarkerAngleControls[] = {
