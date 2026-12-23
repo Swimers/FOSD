@@ -90,12 +90,29 @@ private slots:
     QCOMPARE(model.state().reconstructionMethod,Calculation::ReconstructionMethod::YzxFiveIfe);
     QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
     QTRY_VERIFY(replay->isEnabled() && replay->isVisible());
-    QCOMPARE(model.modelPolygonCount(),qint64(260600));
+    // The original detailed mesh is retained for repeatable A/B measurements.
+    const bool detailed=qEnvironmentVariableIsSet("YZX_DETAILED");
+    if (detailed) {
+        QCOMPARE(model.modelPolygonCount(),qint64(260600));
+    } else {
+        QVERIFY(model.modelPolygonCount()>0 && model.modelPolygonCount()<30000);
+        QVERIFY(model.originalModel()->size()<18000);
+    }
     model.setDeformationScale(20.);
     visualization::ScalarColorSettings colors;
     colors.enabled=true;
     colors.rangeMode=visualization::ColorRangeMode::Automatic;
     QVERIFY(model.setScalarColorSettings(colors));
+    QVector<qint64> latency;
+    quint64 lastFrame=0;
+    QTimer monitor;
+    connect(&monitor,&QTimer::timeout,&w,[&] {
+        const auto frame=model.displayedResult();
+        if (!frame || frame->sourceFrame->revision==lastFrame) return;
+        lastFrame=frame->sourceFrame->revision;
+        latency.append(frame->sourceFrame->receivedAtUtc.msecsTo(QDateTime::currentDateTimeUtc()));
+    });
+    monitor.start(5);
     replay->click();
     QTRY_VERIFY(model.state().yzxReplaying && model.displayedResult());
     const auto a=model.displayedResult();
@@ -105,6 +122,12 @@ private slots:
     QCOMPARE(a->displacementMap.size(),model.originalModel()->size());
     QTRY_VERIFY(model.displayedResult() && model.displayedResult()->sourceFrame->revision>=
                 a->sourceFrame->revision+5);
+    QTRY_VERIFY_WITH_TIMEOUT(latency.size()>=13,15000);
+    monitor.stop();
+    latency.removeFirst(); // Exclude the first render.
+    std::sort(latency.begin(),latency.end());
+    qInfo()<<"YZX triangles, median replay-to-display ms"<<model.modelPolygonCount()
+           <<latency[latency.size()/2];
     const auto b=model.displayedResult();
     QVERIFY(a->nodeDofs!=b->nodeDofs);
     qInfo()<<"YZX points, frames, first and last UY3 (mm)"<<a->displacementMap.size()

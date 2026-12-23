@@ -67,7 +67,64 @@ def refine_upper_tubes(triangles, intervals=6):
     return np.concatenate(pieces)
 
 
-def build_film(apothem, height, sensors):
+def cylinder(a, b, radius, spans, sides=12):
+    """Closed rendering tube with evenly spaced stations, outward winding."""
+    axis = b - a
+    axis /= np.linalg.norm(axis)
+    up = [0., 1., 0.] if abs(axis[1]) < .9 else [1., 0., 0.]
+    u = np.cross(axis, up)
+    u /= np.linalg.norm(u)
+    v = np.cross(axis, u)
+    angle = np.arange(sides)[:, None] * (2*np.pi / sides)
+    rim = radius * (np.cos(angle)*u + np.sin(angle)*v)
+    p = np.linspace(a, b, spans+1)[:, None, :] + rim
+    q = np.roll(p, -1, axis=1)
+    strip = np.stack([p[:-1], q[:-1], q[1:], p[1:]], axis=2).reshape(-1, 4, 3)
+    return np.concatenate([strip[:, [0,1,2]], strip[:, [0,2,3]],
+                           np.stack([np.tile(a,(sides,1)), q[0], p[0]], axis=1),
+                           np.stack([np.tile(b,(sides,1)), p[-1], q[-1]], axis=1)])
+
+
+def display_truss(parts, origin, rotation):
+    # Preserve each CAD axis, length and outer radius. Use the vertical strut
+    # endpoints as the joint centers and bridge the physical connector gaps.
+    def xyz(point):
+        return (np.asarray(point) - origin) @ rotation.T
+
+    rods = [(xyz(p["origin"]), xyz(p["end"]), p) for p in parts if "end" in p]
+    if len(rods) != 31:
+        raise ValueError("Expected a single 31-member cell")
+    hubs = {}
+    faces = []
+    for a, b, part in rods:
+        if abs(a[1]-b[1]) < 700:
+            continue
+        faces.append(cylinder(a, b, part["outerRadius"], 4))
+        middle = part["outerRadius"] == 20
+        for point, joint in zip((a, b), part["nearbyFittings"]):
+            center = point.copy()
+            center[1] = 0. if point[1] > -380 else -760.
+            hubs[joint] = center
+            outer = np.array([0., 1. if center[1] == 0 else -1., 0.])
+            faces.append(cylinder(center - outer*(13 if middle else 37),
+                                  center + outer*14, 68 if middle else 19, 1,
+                                  6 if middle else 12))
+    if len(hubs) != 14:
+        raise ValueError("Invalid fitting topology")
+    for a, b, part in rods:
+        if abs(a[1]-b[1]) >= 700:
+            continue
+        # Only the top rim needs fine sampling for cubic beam deflection.
+        rim = part["nearbyFittings"][0] not in (4, 7) and part["nearbyFittings"][1] not in (4, 7)
+        spans = (16 if rim else 6) if a[1] > -380 else 1
+        faces.append(cylinder(a, b, part["outerRadius"], spans))
+        for point, joint in zip((a, b), part["nearbyFittings"]):
+            if joint not in (4, 7):
+                faces.append(cylinder(hubs[joint], point, 12, 1, 8))
+    return np.concatenate(faces)
+
+
+def build_film(apothem, height, sensors, rows):
     faces, markers = [], []
     # 6 triangular sectors with identical boundary samples. Outward normal is +Y.
     for side in range(6):
@@ -77,10 +134,10 @@ def build_film(apothem, height, sensors):
         half = apothem / np.sqrt(3)
         center = np.array([0., height, 0.])
 
-        def point(i, j, n=44):
+        def point(i, j, n=rows):
             return center + (normal * (apothem * i) + axis * (half * (2*j-i))) / n
 
-        for i in range(44):
+        for i in range(rows):
             for j in range(i + 1):
                 faces.append([point(i,j), point(i+1,j+1), point(i+1,j)])
                 if j < i:
@@ -102,6 +159,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="YZX directory containing 111.docx")
     parser.add_argument("--output", type=Path, default=Path("data/Model"))
+    parser.add_argument("--detailed", action="store_true",
+                        help="Keep original STL bores, fittings and dense film grid")
     parser.add_argument("--height", type=float, default=15.)
     parser.add_argument("--first", type=int, choices=range(6), default=0,
                         help="CH0 edge in order 5,34,25,27,26,24")
@@ -126,8 +185,13 @@ def main():
         raise ValueError(f"Check STL revision, units or film clearance: {bounds}")
     case = ref["cases"]["exp1"]
     profile = {key: case[key] for key in ("sensorPos","sectionX","beta")}
-    film, markers = build_film(897.927, args.height, case["sensorPos"])
-    mesh = np.concatenate([refine_upper_tubes(vertices.reshape(-1,3,3)), film])
+    film, markers = build_film(897.927, args.height, case["sensorPos"],
+                               44 if args.detailed else 24)
+    truss = (refine_upper_tubes(vertices.reshape(-1,3,3)) if args.detailed
+             else display_truss(ref["step"], origin, rotation))
+    if not np.allclose([truss.min((0,1)), truss.max((0,1))], bounds, atol=1):
+        raise ValueError("Display truss and STL bounds disagree")
+    mesh = np.concatenate([truss, film])
     write_mesh(out/"YZX5.stl", mesh)
     trace = root/"final/应变处理"
     baseline, _ = read_trace(trace/"00.txt")
@@ -135,7 +199,8 @@ def main():
     for file in ("01", "02", "03"):
         _, block = read_trace(trace/(file+".txt"))
         frames.extend(block)
-    profile.update(version=1, referenceNm=baseline, first=args.first,
+    profile.update(meshDetail="detailed" if args.detailed else "display",
+                   version=1, referenceNm=baseline, first=args.first,
                    cadOrigin=origin.tolist(), cadAxes=rotation.tolist(), markers=markers,
                    bounds=[mesh.min((0,1)).tolist(), mesh.max((0,1)).tolist()])
     for name, content in [("YZX5.json",profile), ("YZX5.replay.json",frames)]:

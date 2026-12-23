@@ -11,6 +11,10 @@
 
 从仓库根目录运行，Python 需安装 NumPy。模型、基准和采集文件留在本机 data 目录。原始 STL 保持不变。
 
+默认生成用于实时显示的轻量 STL。用 STEP 杆件轴线、长度和外径生成 12 边管，简化内壁、孔和接头，外框上梁沿长度分 16 段，覆膜每个扇区分 24 行。当前模型由 129,564 节点、260,600 三角形降至 5,633 节点、10,464 三角形。坐标系、30 个测点位置和求解参数保持一致。重新生成后需重载模型，旧网格的节点编号不能沿用。已有旧文件的工作区也需运行下面的生成命令。
+
+需要核对原装配细节时，在生成命令后追加 `--detailed --output build/yzx-detailed/data/Model`。对照测试时将 `YZX_MODEL_ROOT` 指向该 `build/yzx-detailed` 目录并设置 `YZX_DETAILED=1`。回放测试记录首帧后从接收数据到观察到显示结果更新的中位耗时，包含界面调度时间。
+
 ```powershell
 python tools/yzx/prepare.py D:/Documents/GitHub/YZX
 cmake --build build/fosd-widgets --config Release --target FOSD-Classic-QWidgets test_calculation test_workbench_main
