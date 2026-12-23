@@ -125,6 +125,7 @@ void ParameterCodec<Calculation::ReconstructionModelSettings>::fields(
     ParameterArchive &archive, Calculation::ReconstructionModelSettings &value) {
     archive.field("hyyIfe", value.hyyIfe);
     archive.field("wing3FbgIfe", value.wing3FbgIfe);
+    archive.field("yzxFiveIfe", value.yzxFiveIfe);
     archive.field("imuBSpline", value.imuBSpline);
     archive.field("imuBSplineSurface", value.imuBSplineSurface);
 }

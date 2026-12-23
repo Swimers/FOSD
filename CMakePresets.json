@@ -37,6 +37,15 @@
       }
     },
     {
+      "name": "fosd-core",
+      "displayName": "FOSD 核心验证 (MSVC 2017 x64)",
+      "inherits": "windows-msvc2017-base",
+      "binaryDir": "${sourceDir}/build/fosd-core",
+      "cacheVariables": {
+        "FOSD_BUILD_TESTS": "ON"
+      }
+    },
+    {
       "name": "communication-assistant-QML",
       "displayName": "独立 QML 通信助手 (MSVC 2017 x64)",
       "inherits": "windows-msvc2017-base",
@@ -62,13 +71,41 @@
       "name": "fosd-widgets-debug",
       "displayName": "FOSD-Classic-QWidgets (Debug)",
       "configurePreset": "fosd-widgets",
-      "configuration": "Debug"
+      "configuration": "Debug",
+      "targets": ["FOSD-Classic-QWidgets"]
     },
     {
       "name": "fosd-widgets-release",
       "displayName": "FOSD-Classic-QWidgets (Release)",
       "configurePreset": "fosd-widgets",
+      "configuration": "Release",
+      "targets": ["FOSD-Classic-QWidgets"]
+    },
+    {
+      "name": "fosd-widgets-full-debug",
+      "displayName": "FOSD 完整构建 (Debug)",
+      "configurePreset": "fosd-widgets",
+      "configuration": "Debug"
+    },
+    {
+      "name": "fosd-widgets-full-release",
+      "displayName": "FOSD 完整构建 (Release)",
+      "configurePreset": "fosd-widgets",
       "configuration": "Release"
+    },
+    {
+      "name": "fosd-widgets-fast-release",
+      "displayName": "FOSD 核心测试 (Release)",
+      "configurePreset": "fosd-widgets",
+      "configuration": "Release",
+      "targets": ["fosd_fast_tests"]
+    },
+    {
+      "name": "fosd-core-release",
+      "displayName": "FOSD 独立核心测试 (Release)",
+      "configurePreset": "fosd-core",
+      "configuration": "Release",
+      "targets": ["fosd_fast_tests"]
     },
     {
       "name": "assistant-QML-debug",
@@ -99,6 +136,20 @@
   ],
   "testPresets": [
     {
+      "name": "fosd-widgets-fast-release",
+      "displayName": "FOSD 核心快测 (Release)",
+      "inherits": "fosd-widgets-release",
+      "filter": {
+        "include": { "label": "^fast$" }
+      }
+    },
+    {
+      "name": "fosd-core-release",
+      "displayName": "FOSD 独立核心快测 (Release)",
+      "inherits": "fosd-widgets-fast-release",
+      "configurePreset": "fosd-core"
+    },
+    {
       "name": "fosd-widgets-debug",
       "displayName": "FOSD-Classic-QWidgets 测试 (Debug)",
       "configurePreset": "fosd-widgets",
@@ -110,7 +161,8 @@
         "outputOnFailure": true
       },
       "execution": {
-        "noTestsAction": "error"
+        "noTestsAction": "error",
+        "jobs": 4
       }
     },
     {
@@ -125,7 +177,8 @@
         "outputOnFailure": true
       },
       "execution": {
-        "noTestsAction": "error"
+        "noTestsAction": "error",
+        "jobs": 4
       }
     },
     {

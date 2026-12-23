@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace fosd {
@@ -72,6 +73,20 @@ quint64 CalculationWorker::selectReconstructionMethod(ReconstructionMethod metho
     m_output->clear();
     m_seenFrame.reset();
     return ++m_configurationRevision;
+}
+
+quint64 CalculationWorker::setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm,
+                                         const Strain &reference) {
+    m_yzx = std::move(algorithm);
+    m_yzxReference = reference;
+    m_seenFrame.reset();
+    m_output->clear();
+    return ++m_configurationRevision;
+}
+
+const IFrameIFE *CalculationWorker::fbgAlgorithm() const {
+    if (m_method == ReconstructionMethod::YzxFiveIfe) return m_yzx.get();
+    return m_method == ReconstructionMethod::Wing3FbgIfe ? m_wing3Algorithm.get() : m_algorithm.get();
 }
 
 void CalculationWorker::shutdown() {
@@ -164,11 +179,9 @@ void CalculationWorker::pollLatest() {
         return;
     const bool imu = isImuMethod(m_method);
     const auto &input = imu ? m_imuInput : m_input;
-    const IFrameIFE *fbgAlgorithm =
-        m_method == ReconstructionMethod::Wing3FbgIfe ? m_wing3Algorithm.get() : m_algorithm.get();
     const bool ready = imu ? m_imuMountingOrderReady &&
                              (m_method == ReconstructionMethod::ImuBSplineSurface || m_imuDisplacementAlgorithm)
-                           : bool(fbgAlgorithm);
+                           : bool(fbgAlgorithm());
     if (!input || !ready)
         return;
     const auto snapshot = input->latest();
@@ -237,8 +250,7 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         publishResult(snapshot, *m_imuDisplacementAlgorithm, dofs);
         return;
     }
-    const IFrameIFE *activeAlgorithm =
-        m_method == ReconstructionMethod::Wing3FbgIfe ? m_wing3Algorithm.get() : m_algorithm.get();
+    const IFrameIFE *activeAlgorithm = fbgAlgorithm();
     if (!activeAlgorithm) {
         reportError(QStringLiteral("solve"), QStringLiteral("Set a valid configuration first"),
                     revision);
@@ -252,6 +264,25 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         reportError(QStringLiteral("frame"),
                     QStringLiteral("Expected a nonempty, consistent wavelength snapshot"),
                     revision);
+        return;
+    }
+    if (m_method == ReconstructionMethod::YzxFiveIfe) {
+        core::CalibratedData data;
+        const auto values = YzxFiveIFE::wavelengths(*wavelength, &data.sourceIndices);
+        const auto eps = YzxFiveIFE::directional(values, m_yzxReference);
+        const auto dofs = activeAlgorithm->calculateDofs(eps);
+        if (dofs.empty()) {
+            reportError("solve", QStringLiteral("YZX requires CH0/2/4/6/8 S0..5 and valid references"), revision);
+            return;
+        }
+        data.sourceFrame = snapshot;
+        data.configurationRevision = m_configurationRevision;
+        data.selectedStrains = QVector<double>::fromStdVector(eps);
+        data.calibratedStrains.fill(std::numeric_limits<double>::quiet_NaN(), wavelength->records.size());
+        for (int i = 0; i < data.sourceIndices.size(); ++i)
+            data.calibratedStrains[data.sourceIndices[i]] = data.selectedStrains[i];
+        emit calibratedReady(std::make_shared<const core::CalibratedData>(std::move(data)));
+        if (m_model) publishResult(snapshot, *activeAlgorithm, dofs, eps);
         return;
     }
     Wavelength values;
@@ -495,6 +526,15 @@ quint64 CalculationControl::selectReconstructionMethod(ReconstructionMethod meth
     quint64 revision = 0;
     QMetaObject::invokeMethod(m_worker, [this, method, &revision] {
         revision = m_worker->selectReconstructionMethod(method);
+    }, Qt::BlockingQueuedConnection);
+    return revision;
+}
+
+quint64 CalculationControl::setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm,
+                                          const Strain &reference) {
+    quint64 revision = 0;
+    QMetaObject::invokeMethod(m_worker, [&] {
+        revision = m_worker->setYzxProfile(algorithm, reference);
     }, Qt::BlockingQueuedConnection);
     return revision;
 }

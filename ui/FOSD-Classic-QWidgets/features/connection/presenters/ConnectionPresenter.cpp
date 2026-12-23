@@ -259,8 +259,9 @@ void ConnectionPresenter::refresh() {
         return;
     const auto s = m_model->state();
     const bool fbg = Calculation::isFbgMethod(s.reconstructionMethod);
+    const bool yzx = s.reconstructionMethod == Calculation::ReconstructionMethod::YzxFiveIfe;
     if (m_panel == PanelId::ChannelCalibration) {
-        presentOwn(m_panel, {{"pbtn_SenerSet.enabled", fbg && !s.configurationPending}});
+        presentOwn(m_panel, {{"pbtn_SenerSet.enabled", fbg && !yzx && !s.configurationPending}});
         return;
     }
     if (m_panel != PanelId::Connection)
@@ -290,12 +291,12 @@ void ConnectionPresenter::refresh() {
                              : tr("关闭")},
         {"pbtn_SaveDynamic", recording},
         {"pbtn_SaveDynamic.enabled", !pending && (recording || int(prefs.dataTypes) != 0)},
-        {"pbtn_CalculationStart.enabled", fbg && !s.solving},
+        {"pbtn_CalculationStart.enabled", fbg && !s.solving && (!yzx || s.fbgConfigured)},
         {"pbtn_CalculationStop.enabled", fbg && s.solving},
-        {"pbtn_WaveLengthReset.enabled", fbg && !s.configurationPending},
-        {"pbtn_ConfigRead.enabled", fbg && !s.configurationPending},
-        {"pbtn_ParaSet.enabled", fbg && !s.configurationPending},
-        {"pbtn_ParaRest.enabled", fbg && !s.configurationPending},
+        {"pbtn_WaveLengthReset.enabled", fbg && !s.yzxReplaying && !s.configurationPending},
+        {"pbtn_ConfigRead.enabled", fbg && !yzx && !s.configurationPending},
+        {"pbtn_ParaSet.enabled", fbg && !yzx && !s.configurationPending},
+        {"pbtn_ParaRest.enabled", fbg && !yzx && !s.configurationPending},
         {"switch_DataSource", s.wavelengthSource == protocol::WavelengthSource::Serial}};
     const QVariantMap storageFields = storageConfigFields(prefs, !recording);
     for (auto it = storageFields.constBegin(); it != storageFields.constEnd(); ++it)

@@ -7,6 +7,7 @@
 | configure 预设 | 构建目录 | 应用目标及范围 |
 | --- | --- | --- |
 | `fosd-widgets` | `build/fosd-widgets/` | **主开发分支**：`FOSD-Classic-QWidgets` 完整业务版本、全部后端、QVTK、IFE、发送器及全链路测试 |
+| `fosd-core` | `build/fosd-core/` | 通信、协议、解算、存储和参数模块的独立验证，使用仓库内的 VTK 类型头文件 |
 | `communication-assistant-QML` | `build/communication-assistant-QML/` | 独立 QML 通信助手及其测试 |
 | `communication-assistant-widgets` | `build/communication-assistant-widgets/` | 独立 Widgets 通信助手及其测试 |
 
@@ -43,14 +44,32 @@ VS Code 应使用 `fosd-widgets` configure 预设和匹配的 build/test 预设�
 ## 配置、构建与测试
 
 ```powershell
-# 主开发版本（FOSD-Classic-QWidgets）与全链路测试
 cmake --preset fosd-widgets
-cmake --build --preset fosd-widgets-debug
-$env:PATH = 'D:/VTK/VTK-release/bin;D:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;' + $env:PATH
-ctest --preset fosd-widgets-debug
+cmake --build --preset fosd-widgets-release
+
+# 使用同一构建目录运行核心快测
+cmake --build --preset fosd-widgets-fast-release
+ctest --preset fosd-widgets-fast-release
+
+# 完整回归，先将匹配的 Qt 和 VTK 运行库加入 PATH
+cmake --build --preset fosd-widgets-full-release
+ctest --preset fosd-widgets-release
 ```
 
-Classic 提供 `-debug`、`-release` build/test 预设；test 预设补充 Qt DLL 路径。默认构建全部后端及可视化测试，其中 `test_workbench_main` 创建真实 OpenGL 上下文并验证界面到存储的闭环，需可用桌面；`test_classic_widgets` 使用 offscreen。独立 VTK 验证前端及其预设已于 2026-11-09 移除，Classic 的 QVTK 宿主与可视化后端仍保留。
+| 验证范围 | 覆盖内容 |
+| --- | --- |
+| 核心快测 `fast` | 9 项 CTest 目标，覆盖参数与配置、拆包、JCS 和串口解析、IMU 帧、FBG/IMU 解算及数据存储 |
+| 完整回归 | 核心快测、传输回环、采集到存储闭环、模拟器、VTK 后端、工作台及更新界面 |
+
+测试预设最多并行运行四项，使用桌面的工作台测试互斥运行。`test_workbench_main` 使用真实 OpenGL 上下文，需要可用桌面。实体 IMU 和虚拟串口配对用例分别根据 `FOSD_TEST_IMU_HARDWARE_PORT` 与 `FOSD_TEST_IMU_PORT` / `FOSD_TEST_IMU_PEER` 启用，未设置时自动跳过。完整 Debug 回归使用 `fosd-widgets-full-debug` 构建和 `fosd-widgets-debug` 测试。若 Qt 安装位置与默认预设不同，可设置 `PATH` 后直接运行 `ctest --test-dir build/fosd-widgets -C Release -L fast -j 4 --output-on-failure`。
+
+只改核心模块时可在独立目录验证。该配置无需 Qt Widgets、VTK 渲染库或图形桌面。
+
+```powershell
+cmake --preset fosd-core
+cmake --build --preset fosd-core-release
+ctest --preset fosd-core-release
+```
 
 2026-11-09 前端移除记录：已删除 qml_Classic、widget_Classic 两个空目录和 Test-VtkOpenGLNativeWidgets 前端，并清理后者的独立 apps 入口、构建开关和五项 configure/build/test 预设。重新配置后四种构建配置均无旧验证程序目标，Classic 与 FOSD-Win Release 构建通过，完整回归 18/18 通过（47.50 秒）。记录见 build/fosd-widgets/retired-frontends-configure.log、retired-frontends-build.log、retired-frontends-ctest.log 和 build/classic-layout-compat/retired-frontends-build.log。
 

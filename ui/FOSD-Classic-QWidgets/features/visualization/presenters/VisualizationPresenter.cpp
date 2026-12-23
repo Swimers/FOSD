@@ -15,10 +15,10 @@ namespace ui {
 namespace classic {
 namespace {
 using Calculation::ReconstructionMethod;
-constexpr std::array<ReconstructionMethod, 5> ReconstructionMethods{{
+constexpr std::array<ReconstructionMethod, 6> ReconstructionMethods{{
     ReconstructionMethod::HyyIfe, ReconstructionMethod::Wing3FbgIfe,
     ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface,
-    ReconstructionMethod::ModelPreview}};
+    ReconstructionMethod::ModelPreview, ReconstructionMethod::YzxFiveIfe}};
 constexpr const char *MarkerAxisControls[] = {
     "ckbox_MarkerAxisX", "ckbox_MarkerAxisY", "ckbox_MarkerAxisZ"};
 constexpr const char *MarkerAngleControls[] = {
@@ -79,6 +79,8 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
             refresh();
             return success;
         }
+        if (a == "pbtn_YzxReplay")
+            return view.toggleYzxReplay(&message);
         if (a == "pbtn_CaptureImuReference")
             return view.captureImuReference(&message);
         if (a != "actionStart" && a != "actionPause" && a != "actionStop" && a != "actionReset")
@@ -229,8 +231,13 @@ void VisualizationPresenter::refresh() {
                                       s.reconstructionMethod);
         const bool imuReady = s.imuConnected && s.imuFrameAvailable && s.imuModelSupported &&
                               (direct || s.imuReferenceReady);
+        const bool yzx = s.reconstructionMethod == ReconstructionMethod::YzxFiveIfe;
         QString status;
-        if (preview)
+        if (yzx)
+            status = !s.fbgConfigured ? tr("请载入 YZX5.stl 和同名 JSON")
+                     : s.yzxReplaying ? tr("实测回放中 · 覆膜插值")
+                     : tr("CH0/2/4/6/8 各 6 点 · 覆膜插值");
+        else if (preview)
             status = s.hasModel ? tr("正在预览原始模型") : tr("请手动导入 STL 模型");
         else if (s.configurationPending)
             status = tr("正在应用解算配置…");
@@ -255,6 +262,9 @@ void VisualizationPresenter::refresh() {
             {{"cbox_ReconstructionMethod",
               QVariantMap{{"index", int(method - ReconstructionMethods.begin())}}},
              {"cbox_ReconstructionMethod.enabled", !s.configurationPending},
+             {"pbtn_YzxReplay.visible", yzx},
+             {"pbtn_YzxReplay.enabled", yzx && s.fbgConfigured && !s.modelPending},
+             {"pbtn_YzxReplay", s.yzxReplaying ? tr("停止回放") : tr("实测回放")},
              {"pbtn_CaptureImuReference.visible", imu && !direct},
              {"pbtn_CaptureImuReference.enabled",
               imu && !direct && s.imuConnected && s.imuFrameAvailable && !s.configurationPending},

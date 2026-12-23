@@ -54,7 +54,7 @@ Designer .ui（控件 objectName = 协议名）
 
 | 边界 | 内容 |
 | --- | --- |
-| widgets 不链接 model | `fosd_classic_widgets` 只依赖 contracts + controls，所以 `test_classic_widgets` 不需要 VTK |
+| widgets 不链接 model | View 层通过 contracts 和 controls 提供界面，更新界面测试可使用 Qt offscreen 平台 |
 | Presenter 不碰 Control | 只调 Model 的业务方法；Model 是唯一知道 Control 存在的地方 |
 | Model 不认识界面 | 不含 `PanelId`、控件名、`QVariantMap` 展示协议；只返回 typed 值和发信号 |
 

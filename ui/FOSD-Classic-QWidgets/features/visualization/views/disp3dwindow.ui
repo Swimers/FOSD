@@ -41,6 +41,14 @@
                 <item><property name="text"><string>IMU · B 样条位移</string></property></item>
                 <item><property name="text"><string>IMU · B 样条直接曲面</string></property></item>
                 <item><property name="text"><string>空预设 · 模型预览</string></property></item>
+                <item><property name="text"><string>FBG · YZX 五梁 30 点 IFE</string></property></item>
+              </widget>
+            </item>
+            <item>
+              <widget class="QPushButton" name="pbtn_YzxReplay">
+                <property name="visible"><bool>false</bool></property>
+                <property name="text"><string>实测回放</string></property>
+                <property name="toolTip"><string>使用模型同目录的实测数据循环回放，关闭实时解算。膜内位移由边界插值。</string></property>
               </widget>
             </item>
             <item>

@@ -30,7 +30,7 @@ struct DisplayedPointImportResult {
 struct WorkbenchState {
     bool hasModel = false, solving = false, configurationPending = false, modelPending = false;
     bool fbgConfigured = false, imuConnected = false, imuFrameAvailable = false, imuReferenceReady = false;
-    bool imuModelSupported = false;
+    bool imuModelSupported = false, yzxReplaying = false;
     Calculation::ReconstructionMethod reconstructionMethod = Calculation::ReconstructionMethod::ModelPreview;
     protocol::WavelengthSource wavelengthSource = protocol::WavelengthSource::Network;
     DisplayState display = DisplayState::Stopped;
@@ -73,6 +73,7 @@ class WorkbenchModel final : public QObject {
     protocol::WavelengthSource wavelengthSource() const {
         return m_protocol->wavelengthSource();
     }
+    bool toggleYzxReplay(QString *message);
     bool captureImuReference(QString *error = nullptr);
     bool setDisplayState(DisplayState state, QString *error = nullptr);
     bool setRecording(bool enabled, const QString &path, QString *error = nullptr);
@@ -232,6 +233,15 @@ class WorkbenchModel final : public QObject {
     core::FrameSnapshotPtr m_imuFrame, m_pendingImuFrame;
     core::PointMap m_syncedExternalPoints;
     QHash<quint8, visualization::KeyPointOrientation> m_imuMarkerOrientations;
+    void loadYzxProfile();
+    void stopYzxReplay();
+    void nextYzxFrame();
+    QTimer m_yzxTimer;
+    QVector<Calculation::Strain> m_yzxFrames;
+    std::shared_ptr<const Calculation::YzxFiveIFE> m_yzx;
+    Calculation::Strain m_yzxZero, m_yzxFileZero;
+    quint64 m_yzxIndex = 0;
+    bool m_yzxBusy = false;
     QTimer m_imuMarkerTimer;
     core::CalibratedDataPtr m_hardware;
     core::CalculationResultPtr m_result;

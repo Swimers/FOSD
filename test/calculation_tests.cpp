@@ -6,6 +6,8 @@
 #include "protocol/parsers/MPWavelengthParser.h"
 #include "communication/PacketDecoders.h"
 #include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonArray>
 #include <QSignalSpy>
 #include <QUdpSocket>
 #include <QtEndian>
@@ -204,6 +206,119 @@ class CalculationTests : public QObject {
     Q_OBJECT
     ParameterTestIsolation m_parameterIsolation;
 private slots:
+    void yzxWavelengthOrdering() {
+        core::WavelengthFrame frame;
+        for (int i = 29; i >= 0; --i) {
+            core::WavelengthRecord record;
+            record.channel = quint8(i / 6 * 2 + 1);
+            record.sensor = quint8(i % 6 + 1);
+            record.wavelength = 1550.f + i;
+            frame.records.append(record);
+        }
+        frame.recordCount = 30;
+        auto v = YzxFiveIFE::wavelengths(frame);
+        QCOMPARE(v.size(), size_t(30));
+        QCOMPARE(v.front(), 1550.);
+        QCOMPARE(v.back(), 1579.);
+        QVERIFY(YzxFiveIFE::directional(v, v) == Strain(30, 0.));
+        frame.records[0] = frame.records[1];
+        QVERIFY(YzxFiveIFE::wavelengths(frame).empty());
+        QVERIFY(YzxFiveIFE::directional(v, Strain(30, 0.)).empty());
+        QVERIFY(!YzxFiveIFE(QJsonObject()).isValid());
+    }
+    void yzxMeasuredScans() {
+        if (!qEnvironmentVariableIsSet("YZX_MODEL_ROOT"))
+            QSKIP("Run tools/yzx/prepare.py and set YZX_MODEL_ROOT");
+        const QString base = qEnvironmentVariable("YZX_MODEL_ROOT") + "/data/Model/YZX5";
+        QFile settings(base + ".json"), scans(base + ".replay.json");
+        QVERIFY(settings.open(QIODevice::ReadOnly) && scans.open(QIODevice::ReadOnly));
+        auto profile = QJsonDocument::fromJson(settings.readAll()).object();
+        YzxFiveIFE solver(profile);
+        QVERIFY(solver.isValid());
+        Strain reference;
+        for (auto v : profile["referenceNm"].toArray())
+            reference.push_back(v.toDouble());
+        auto frames = QJsonDocument::fromJson(scans.readAll()).array();
+        QCOMPARE(frames.size(), 417);
+        double minimum = 1e9, maximum = -1e9;
+        for (auto scan : frames) {
+            Strain wavelengths;
+            for (auto v : scan.toArray())
+                wavelengths.push_back(float(v.toDouble()));
+            auto dofs = solver.calculateDofs(YzxFiveIFE::directional(wavelengths, reference));
+            QCOMPARE(dofs.size(), size_t(46));
+            for (int j = 0; j < 6; ++j) {
+                QCOMPARE(dofs[j], 0.);
+                QCOMPARE(dofs[30 + j], 0.);
+            }
+            minimum = std::min(minimum, dofs[13]);
+            maximum = std::max(maximum, dofs[13]);
+            for (auto marker : profile["markers"].toArray()) {
+                auto p = marker.toArray();
+                Point3D pos;
+                pos.x = p[0].toDouble();
+                pos.y = p[1].toDouble();
+                pos.z = p[2].toDouble();
+                for (double delta : solver.calculateDisplacement(pos, dofs))
+                    QVERIFY(std::isfinite(delta));
+            }
+        }
+        QVERIFY(maximum - minimum > 1);
+        qInfo() << "YZX measured frames and node 3 UY range (mm)" << frames.size() << minimum
+                << maximum;
+    }
+    void yzxMatlab() {
+        if (!qEnvironmentVariableIsSet("YZX_REFERENCE"))
+            QSKIP("Set YZX_REFERENCE to the private MATLAB export");
+        QFile input(qEnvironmentVariable("YZX_REFERENCE"));
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        const auto cases = QJsonDocument::fromJson(input.readAll()).object()["cases"].toObject();
+        for (const QString &name : {QStringLiteral("exp1"), QStringLiteral("five")}) {
+            const auto g = cases[name].toObject();
+            YzxFiveIFE solver(g);
+            QVERIFY(solver.isValid());
+            Strain eps;
+            auto flatten = [](QJsonArray rows) {
+                Strain out;
+                for (auto row : rows)
+                    for (auto entry : row.toArray())
+                        out.push_back(entry.toDouble());
+                return out;
+            };
+            eps = flatten(g["measurements"].toArray());
+            auto expected = flatten(g["nodes"].toArray());
+            const auto mid = flatten(g["mid"].toArray());
+            expected.insert(expected.end(), mid.begin(), mid.end());
+            auto d = solver.calculateDofs(eps);
+            QCOMPARE(d.size(), size_t(46));
+            QCOMPARE(expected.size(), d.size());
+            double maxD = 0., maxLocal = 0.;
+            for (size_t j = 0; j < d.size(); ++j)
+                maxD = std::max(maxD, std::abs(d[j] - expected[j]));
+            for (int i = 0; i < 5; ++i) {
+                auto checks = flatten(g["check"].toArray().at(i).toArray());
+                QCOMPARE(checks.size(), size_t(30));
+                for (int j = 0; j < 5; ++j) {
+                    auto v = solver.sampleLocal(i, 225. * j, d);
+                    for (int k = 0; k < 6; ++k)
+                        maxLocal = std::max(maxLocal, std::abs(v[k] - checks[6 * j + k]));
+                }
+            }
+            qInfo() << name << "max DOF / local sample absolute differences (mm,rad)" << maxD
+                    << maxLocal;
+            QVERIFY(maxD < 1e-7 && maxLocal < 1e-7);
+            Point3D p;
+            p.x = 449.445;
+            p.z = -897.927;
+            const auto u = solver.calculateDisplacement(p, d);
+            for (int j = 0; j < 3; ++j)
+                QVERIFY(std::abs(u[j] * 1000. - expected[6 + j]) < 1e-7);
+            QVERIFY(solver.calculateDofs(Strain(30)) == NodeDofs(46));
+            eps[4] = std::numeric_limits<double>::quiet_NaN();
+            QVERIFY(solver.calculateDofs(eps).empty());
+            QVERIFY(solver.calculateDofs(Strain(29)).empty());
+        }
+    }
     void init() {
         m_parameterIsolation.reset();
     }

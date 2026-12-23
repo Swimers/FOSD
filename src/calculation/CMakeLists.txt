@@ -8,6 +8,8 @@ add_library(fosd_calculation STATIC
     fbg/HYYIFE.h
     fbg/Wing3FbgIFE.cpp
     fbg/Wing3FbgIFE.h
+    fbg/YzxFiveIFE.cpp
+    fbg/YzxFiveIFE.h
     imu/ImuBSplineIFE.cpp
     imu/ImuBSplineIFE.h
     imu/ImuBSplineSurface.cpp

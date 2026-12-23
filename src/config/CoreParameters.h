@@ -83,6 +83,7 @@ struct ImuMountingOrder {
 struct ReconstructionModelSettings {
     QString hyyIfe = QStringLiteral("data/Model/LeftWing2_new.stl");
     QString wing3FbgIfe = QStringLiteral("data/Model/LeftWing2_new.stl");
+    QString yzxFiveIfe = QStringLiteral("data/Model/YZX5.stl");
     QString imuBSpline = QStringLiteral("data/Model/imu_flat_reference_800x400mm.stl");
     QString imuBSplineSurface = QStringLiteral("data/Model/imu_flat_reference_800x400mm.stl");
 };

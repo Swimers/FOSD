@@ -1,6 +1,7 @@
 #pragma once
 #include "config/CoreParameters.h"
 #include "IFrameIFE.h"
+#include "fbg/YzxFiveIFE.h"
 #include "imu/ImuBSplineIFE.h"
 #include "StrainCalibration.h"
 #include "core/Datamodel/CalculationRepository.h"
@@ -20,10 +21,11 @@ struct CalculationError {
     quint64 sourceRevision = 0;
 };
 using IFEFactory = std::function<std::unique_ptr<IFrameIFE>()>;
-enum class ReconstructionMethod { HyyIfe, Wing3FbgIfe, ImuBSpline, ImuBSplineSurface, ModelPreview };
+enum class ReconstructionMethod { HyyIfe, Wing3FbgIfe, ImuBSpline, ImuBSplineSurface, ModelPreview, YzxFiveIfe };
 
 inline bool isFbgMethod(ReconstructionMethod method) {
-    return method == ReconstructionMethod::HyyIfe || method == ReconstructionMethod::Wing3FbgIfe;
+    return method == ReconstructionMethod::HyyIfe || method == ReconstructionMethod::Wing3FbgIfe ||
+           method == ReconstructionMethod::YzxFiveIfe;
 }
 
 inline bool isImuMethod(ReconstructionMethod method) {
@@ -39,6 +41,7 @@ public:
                       std::shared_ptr<core::CalculationRepository> output, IFEFactory factory,
                       core::FrameRepositoryPtr imuInput);
     quint64 selectReconstructionMethod(ReconstructionMethod method);
+    quint64 setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm, const Strain &reference);
 public slots:
     void initialize();
     void shutdown();
@@ -71,7 +74,10 @@ private:
     std::shared_ptr<core::CalculationRepository> m_output;
     IFEFactory m_factory;
     std::unique_ptr<IFrameIFE> m_algorithm;
+    const IFrameIFE *fbgAlgorithm() const;
     std::unique_ptr<IFrameIFE> m_wing3Algorithm;
+    std::shared_ptr<const YzxFiveIFE> m_yzx;
+    Strain m_yzxReference;
     std::unique_ptr<ImuBSplineIFE> m_imuDisplacementAlgorithm;
     ImuMountingOrder m_imuMountingOrder;
     ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;
@@ -107,6 +113,7 @@ public:
     void setImuReference(const core::FrameSnapshotPtr &snapshot);
     // Switch inputs and clear the previous result without reapplying calibration.
     quint64 selectReconstructionMethod(ReconstructionMethod method);
+    quint64 setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm, const Strain &reference);
     void setRunning(bool enabled);
     void setModel(const core::ModelData &model);
     void clearModel();

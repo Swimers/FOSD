@@ -100,13 +100,22 @@ cmake --preset fosd-widgets `
 cmake --build --preset fosd-widgets-release
 
 $env:PATH = "$qtRoot/bin;$vtkBin;$env:PATH"
-ctest --test-dir build/fosd-widgets -C Release --output-on-failure
 & ./build/fosd-widgets/bin/Release/FOSD-Classic-QWidgets.exe
 ```
 
-私有仓库的克隆需要相应访问权限。上面的 `ctest` 命令使用当前终端的 Qt / VTK 路径，适用于本机依赖安装位置与仓库默认预设不同的情况。完整图形测试需要可用桌面和 OpenGL 上下文。
+日常验证使用核心快测。改动工作台或准备发布时，构建完整回归所需目标并运行全套测试。
 
-调试时使用 `cmake --build --preset fosd-widgets-debug`，运行 `build/fosd-widgets/bin/Debug/FOSD-Classic-QWidgets.exe`，测试时将 `-C Release` 改为 `-C Debug`。启动前确认 `PATH` 和已部署的 DLL 对应当前配置。若 Qt 报告缺少窗口或 SQLite 插件，可在当前终端设置 `$env:QT_PLUGIN_PATH = "$qtRoot/plugins"` 并检查对应插件是否已安装。
+```powershell
+cmake --build --preset fosd-widgets-fast-release
+ctest --preset fosd-widgets-fast-release
+
+cmake --build --preset fosd-widgets-full-release
+ctest --test-dir build/fosd-widgets -C Release -j 4 --output-on-failure
+```
+
+完整图形测试需要可用桌面和 OpenGL 上下文。仅验证核心模块时可使用独立的 `fosd-core` 配置，无需 VTK 渲染库和 Qt Widgets。测试分组和命令见[构建预设说明](doc/user-guides/build-presets.md#配置构建与测试)。
+
+调试时使用 `cmake --build --preset fosd-widgets-debug`，运行 `build/fosd-widgets/bin/Debug/FOSD-Classic-QWidgets.exe`。完整 Debug 回归使用 `fosd-widgets-full-debug` 构建，再以 `-C Debug` 运行测试。启动前确认 `PATH` 和已部署的 DLL 对应当前配置。若 Qt 报告缺少窗口或 SQLite 插件，可在当前终端设置 `$env:QT_PLUGIN_PATH = "$qtRoot/plugins"` 并检查对应插件是否已安装。
 
 ### IDE 配置与调试
 
