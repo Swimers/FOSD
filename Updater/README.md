@@ -1,9 +1,9 @@
 # FOSD 上位机更新操作
 
-本文说明 Windows 发行包的构建与打包、GitHub Releases 发布，以及用户在上位机内检查和安装更新的操作。当前在线更新仓库为 `Swimers/FOSD-ReArc`，客户端默认清单地址为：
+本文说明 Windows 发行包的构建与打包、GitHub Releases 发布，以及用户在上位机内检查和安装更新的操作。当前在线更新仓库为 `Swimers/FOSD`，客户端默认清单地址为：
 
 ```text
-https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json
+https://github.com/Swimers/FOSD/releases/latest/download/manifest.json
 ```
 
 仓库及正式 Release 附件需要公开，客户端匿名下载不需要 GitHub Token。发布人员需要对该仓库有写权限，并在发布电脑安装 GitHub CLI（`gh`）。
@@ -12,15 +12,15 @@ https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json
 
 ### 1. 配置版本并构建 Release
 
-先确定一个尚未使用的三段版本号，例如 `3.0.3`。同一版本号必须用于程序、ZIP 和 GitHub 标签。仅给打包脚本传 `-Version` 不会改变程序显示的版本。
+先确定一个尚未使用的三段版本号，例如 `3.6.8`。同一版本号必须用于程序、ZIP 和 GitHub 标签。仅给打包脚本传 `-Version` 不会改变程序显示的版本。
 
 在项目根目录配置并构建目标程序。请使用与 Qt 安装包相匹配的 Visual Studio/MSVC 工具链和现有 CMake 预设或构建目录：
 
 ```powershell
-$version = '3.0.3'
+$version = '3.6.8'
 
 cmake -S . -B .\build\fosd-widgets `
-  -DFOSD_CLASSIC_VERSION=$version
+  "-DFOSD_CLASSIC_VERSION=$version"
 
 cmake --build .\build\fosd-widgets `
   --config Release `
@@ -35,12 +35,12 @@ cmake --build .\build\fosd-widgets `
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-$version = '3.0.3'
+$version = '3.6.8'
 
 .\Updater\Pack-Release.ps1 `
   -SourceDir '.\build\fosd-widgets\bin\Release' `
   -Version $version `
-  -Label 'FOSD_IMU'
+  -Label 'FOSD_Updater'
 ```
 
 `-SourceDir` 必须指向部署目录，而不是源码仓库根目录。可按实际情况替换为其他部署路径。脚本默认把结果写入项目根目录的 `Release` 文件夹，生成带时间戳的 ZIP 和 `.zip.sha256`，并在 ZIP 内生成 `BUILD-INFO.json`、`SHA256SUMS.txt` 和 `Updater` 子目录所需的客户端脚本。
@@ -50,21 +50,21 @@ $version = '3.0.3'
 版本与文件名示例：
 
 ```text
-Release/FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-20261217-153000.zip
-Release/FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-20261217-153000.zip.sha256
+Release/FOSD-Classic-QWidgets-3.6.8-win64-FOSD_Updater-20261223-153000.zip
+Release/FOSD-Classic-QWidgets-3.6.8-win64-FOSD_Updater-20261223-153000.zip.sha256
 ```
 
 实际文件名的时间戳由脚本生成。传给发布脚本时使用刚生成的完整 ZIP 路径。
 
 ### 3. 将发布提交和版本标签推送到目标仓库
 
-确保要发布的源代码提交已推送到 `Swimers/FOSD-ReArc`，然后在该提交上创建版本标签并推送。以下示例假设目标版本为 `3.0.3`，标签必须唯一：
+确保要发布的源代码提交已推送到 `Swimers/FOSD`，然后在该提交上创建版本标签并推送。以下示例假设目标版本为 `3.6.8`，标签必须唯一：
 
 ```powershell
 git status
-git tag v3.0.3
-git push https://github.com/Swimers/FOSD-ReArc.git HEAD
-git push https://github.com/Swimers/FOSD-ReArc.git v3.0.3
+git tag -a V3.6.8 -m "FOSD-Classic-QWidgets V3.6.8"
+git push https://github.com/Swimers/FOSD.git HEAD
+git push https://github.com/Swimers/FOSD.git V3.6.8
 ```
 
 如果目标仓库的默认分支或认证方式不同，按仓库配置调整推送命令。不要只把标签推送到其他仓库。发布脚本会检查标签是否已经存在于目标仓库，并且不会覆盖已存在的标签或 Release。
@@ -81,15 +81,16 @@ gh auth status
 从打包脚本输出中复制本次 ZIP 的实际完整路径，填写发布说明并运行：
 
 ```powershell
-$package = '.\Release\FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-实际时间戳.zip'
+$package = '.\Release\FOSD-Classic-QWidgets-3.6.8-win64-FOSD_Updater-实际时间戳.zip'
 
 .\Updater\Publish-GitHubRelease.ps1 `
   -PackagePath $package `
-  -Version '3.0.3' `
-  -ReleaseNotes '修复已知问题并改进更新流程'
+  -Version '3.6.8' `
+  -Tag 'V3.6.8' `
+  -ReleaseNotes (Get-Content -LiteralPath '.\Release\V3.6.8.md' -Raw -Encoding UTF8)
 ```
 
-脚本默认创建草稿 Release，上传 `manifest.json`、标准命名安装包 `FOSD-Classic-QWidgets-3.0.3-win64.zip` 和对应的 `.sha256`。它会校验 ZIP、生成 SHA-256 清单，并通过 GitHub CLI 下载回传附件进行哈希与清单核对。成功后会输出草稿地址、清单地址、包地址和哈希。
+脚本默认创建草稿 Release，上传 `manifest.json`、标准命名安装包 `FOSD-Classic-QWidgets-3.6.8-win64.zip` 和对应的 `.sha256`。它会校验 ZIP、生成 SHA-256 清单，并通过 GitHub CLI 下载回传附件进行哈希与清单核对。成功后会输出草稿地址、清单地址、包地址和哈希。
 
 在输出的 GitHub 草稿页面检查标题、版本、说明和三个附件。确认正确后，在 GitHub 页面点击 **Publish release**。只有准备立即公开发布时，才在脚本命令末尾加 `-Publish`。使用 `-Prerelease` 创建预发布版本。预发布版本不会成为稳定版的 `latest` 更新源。
 
@@ -102,9 +103,9 @@ $package = '.\Release\FOSD-Classic-QWidgets-3.0.3-win64-FOSD_IMU-实际时间戳
 发布端还可检查 Release 附件和清单：
 
 ```powershell
-gh release view v3.0.3 --repo Swimers/FOSD-ReArc
+gh release view V3.6.8 --repo Swimers/FOSD
 Invoke-WebRequest `
-  -Uri 'https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json' `
+  -Uri 'https://github.com/Swimers/FOSD/releases/latest/download/manifest.json' `
   -OutFile "$env:TEMP\fosd-manifest.json"
 Get-Content "$env:TEMP\fosd-manifest.json" -Raw
 ```
@@ -117,7 +118,7 @@ Get-Content "$env:TEMP\fosd-manifest.json" -Raw
 
 | 设置项 | 操作说明 |
 | --- | --- |
-| 清单地址 | 默认是 `https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json`。切换到其他更新源时填写完整清单 URL。 |
+| 清单地址 | 默认是 `https://github.com/Swimers/FOSD/releases/latest/download/manifest.json`。切换到其他更新源时填写完整清单 URL。 |
 | 连接超时 | 默认 8 秒，可设为 1–30 秒。超时后跳过启动检查并进入主界面。 |
 | 启动软件时自动检查更新 | 默认启用。关闭后启动时不显示检查窗口，仍可从本页手动检查。 |
 | 允许可信局域网使用 HTTP 更新源 | 默认关闭。仅在可信局域网测试 HTTP 更新服务时启用。GitHub Releases 使用 HTTPS，无需开启。 |
@@ -144,7 +145,7 @@ GitHub Release 的下载通过 HTTPS，并校验清单中的 SHA-256。客户端
 Set-ExecutionPolicy -Scope Process Bypass
 
 & 'C:\FOSD-Updater\UpdateClient.ps1' `
-  -ManifestUrl 'https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json' `
+  -ManifestUrl 'https://github.com/Swimers/FOSD/releases/latest/download/manifest.json' `
   -InstallDir 'C:\FOSD' `
   -Product 'FOSD-Classic-QWidgets' `
   -Executable 'FOSD-Classic-QWidgets.exe'
@@ -172,7 +173,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 .\Updater\Publish-Update.ps1 `
   -PackagePath '.\Release\实际发行包.zip' `
-  -Version '3.0.3' `
+  -Version '3.6.8' `
   -ReleaseNotes '修复已知问题'
 
 .\Updater\Serve-Updates.ps1 -Prefix 'http://+:8765/'

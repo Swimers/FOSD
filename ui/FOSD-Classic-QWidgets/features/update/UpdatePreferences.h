@@ -7,7 +7,7 @@ namespace ui {
 namespace classic {
 
 inline QString defaultUpdateManifestUrl() {
-    return QStringLiteral("https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json");
+    return QStringLiteral("https://github.com/Swimers/FOSD/releases/latest/download/manifest.json");
 }
 
 struct UpdatePreferences {

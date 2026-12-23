@@ -2,31 +2,31 @@
 
 建议采用 **GitHub Releases 同时托管更新清单和 ZIP，上位机通过固定地址检查更新**。无需租服务器，也无需校园网开放入站端口；前提是客户端能访问 GitHub 及其附件下载域名。
 
-本文的核心客户端兼容逻辑、GitHub 发布脚本和本地策略测试已实现。首次真实 Release 上传及跨公网端到端更新仍需在具备 GitHub 发布权限和外网访问的环境验证。以下使用 `3.0.2` 作为示例版本，正式发布时应统一替换为实际版本。
+本文的核心客户端兼容逻辑、GitHub 发布脚本和本地策略测试已实现。每次发布后需核对清单、下载地址和附件哈希。以下使用 `3.6.8` 作为示例版本，正式发布时应统一替换为实际版本。
 
 ## 1. 更新源与发布结构
 
-更新目标仓库为 `Swimers/FOSD-ReArc`。客户端匿名访问需要该仓库及其 Release 附件公开；如果仓库设为私有，应另建公开更新仓库并同步修改客户端与发布脚本。
+更新目标仓库为 `Swimers/FOSD`。客户端匿名访问需要该仓库及其 Release 附件公开；如果仓库设为私有，应另建公开更新仓库并同步修改客户端与发布脚本。
 
 每个正式 Release 上传三个附件：
 
 ```text
-Release: v3.0.2
+Release: V3.6.8
 ├── manifest.json
-├── FOSD-Classic-QWidgets-3.0.2-win64.zip
-└── FOSD-Classic-QWidgets-3.0.2-win64.zip.sha256
+├── FOSD-Classic-QWidgets-3.6.8-win64.zip
+└── FOSD-Classic-QWidgets-3.6.8-win64.zip.sha256
 ```
 
 上位机固定检查以下地址：
 
 ```text
-https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json
+https://github.com/Swimers/FOSD/releases/latest/download/manifest.json
 ```
 
 清单中的安装包地址必须指向具体版本：
 
 ```text
-https://github.com/Swimers/FOSD-ReArc/releases/download/v3.0.2/FOSD-Classic-QWidgets-3.0.2-win64.zip
+https://github.com/Swimers/FOSD/releases/download/V3.6.8/FOSD-Classic-QWidgets-3.6.8-win64.zip
 ```
 
 发布新版本时，客户端无需修改检查地址，下载的 ZIP 又能明确绑定版本。测试版使用预发布 Release，不作为稳定版更新源；发布正式版本时确认其被设为 Latest。
@@ -41,8 +41,8 @@ https://github.com/Swimers/FOSD-ReArc/releases/download/v3.0.2/FOSD-Classic-QWid
 {
   "schemaVersion": 1,
   "product": "FOSD-Classic-QWidgets",
-  "version": "3.0.2",
-  "packageUrl": "https://github.com/Swimers/FOSD-ReArc/releases/download/v3.0.2/FOSD-Classic-QWidgets-3.0.2-win64.zip",
+  "version": "3.6.8",
+  "packageUrl": "https://github.com/Swimers/FOSD/releases/download/V3.6.8/FOSD-Classic-QWidgets-3.6.8-win64.zip",
   "sha256": "<实际ZIP文件的64位SHA256值>",
   "executable": "FOSD-Classic-QWidgets.exe",
   "releaseNotes": "修复已知问题，支持 GitHub Releases 在线更新。"
@@ -104,12 +104,12 @@ Pack-Release.ps1 生成 ZIP
 用独立安装目录验证检查、下载和覆盖更新
 ```
 
-必须同步修改程序自身的版本。方案核对时，根 CMake 的 `FOSD_CLASSIC_VERSION` 默认仍是 `3.0.0`。仅给打包脚本传入 `-Version '3.0.2'` 不会改变 EXE 显示的版本，可能导致更新后反复提示。
+必须同步修改程序自身的版本。新构建的 `FOSD_CLASSIC_VERSION` 默认取自根 CMake 项目版本，已有构建目录需检查缓存。仅给打包脚本传入 `-Version '3.6.8'` 不会改变 EXE 显示的版本，可能导致更新后反复提示。
 
 可在现有构建目录中配置并构建：
 
 ```powershell
-cmake -S . -B .\build\fosd-widgets -DFOSD_CLASSIC_VERSION=3.0.2
+cmake -S . -B .\build\fosd-widgets "-DFOSD_CLASSIC_VERSION=3.6.8"
 
 cmake --build .\build\fosd-widgets `
   --config Release `
@@ -121,11 +121,11 @@ cmake --build .\build\fosd-widgets `
 ```powershell
 .\Updater\Pack-Release.ps1 `
   -SourceDir '.\build\fosd-widgets\bin\Release' `
-  -Version '3.0.2' `
+  -Version '3.6.8' `
   -Label 'FOSD_IMU'
 ```
 
-新增发布脚本应默认生成草稿，确认附件完整后再发布，避免不完整版本被客户端发现。已发布的版本和附件应保持不变；修复版本通过新的版本号发布。
+发布脚本默认生成草稿，请使用 `-Tag V3.6.8` 指定大小写一致的标签，确认附件完整后再发布，避免不完整版本被客户端发现。已发布的版本和附件应保持不变；修复版本通过新的版本号发布。
 
 GitHub 上传凭据只保存在发布电脑或 GitHub Actions Secrets 中；公开下载的客户端不需要 Token。不能将发布凭据打入安装包。
 

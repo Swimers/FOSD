@@ -8,7 +8,7 @@
 #include <QVTKOpenGLNativeWidget.h>
 #include <vtkAutoInit.h>
 #ifndef FOSD_CLASSIC_VERSION
-#define FOSD_CLASSIC_VERSION "3.0.0"
+#define FOSD_CLASSIC_VERSION "3.6.8"
 #endif
 #ifdef Q_OS_WIN
 #include <qt_windows.h>

@@ -8,6 +8,8 @@ namespace ui {
 namespace classic {
 namespace {
 bool isLegacyDefaultUrl(const QString &value) {
+    if (value == QStringLiteral("https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json"))
+        return true;
     // Migrate the old placeholder default, including strings corrupted by
     // older MSVC builds that decoded its UTF-8 bytes using a local code page.
     // User-configured hostnames and addresses are left untouched.

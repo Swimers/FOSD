@@ -1,9 +1,9 @@
 
 # FOSD 光纤传感解调仪上位机
 
-FOSD（Fiber Optic Sensing Demodulator）的三维变形场支持 **FBG · IFE**、**IMU · B 样条位移**和 **IMU · B 样条直接曲面**。FBG 使用解调仪的波长数据解算位移。两种 IMU 模式使用八路四元数，分别输出相对高度变化和带固定零高基准的曲面。三个选项共用 STL 模型导入和 VTK 三维显示。
+FOSD（Fiber Optic Sensing Demodulator）支持 STL 模型预览和 VTK 三维变形显示。FBG 预设包括 IFE、三通道机翼和 YZX 五梁 30 点 IFE。两种 IMU 预设使用八路四元数，分别输出相对高度变化和带固定零高基准的曲面。
 
-当前重构版本为 **V3.0.0**，主要应用入口是 **FOSD-Classic-QWidgets**。项目采用 C++11、Qt 5.12.2、VTK 8.2 和 CMake，当前构建预设面向 Windows x64 / MSVC 2017。
+当前发行版本为 **[V3.6.8](Release/V3.6.8.md)**（[下载 Windows x64 发行包](https://github.com/Swimers/FOSD/releases/tag/V3.6.8)），主要应用入口是 **FOSD-Classic-QWidgets**。项目采用 C++11、Qt 5.12.2、VTK 8.2 和 CMake，当前构建预设面向 Windows x64 / MSVC 2017。
 
 许可证：[GNU GPL v3 或更新版本（GPL-3.0-or-later）](LICENSE)。
 
@@ -20,7 +20,7 @@ FOSD（Fiber Optic Sensing Demodulator）的三维变形场支持 **FBG · IFE**
 | 数据存储 | CSV / SQLite，支持原始波长、标定后的硬件数据、完整轮询的 IMU 四元数及模型点位移 |
 | 参数配置 | 分区 INI、统一读写接口、参数校验、默认模板与运行配置分离 |
 | Classic 界面 | Designer `.ui` 表单、三层 MVP、深浅主题、通信日志、波长曲线、IMU 设备状态和姿态表 |
-| 验证工具 | UDP 回环模拟器、模块测试、通信至存储的全链路测试及工作台集成测试 |
+| 验证工具 | [五梁实测数据 UDP 回环工具](tools/yzx/README.md)、模块测试、通信至存储的全链路测试及工作台集成测试 |
 
 | 应用 | configure 预设 | 说明 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ FOSD（Fiber Optic Sensing Demodulator）的三维变形场支持 **FBG · IFE**
 | `communication-assistant-QML` | `communication-assistant-QML` | 独立 QML 通信助手 |
 | `CommunicationAssistantWidgets` | `communication-assistant-widgets` | 独立 QWidgets 通信助手 |
 
-两种算法通过 `IFrameIFE` 提供统一的逐点位移接口。软件测试覆盖协议、录制和三维解算方法切换，物理精度需结合实际设备、安装和模型验证。
+FBG 逆有限元算法通过 `IFrameIFE` 提供统一的逐点位移接口。软件测试覆盖协议、录制和三维解算方法切换，物理精度需结合实际设备、安装和模型验证。
 
 ## 架构与数据流
 
