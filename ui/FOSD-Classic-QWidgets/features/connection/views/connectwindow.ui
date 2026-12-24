@@ -13,7 +13,7 @@
     <property name="minimumSize">
       <size>
         <width>880</width>
-        <height>560</height>
+        <height>0</height>
       </size>
     </property>
     <layout class="QHBoxLayout" name="layout_ConnectionColumns" stretch="0,1,0">
@@ -1547,16 +1547,68 @@
           </item>
           <item>
             <widget class="QGroupBox" name="groupBox_run">
-              <property name="maximumSize">
-                <size>
-                  <width>16777215</width>
-                  <height>170</height>
-                </size>
-              </property>
               <property name="title">
                 <string>解算控制</string>
               </property>
               <layout class="QVBoxLayout" name="layout_RunControls">
+                <item>
+                  <widget class="QFrame" name="frame_SolveRuntime">
+                    <property name="runtimePanel" stdset="0"><bool>true</bool></property>
+                    <layout class="QGridLayout" name="layout_frame_SolveRuntime" columnstretch="0,1">
+                      <property name="leftMargin"><number>8</number></property>
+                      <property name="topMargin"><number>5</number></property>
+                      <property name="rightMargin"><number>8</number></property>
+                      <property name="bottomMargin"><number>5</number></property>
+                      <property name="horizontalSpacing"><number>8</number></property>
+                      <property name="verticalSpacing"><number>2</number></property>
+                      <item row="0" column="0">
+                        <widget class="QLabel" name="label_SolveRuntimeCaption">
+                          <property name="runtimeCaption" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>状态</string></property>
+                        </widget>
+                      </item>
+                      <item row="0" column="1">
+                        <widget class="QLabel" name="label_SolveRuntimeState">
+                          <property name="runtimeValue" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>模型预览</string></property>
+                          <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                          <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                          <property name="toolTip"><string>当前重构解算状态</string></property>
+                        </widget>
+                      </item>
+                      <item row="1" column="0">
+                        <widget class="QLabel" name="label_SolveInputsCaption">
+                          <property name="runtimeCaption" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>有效输入</string></property>
+                        </widget>
+                      </item>
+                      <item row="1" column="1">
+                        <widget class="QLabel" name="label_SolveInputCount">
+                          <property name="runtimeValue" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>--</string></property>
+                          <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                          <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                          <property name="toolTip"><string>最新有效结果使用的 FBG 测点数或 IMU 路数</string></property>
+                        </widget>
+                      </item>
+                      <item row="2" column="0">
+                        <widget class="QLabel" name="label_SolveMetricName">
+                          <property name="runtimeCaption" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>最大位移</string></property>
+                        </widget>
+                      </item>
+                      <item row="2" column="1">
+                        <widget class="QLabel" name="label_SolveMetricValue">
+                          <property name="runtimeValue" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>--</string></property>
+                          <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                          <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                          <property name="toolTip"><string>最新解算结果的最大位移模或曲面 Z 高度范围，单位为 mm，采用实际尺度</string></property>
+                        </widget>
+                      </item>
+                    </layout>
+                  </widget>
+                </item>
                 <item>
                   <widget class="QPushButton" name="pbtn_ConfigRead">
                     <property name="minimumSize">
@@ -1608,6 +1660,64 @@
                 <property name="spacing">
                   <number>6</number>
                 </property>
+                <item>
+                  <widget class="QFrame" name="frame_RecordingRuntime">
+                    <property name="runtimePanel" stdset="0"><bool>true</bool></property>
+                    <layout class="QGridLayout" name="layout_frame_RecordingRuntime" columnstretch="0,1">
+                      <property name="leftMargin"><number>8</number></property>
+                      <property name="topMargin"><number>5</number></property>
+                      <property name="rightMargin"><number>8</number></property>
+                      <property name="bottomMargin"><number>5</number></property>
+                      <property name="horizontalSpacing"><number>8</number></property>
+                      <property name="verticalSpacing"><number>2</number></property>
+                      <item row="0" column="0">
+                        <widget class="QLabel" name="label_RecordingRuntimeCaption">
+                          <property name="runtimeCaption" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>状态</string></property>
+                        </widget>
+                      </item>
+                      <item row="0" column="1">
+                        <widget class="QLabel" name="label_RecordingRuntimeState">
+                          <property name="runtimeValue" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>未开始</string></property>
+                          <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                          <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                          <property name="toolTip"><string>当前数据记录状态</string></property>
+                        </widget>
+                      </item>
+                      <item row="1" column="0">
+                        <widget class="QLabel" name="label_RecordingSizeCaption">
+                          <property name="runtimeCaption" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>文件大小</string></property>
+                        </widget>
+                      </item>
+                      <item row="1" column="1">
+                        <widget class="QLabel" name="label_RecordingFileSize">
+                          <property name="runtimeValue" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>--</string></property>
+                          <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                          <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                          <property name="toolTip"><string>实际输出文件的当前大小</string></property>
+                        </widget>
+                      </item>
+                      <item row="2" column="0">
+                        <widget class="QLabel" name="label_RecordingRowsCaption">
+                          <property name="runtimeCaption" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>已写入</string></property>
+                        </widget>
+                      </item>
+                      <item row="2" column="1">
+                        <widget class="QLabel" name="label_RecordingRows">
+                          <property name="runtimeValue" stdset="0"><bool>true</bool></property>
+                          <property name="text"><string>--</string></property>
+                          <property name="textFormat"><enum>Qt::PlainText</enum></property>
+                          <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                          <property name="toolTip"><string>本次会话成功写入的记录行数，包含所选数据类型</string></property>
+                        </widget>
+                      </item>
+                    </layout>
+                  </widget>
+                </item>
                 <item>
                   <layout class="QHBoxLayout" name="layout_SaveFormat" stretch="0,1">
                     <item>

@@ -1,5 +1,6 @@
 #include "FOSD-Classic-QWidgets/common/PanelPresenter.h"
 #include "FOSD-Classic-QWidgets/common/CoordinateText.h"
+#include "FOSD-Classic-QWidgets/common/ResultMetricText.h"
 #include <algorithm>
 #include <cmath>
 using namespace fosd;
@@ -236,8 +237,6 @@ void VisualizationPresenter::refresh() {
         const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
         const auto method = std::find(ReconstructionMethods.begin(), ReconstructionMethods.end(),
                                       s.reconstructionMethod);
-        const bool imuReady = s.imuConnected && s.imuFrameAvailable && s.imuModelSupported &&
-                              (direct || s.imuReferenceReady);
         const bool yzx = s.reconstructionMethod == ReconstructionMethod::YzxFiveIfe;
         QString status;
         if (yzx)
@@ -245,6 +244,7 @@ void VisualizationPresenter::refresh() {
                      : !s.fbgConfigured ? tr("请在无载状态下采集波长并置零")
                      : s.yzxReplaying && !running ? tr("实测回放已暂停")
                      : s.yzxReplaying ? tr("实测回放中 · 覆膜插值")
+                     : !s.solving ? tr("请在解调仪采集页开始解算")
                      : tr("CH0/2/4/6/8 各 6 点 · 覆膜插值");
         else if (preview)
             status = s.hasModel ? tr("正在预览原始模型") : tr("请手动导入 STL 模型");
@@ -265,7 +265,9 @@ void VisualizationPresenter::refresh() {
         else if (imu)
             status = s.imuReferenceReady ? tr("IMU 参考帧已设置") : tr("请采集 IMU 参考帧");
         else
-            status = s.fbgConfigured ? tr("FBG 标定已设置") : tr("等待 FBG 标定");
+            status = !s.fbgConfigured ? tr("等待 FBG 标定")
+                     : !s.solving ? tr("请在解调仪采集页开始解算")
+                     : tr("FBG 解算运行中");
         present(
             PanelId::Visualization,
             {{"cbox_ReconstructionMethod",
@@ -275,8 +277,7 @@ void VisualizationPresenter::refresh() {
              {"pbtn_CaptureImuReference.enabled",
               imu && !direct && s.imuConnected && s.imuFrameAvailable && !s.configurationPending},
              {"label_ReconstructionStatus", status},
-             {"actionStart.enabled", !preview && s.hasModel && !running &&
-                                         (!imu || (imuReady && !s.modelPending && !s.configurationPending))},
+             {"actionStart.enabled", !running && m_model->canStartDisplay()},
              {"actionPause.enabled", s.hasModel && running},
              {"actionStop.enabled", s.hasModel && s.display != application::DisplayState::Stopped},
              {"actionReset.enabled", !preview && s.hasModel}});
@@ -338,23 +339,7 @@ void VisualizationPresenter::poll() {
     }
     if (result->revision == m_presentedResult)
         return;
-    QString metric = QStringLiteral("--");
-    if (result->geometrySource == core::GeometrySource::SurfacePositions) {
-        if (!result->deformedModel.isEmpty()) {
-            const auto heights = std::minmax_element(
-                result->deformedModel.cbegin(), result->deformedModel.cend(),
-                [](const QVector<double> &a, const QVector<double> &b) { return a[2] < b[2]; });
-            metric = tr("%1 至 %2 mm").arg(QString::number((*heights.first)[2], 'g', 8),
-                                          QString::number((*heights.second)[2], 'g', 8));
-        }
-    } else {
-        double maximum = 0.0;
-        for (const auto &d : result->displacementMap)
-            if (d.size() == 3)
-                maximum = qMax(maximum, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
-        metric = QString::number(maximum, 'g', 8) + " mm";
-    }
-    present(PanelId::InfoPanel, {{"lab_MaxDeformation", metric}});
+    present(PanelId::InfoPanel, {{"lab_MaxDeformation", resultMetricText(*result)}});
     m_presentedResult = result->revision;
 }
 void VisualizationPresenter::selectionChanged(const visualization::PickedPointInfo &info) {

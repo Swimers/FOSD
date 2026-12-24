@@ -37,6 +37,8 @@ struct WorkbenchState {
     DisplayState display = DisplayState::Stopped;
     RecordingState recording = RecordingState::Stopped;
     QString recordingPath, recordingError;
+    quint64 recordingRows = 0;
+    qint64 recordingBytes = -1;
 };
 
 // GUI-thread business coordinator. No widget identifiers or presentation maps.
@@ -77,6 +79,7 @@ class WorkbenchModel final : public QObject {
     int yzxReplayFrameCount() const { return m_yzxTimer.isActive() ? m_yzxFrames.size() : 0; }
     bool toggleYzxReplay(QString *message);
     bool captureImuReference(QString *error = nullptr);
+    bool canStartDisplay() const;
     bool setDisplayState(DisplayState state, QString *error = nullptr);
     bool setRecording(bool enabled, const QString &path, QString *error = nullptr);
     StoragePreferences storagePreferences() const { return m_storagePreferences; }
@@ -220,6 +223,7 @@ class WorkbenchModel final : public QObject {
 
   private:
     bool startStorage(const QString &, QString *);
+    void stopDisplayUpdates();
     void clearReconstructionResult();
     bool tryCaptureImuReferenceForModel();
     bool canSolveImu() const;
@@ -252,6 +256,8 @@ class WorkbenchModel final : public QObject {
     QVector<double> m_baselineSum;
     QString m_baselineIdentity, m_activeIdentity, m_pendingIdentity, m_lastNotice;
     QString m_recordingPath, m_recordingError;
+    quint64 m_recordingRows = 0;
+    qint64 m_recordingBytes = -1;
     QString m_loadedModelPath;
     QElapsedTimer m_baselineClock;
     QTimer m_baselineTimer;
@@ -259,7 +265,7 @@ class WorkbenchModel final : public QObject {
             m_configurationRevision = 0, m_modelGeneration = 0;
     bool m_solving = false, m_running = false, m_displayPaused = false, m_recording = false,
          m_storagePending = false, m_modelPending = false, m_configurationPending = false;
-    bool m_fbgConfigured = false, m_fbgSolving = true, m_imuConnected = false,
+    bool m_fbgConfigured = false, m_fbgSolving = false, m_imuConnected = false,
          m_imuReferenceReady = false, m_imuReferencePending = false, m_imuModelSupported = false;
     bool m_imuSurfaceModelSupported = false, m_captureImuOnModelLoad = false;
     bool m_modelAutoLoaded = false, m_inManagedModelLoad = false;

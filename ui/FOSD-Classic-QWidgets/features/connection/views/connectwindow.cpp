@@ -67,6 +67,14 @@ void ConnectionView::applyFields(const QVariantMap &fields) {
         
     if (fields.contains("edit_SavePath"))
         m_ui->edit_SavePath->setToolTip(m_ui->edit_SavePath->text());
+    if (fields.contains("_recordingFilePath")) {
+        const auto path = fields.value("_recordingFilePath").toString();
+        m_ui->label_RecordingFileSize->setToolTip(path.isEmpty() ? tr("实际输出文件的当前大小") : path);
+    }
+    if (fields.contains("_recordingRuntimeError")) {
+        const auto error = fields.value("_recordingRuntimeError").toString();
+        m_ui->label_RecordingRuntimeState->setToolTip(error.isEmpty() ? tr("当前数据记录状态") : error);
+    }
 
     m_ui->pbtn_SaveDynamic->setText(m_ui->pbtn_SaveDynamic->isChecked() ? tr("停止保存") : tr("开始保存"));
 }

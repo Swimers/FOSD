@@ -218,6 +218,8 @@ class WorkbenchModelTests : public QObject {
         core::ModelData geometry;
         geometry[0] = {100, 0, 0};
         model.calculation().setModel(geometry);
+        QVERIFY(!model.state().solving);
+        QVERIFY(model.setCalculationRunning(true, &error));
         feed(30);
         QTRY_VERIFY(results.count() > 0);
         QVERIFY(model.setCalculationRunning(false, &error));

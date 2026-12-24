@@ -3,6 +3,7 @@
 if(WIN32)
     string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" version_number "${FOSD_CLASSIC_VERSION}")
     string(REPLACE "." "," version_fields "${version_number}")
+    set(xidian_icon "${CMAKE_CURRENT_SOURCE_DIR}/../../ui/FOSD-Classic-QWidgets/resources/icons/xidian.ico")
     configure_file(version.rc.in version.rc @ONLY)
     set(_deploy "${CMAKE_BINARY_DIR}/deploy/$<CONFIG>")
     add_library(fosd_classic_runtime SHARED main.cpp qt.qrc "${CMAKE_CURRENT_BINARY_DIR}/version.rc")

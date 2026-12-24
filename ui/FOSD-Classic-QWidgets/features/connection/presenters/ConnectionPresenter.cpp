@@ -1,6 +1,8 @@
 #include "FOSD-Classic-QWidgets/common/PanelPresenter.h"
 #include <QDir>
 #include <QFileInfo>
+#include <QLocale>
+#include "FOSD-Classic-QWidgets/common/ResultMetricText.h"
 #include <QSerialPortInfo>
 #include <QNetworkInterface>
 #include <cmath>
@@ -291,7 +293,7 @@ void ConnectionPresenter::refresh() {
                              : tr("关闭")},
         {"pbtn_SaveDynamic", recording},
         {"pbtn_SaveDynamic.enabled", !pending && (recording || int(prefs.dataTypes) != 0)},
-        {"pbtn_CalculationStart.enabled", fbg && !s.solving && (!yzx || s.fbgConfigured)},
+        {"pbtn_CalculationStart.enabled", fbg && !s.solving && s.fbgConfigured && !s.configurationPending},
         {"pbtn_CalculationStop.enabled", fbg && s.solving},
         {"pbtn_WaveLengthReset.enabled", fbg && !s.yzxReplaying && !s.configurationPending},
         {"pbtn_ConfigRead.enabled", fbg && !yzx && !s.configurationPending},
@@ -302,6 +304,79 @@ void ConnectionPresenter::refresh() {
     for (auto it = storageFields.constBegin(); it != storageFields.constEnd(); ++it)
         fields.insert(it.key(), it.value());
     present(PanelId::Connection, fields);
+    publishRuntimeStatus(s);
+}
+
+void ConnectionPresenter::publishRuntimeStatus(const application::WorkbenchState &state) {
+    using application::RecordingState;
+    using Calculation::ReconstructionMethod;
+    const QString empty = QStringLiteral("--");
+    QLocale locale;
+    const bool direct = state.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
+    const auto result = state.solving && !state.configurationPending && !state.modelPending
+                            ? m_model->result() : nullptr;
+
+    QString solveStatus;
+    if (state.reconstructionMethod == ReconstructionMethod::ModelPreview)
+        solveStatus = tr("模型预览");
+    else if (state.configurationPending)
+        solveStatus = tr("正在应用配置");
+    else if (!state.solving)
+        solveStatus = tr("未启动");
+    else if (!state.hasModel || state.modelPending)
+        solveStatus = tr("等待模型就绪");
+    else if (state.yzxReplaying)
+        solveStatus = state.display == application::DisplayState::Paused ? tr("回放暂停") : tr("正在回放");
+    else
+        solveStatus = result ? tr("解算运行中") : tr("等待首个结果");
+
+    QString inputs = empty;
+    if (result) {
+        if (result->revision != m_metricRevision) {
+            m_metricText = resultMetricText(*result, 4);
+            m_metricRevision = result->revision;
+        }
+        if (!result->strains.isEmpty()) {
+            inputs = tr("%1 点").arg(locale.toString(result->strains.size()));
+        } else if (result->sourceFrame) {
+            const auto imu = std::dynamic_pointer_cast<const core::ImuFrame>(result->sourceFrame->data);
+            if (imu)
+                inputs = tr("%1 路").arg(locale.toString(qulonglong(imu->samples.size())));
+        }
+    } else {
+        m_metricRevision = 0;
+    }
+
+    QString recordingStatus;
+    if (state.recording == RecordingState::Starting)
+        recordingStatus = tr("正在打开文件");
+    else if (state.recording == RecordingState::Stopping)
+        recordingStatus = tr("正在完成写入");
+    else if (state.recording == RecordingState::Recording)
+        recordingStatus = state.recordingRows ? tr("正在记录") : tr("等待首批数据");
+    else if (!state.recordingError.isEmpty())
+        recordingStatus = tr("记录失败");
+    else
+        recordingStatus = state.recordingPath.isEmpty() ? tr("未开始") : tr("记录已结束");
+
+    const QString bytes = state.recordingBytes < 0
+                              ? empty : locale.formattedDataSize(state.recordingBytes, 1);
+    const QVariantMap fields{
+        {"label_SolveRuntimeState", solveStatus},
+        {"label_SolveInputCount", inputs},
+        {"label_SolveMetricName", direct ? tr("高度范围") : tr("最大位移")},
+        {"label_SolveMetricValue", result ? m_metricText : empty},
+        {"label_RecordingRuntimeState", recordingStatus},
+        {"label_RecordingFileSize", bytes},
+        {"label_RecordingRows", state.recordingPath.isEmpty()
+                                    ? empty : tr("%1 行").arg(locale.toString(state.recordingRows))},
+        {"_recordingFilePath", state.recordingPath},
+        {"_recordingRuntimeError", state.recordingError}
+    };
+    if (fields != m_presentedRuntimeStatus) {
+        present(PanelId::Connection, fields);
+        m_presentedRuntimeStatus = fields;
+    }
 }
 
 bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap &fields,
@@ -348,10 +423,8 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         success = m_model->setCalculationRunning(start, &message);
         if (!success)
             return false;
-        const bool m_solving = m_model->state().solving;
-        message = m_solving ? tr("解算已启动，等待有效数据") : tr("解算已停止，通信继续");
-        updates["pbtn_CalculationStart.enabled"] = !m_solving;
-        updates["pbtn_CalculationStop.enabled"] = m_solving;
+        message = start ? tr("解算已启动，可在三维变形场启动显示")
+                        : tr("解算和三维显示已停止，通信继续");
         m_model->notice(message);
     } else if (action == "pbtn_ConfigRead") {
         success = m_model->loadCalibration(&message);
@@ -737,6 +810,10 @@ void ConnectionPresenter::poll() {
     //  守卫
     if (!m_model || m_panel != PanelId::Connection)
         return;
+    if (!m_runtimePollClock.isValid() || m_runtimePollClock.hasExpired(400)) {
+        m_runtimePollClock.start();
+        publishRuntimeStatus(m_model->state());
+    }
     const auto m_frame = m_model->frame();
     QVariantMap raw;
     flushUdpTraffic();

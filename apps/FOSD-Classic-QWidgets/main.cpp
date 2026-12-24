@@ -1,8 +1,10 @@
 #include "FOSD-Classic-QWidgets/application/ClassicWorkbench.h"
+#include "FOSD-Classic-QWidgets/common/UiResources.h"
 #include "FOSD-Classic-QWidgets/features/update/UpdateCheckDialog.h"
 #include "FOSD-Classic-QWidgets/features/update/UpdatePreferences.h"
 #include <QApplication>
 #include <QCoreApplication>
+#include <QIcon>
 #include <QStyleFactory>
 #include <QSurfaceFormat>
 #include <QVTKOpenGLNativeWidget.h>
@@ -92,6 +94,8 @@ int main(int argc, char *argv[]) {
     app.setOrganizationName(QStringLiteral("FOSD"));
     app.setApplicationName(QStringLiteral("FOSD-Classic-QWidgets"));
     app.setApplicationVersion(QStringLiteral(FOSD_CLASSIC_VERSION));
+    initializeFosdUiResources();
+    app.setWindowIcon(QIcon(QStringLiteral(":/fosd-ui/icons/xidian.ico")));
 
     const auto preferences = fosd::ui::classic::loadUpdatePreferences();
     if (preferences.checkOnStartup) {

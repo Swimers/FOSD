@@ -61,7 +61,7 @@ void WorkbenchModel::loadYzxProfile() {
 bool WorkbenchModel::toggleYzxReplay(QString *message) {
     if (m_yzxTimer.isActive()) {
         stopYzxReplay();
-        setDisplayState(DisplayState::Stopped);
+        emit stateChanged();
         *message = tr("五梁回放已停止");
         return true;
     }
@@ -134,6 +134,7 @@ void WorkbenchModel::stopYzxReplay() {
     m_yzxTimer.stop();
     m_yzxFrames.clear();
     m_solving = false;
+    stopDisplayUpdates();
     m_configurationRevision = m_calculation->setYzxProfile(m_yzx, m_yzxZero);
     clearReconstructionResult();
 }

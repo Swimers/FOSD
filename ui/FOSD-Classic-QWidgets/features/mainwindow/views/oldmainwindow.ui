@@ -13,10 +13,6 @@
     <property name="windowTitle">
       <string>OldMainWindow</string>
     </property>
-    <property name="windowIcon">
-      <iconset>
-        <normaloff>.</normaloff>.</iconset>
-    </property>
     <property name="styleSheet">
       <string notr="true" />
     </property>
@@ -123,6 +119,17 @@
             <property name="bottomMargin">
               <number>20</number>
             </property>
+            <item alignment="Qt::AlignHCenter">
+              <widget class="QLabel" name="label_XidianBrand">
+                <property name="minimumSize"><size><width>144</width><height>42</height></size></property>
+                <property name="maximumSize"><size><width>144</width><height>42</height></size></property>
+                <property name="accessibleName"><string>西安电子科技大学</string></property>
+                <property name="pixmap">
+                  <pixmap resource="../../../resources/classic.qrc">:/fosd-ui/icons/xidian-university.jpg</pixmap>
+                </property>
+                <property name="scaledContents"><bool>true</bool></property>
+              </widget>
+            </item>
             <item>
               <widget class="QPushButton" name="pbtn_JieTiaoYi">
                 <property name="minimumSize">

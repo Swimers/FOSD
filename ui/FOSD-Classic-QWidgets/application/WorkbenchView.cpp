@@ -31,6 +31,7 @@
 #include <QAction>
 #include <QGuiApplication>
 #include <QScreen>
+#include <QScrollArea>
 #include <QCursor>
 #include <QTabWidget>
 #include <QCoreApplication>
@@ -40,6 +41,15 @@ namespace ui {
 namespace classic {
 namespace {
 const char *const navigationButtons[] = {"pbtn_JieTiaoYi", "pbtn_3DPlot", "pbtn_Imu"};
+QScrollArea *scrollablePanel(QWidget *panel, QWidget *parent) {
+    auto *scroll = new QScrollArea(parent);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    panel->setWindowFlags(Qt::Widget);
+    scroll->setWidget(panel);
+    return scroll;
+}
+
 // PanelId → 具体 View 的映射。组装知识只属于组装根，原 common/ViewFactory 已并入此处。
 QWidget *createPanelView(PanelId panel, QWidget *parent) {
     switch (panel) {
@@ -73,7 +83,7 @@ QWidget *createPanelView(PanelId panel, QWidget *parent) {
 
 WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
     setWindowTitle(tr("FOSD Monitor"));
-    setWindowIcon(QIcon(":/icon/icon/favicon.ico"));
+    setWindowIcon(QIcon(":/fosd-ui/icons/xidian.ico"));
 
     // Capture/bind each form before nesting other forms in it. Values are also
     // filtered at runtime by fosdPanelRoot, so sibling fields never leak.
@@ -89,14 +99,14 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
     }
 
     m_pages = findChild<QStackedWidget *>("stackedWidget");
-    for (auto panel : {PanelId::Connection, PanelId::Visualization}) {
-        auto *page = panelWidget(panel);
-        page->setWindowFlags(Qt::Widget);
-        m_pages->addWidget(page);
-    }
-
+    // Dense acquisition forms can scroll when Windows DPI leaves less room.
+    // Keep the 3D workspace sized to its viewport so the render stays visible.
+    m_pages->addWidget(scrollablePanel(panelWidget(PanelId::Connection), m_pages));
+    auto *visualizationPage = panelWidget(PanelId::Visualization);
+    visualizationPage->setWindowFlags(Qt::Widget);
+    m_pages->addWidget(visualizationPage);
     m_imuView = new ImuAcquisitionView(m_pages);
-    m_pages->addWidget(m_imuView);
+    m_pages->addWidget(scrollablePanel(m_imuView, m_pages));
     auto *navigation = new QButtonGroup(this);
     for (const auto &name : navigationButtons) {
         auto *button = findChild<QPushButton *>(name);
@@ -121,8 +131,13 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
         auto *dock = new QDockWidget(dockTitles[index], visualization);
         dock->setObjectName(QStringLiteral("fosdDock%1").arg(index));
         auto *page = panelWidget(docks[index]);
-        page->setWindowFlags(Qt::Widget);
-        dock->setWidget(page);
+        // All tabified docks share the tallest panel's minimum height.
+        if (docks[index] == PanelId::ModelPanel || docks[index] == PanelId::ScenePanel) {
+            dock->setWidget(scrollablePanel(page, dock));
+        } else {
+            page->setWindowFlags(Qt::Widget);
+            dock->setWidget(page);
+        }
         visualization->addDockWidget(Qt::LeftDockWidgetArea, dock);
         m_docks.insert(int(docks[index]), dock);
     }
@@ -173,10 +188,15 @@ void WorkbenchView::initializeWindowGeometry() {
     const int screenUnits = qMin(available.width() / 16, available.height() / 9);
     const int preferredUnits = qMin(int(available.width() * 0.94) / 16,
                                    int(available.height() * 0.94) / 9);
-    // Drop the outer breathing space if it would violate the form minimum.
-    // If the display cannot fit the form at all, Qt's minimum size wins.
-    const int units = qMax(1, qMin(screenUnits, qMax(preferredUnits, minimumUnits)));
-    resize(16 * units, 9 * units);
+    if (minimumUnits <= screenUnits) {
+        const int units = qMax(preferredUnits, minimumUnits);
+        resize(16 * units, 9 * units);
+    } else {
+        // Fit each dimension independently when 16:9 cannot fit the page
+        // minimum. Qt still enforces the minimum needed by the controls.
+        const QSize preferred(16 * preferredUnits, 9 * preferredUnits);
+        resize(preferred.expandedTo(minimum).boundedTo(available.size()));
+    }
     move(available.left() + qMax(0, (available.width() - width()) / 2),
          available.top() + qMax(0, (available.height() - height()) / 2));
     if (auto *visualization = qobject_cast<QMainWindow *>(panelWidget(PanelId::Visualization))) {

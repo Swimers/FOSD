@@ -1,5 +1,6 @@
 #pragma once
 #include "IStorageWriter.h"
+#include <QTimer>
 #include <QObject>
 #include <QPointer>
 #include <QThread>
@@ -27,16 +28,20 @@ signals:
     void started(const QString &sessionId);
     void stopped();
     void batchWritten(fosd::storage::DataType type, quint64 sourceRevision, int rows);
+    void progressChanged(quint64 rows, qint64 fileBytes);
     void errorOccurred(const fosd::storage::StorageError &error);
 
 private:
     void writeBatch(const StorageBatch &batch);
+    void publishProgress();
     void reportError(const QString &operation, const QString &message, quint64 revision = 0);
     void failWrite(const QString &message, quint64 revision);
     WriterFactory m_factory;
     std::unique_ptr<IStorageWriter> m_writer;
     StorageConfiguration m_configuration;
     QString m_session;
+    QTimer *m_progressTimer;
+    quint64 m_writtenRows = 0;
 };
 } // namespace detail
 
@@ -58,6 +63,7 @@ signals:
     void started(const QString &sessionId);
     void stopped();
     void batchWritten(fosd::storage::DataType type, quint64 sourceRevision, int rows);
+    void progressChanged(quint64 rows, qint64 fileBytes);
     void errorOccurred(const fosd::storage::StorageError &error);
 
     void requestStart(const fosd::storage::StorageConfiguration &configuration);

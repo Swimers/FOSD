@@ -28,6 +28,7 @@ class ConnectionPresenter final : public PanelPresenter {
 
   private:
     void publishCalibration();
+    void publishRuntimeStatus(const application::WorkbenchState &state);
     void initializePorts(const QString &serialPort = QString(),
                          const QString &localAddress = QString());
     void initializeLocalAddresses(const QString &localAddress = QString());
@@ -79,6 +80,10 @@ class ConnectionPresenter final : public PanelPresenter {
     QTimer m_receiveLogCleanupTimer;
     QMap<QString, QVariantList> m_history;
     QElapsedTimer m_historyClock;
+    QElapsedTimer m_runtimePollClock;
+    quint64 m_metricRevision = 0;
+    QString m_metricText;
+    QVariantMap m_presentedRuntimeStatus;
     quint64 m_presentedFrame = 0;
     QSet<int> m_channels;
     bool m_filterChannels = false;

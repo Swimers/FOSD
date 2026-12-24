@@ -1,4 +1,7 @@
 /* FOSD Classic: paired light/dark themes. Keep geometry identical when switching. */
+QFrame[runtimePanel="true"] { background-color: #f1f5fa; border: 1px solid #cfdae8; border-radius: 5px; }
+QLabel[runtimeCaption="true"] { color: #53637a; font-size: 12px; }
+QLabel[runtimeValue="true"] { color: #243247; font-weight: 600; }
 QWidget#widget_ModelPlaceholder { background: transparent; }
 QFrame#frame_ModelPlaceholder { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; }
 QLabel#label_ModelHintTitle { font-size: 16px; font-weight: 600; }

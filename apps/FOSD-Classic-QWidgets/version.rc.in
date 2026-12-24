@@ -1,5 +1,7 @@
 #include <winver.h>
 
+1 ICON "@xidian_icon@"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION @version_fields@,0
  PRODUCTVERSION @version_fields@,0
