@@ -68,23 +68,51 @@ void renderSpectrum(QCustomPlot *plot, const QVariantMap &data, QWidget *owner) 
     }
 }
 void appendTrafficEntries(QPlainTextEdit *edit, const QVariantMap &data) {
+    if (data.contains("maxBlocks"))
+        edit->setMaximumBlockCount(qMax(0, data.value("maxBlocks").toInt()));
     const bool follow = edit->verticalScrollBar()->value() == edit->verticalScrollBar()->maximum();
     if (data.value("clear").toBool())
         edit->clear();
     QTextCursor cursor(edit->document());
     cursor.movePosition(QTextCursor::End);
     const bool dark = edit->property("trafficDarkTheme").toBool();
+    const double basePt = edit->font().pointSizeF() > 0 ? edit->font().pointSizeF() : 9.0;
     for (const auto &value : data.value("entries").toList()) {
         const auto row = value.toMap();
         const bool outgoing = row.value("outgoing").toBool();
         if (!edit->document()->isEmpty())
             cursor.insertBlock();
-        QTextCharFormat format;
-        format.setForeground(
+        QString header = row.value("header").toString();
+        QString payload = row.value("data").toString();
+        if (header.isEmpty() && payload.isEmpty()) {
+            const QString raw = row.value("text").toString();
+            const int sep = raw.indexOf('\n');
+            if (sep >= 0) {
+                header = raw.left(sep);
+                payload = raw.mid(sep + 1);
+            } else {
+                header = raw;
+            }
+        }
+        // Metadata line: smaller, normal weight, muted color.
+        QTextCharFormat metaFormat;
+        metaFormat.setFontPointSize(qMax(8.0, basePt - 0.5));
+        metaFormat.setFontWeight(QFont::Normal);
+        metaFormat.setForeground(
+            QColor(outgoing ? (dark ? "#7aa2cf" : "#4b6b94") : (dark ? "#849cb5" : "#5c6f84")));
+        // Data line(s): larger, bold, high-contrast TX/RX color.
+        QTextCharFormat dataFormat;
+        dataFormat.setFontPointSize(qMax(11.0, basePt + 2.0));
+        dataFormat.setFontWeight(QFont::Bold);
+        dataFormat.setForeground(
             QColor(outgoing ? (dark ? "#73b7ff" : "#1d4ed8") : (dark ? "#63df91" : "#15803d")));
-        // A line separator keeps both visual lines in one block, so the
+        // A line separator keeps metadata and data lines in one block, so the
         // document limit and theme recoloring always operate on whole frames.
-        cursor.insertText(row.value("text").toString().replace('\n', QChar(0x2028)), format);
+        cursor.insertText(header.replace('\n', QChar(0x2028)), metaFormat);
+        if (!payload.isEmpty()) {
+            cursor.insertText(QString(QChar(0x2028)), metaFormat);
+            cursor.insertText(payload.replace('\n', QChar(0x2028)), dataFormat);
+        }
         auto block = cursor.block();
         block.setUserState(outgoing ? 2 : 1);
     }

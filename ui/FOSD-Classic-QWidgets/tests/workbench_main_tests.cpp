@@ -906,8 +906,7 @@ private slots:
    QVERIFY(QMetaObject::invokeMethod(&w.presenter(),"refreshDisplays"));
   }
   QVERIFY(serial->document()->blockCount()<=2);
-  auto *cleanup=w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"); QVERIFY(cleanup);
-  cleanup->start(20); QTRY_VERIFY(serial->toPlainText().isEmpty()); cleanup->stop();
+  QVERIFY(!w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"));
  }
  void markerRadiusSliders() {
   using namespace fosd; using namespace fosd::ui::classic;
@@ -1483,9 +1482,26 @@ private slots:
    bool rx=false,tx=false;
    for(auto block=log->document()->begin();block.isValid();block=block.next()) {
     const int kind=block.userState(); if(kind!=1 && kind!=2)continue;
-    const auto fragment=block.begin().fragment();
-    const QColor expected(kind==2 ? (dark?"#73b7ff":"#1d4ed8") : (dark?"#63df91":"#15803d"));
-    if(fragment.charFormat().foreground().color()!=expected)return false;
+    const QColor expectedMeta(kind==2 ? (dark?"#7aa2cf":"#4b6b94") : (dark?"#849cb5":"#5c6f84"));
+    const QColor expectedData(kind==2 ? (dark?"#73b7ff":"#1d4ed8") : (dark?"#63df91":"#15803d"));
+    const int sep=block.text().indexOf(QChar(0x2028));
+    if(sep<0)return false;
+    bool sawMeta=false, sawData=false;
+    for(auto it=block.begin();!it.atEnd();++it) {
+     const auto fragment=it.fragment();
+     const int rel=fragment.position()-block.position();
+     if(rel<sep) {
+      if(fragment.charFormat().foreground().color()!=expectedMeta)return false;
+      if(fragment.charFormat().fontWeight()!=QFont::Normal)return false;
+      sawMeta=true;
+     } else if(rel>sep) {
+      if(fragment.charFormat().foreground().color()!=expectedData)return false;
+      if(fragment.charFormat().fontWeight()!=QFont::Bold)return false;
+      if(fragment.charFormat().fontPointSize()<=block.begin().fragment().charFormat().fontPointSize())return false;
+      sawData=true;
+     }
+    }
+    if(!sawMeta||!sawData)return false;
     rx|=kind==1;tx|=kind==2;
    }
    return rx&&tx;
@@ -1504,8 +1520,7 @@ private slots:
   auto *tabs=panel->findChild<QTabWidget *>("tabWidget"); tabs->setCurrentWidget(panel->findChild<QWidget *>("tab_tcp"));
   w.applyTheme(true); for(auto *log:{serial,udp,tcp})QVERIFY(checkColors(log,true));
   w.applyTheme(false);
-  auto *cleanup=w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"); QVERIFY(cleanup); cleanup->start(30);
-  QTRY_VERIFY(serial->toPlainText().isEmpty()&&udp->toPlainText().isEmpty()&&tcp->toPlainText().isEmpty()); cleanup->stop();
+  QVERIFY(!w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"));
   qunsetenv("FOSD_CONFIG_FILE");
  }
  void connectionModesAndSpectrum() {
@@ -1755,16 +1770,33 @@ private slots:
   QVERIFY(log->toPlainText().size() < 100000);
   emit transport.rawDataReceived(communication::Channel::Serial, "serial text", {});
   QTRY_VERIFY(serial->toPlainText().contains("serial text"));
-  auto *cleanup = w.presenter().findChild<QTimer *>("receiveLogCleanupTimer");
-  QVERIFY(cleanup); QCOMPARE(cleanup->interval(), 60000);
-  cleanup->start(30); // Verify the same production timer without a 60-second delay.
-  QTRY_VERIFY(log->toPlainText().isEmpty() && serial->toPlainText().isEmpty());
-  cleanup->stop();
+  QVERIFY(!w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"));
+  // Verify per-channel max-line trim controls (toggle off keeps all, toggle on trims oldest).
+  auto *autoTrim = panel->findChild<QCheckBox *>("ckbox_UdpAutoTrim");
+  auto *maxLines = panel->findChild<QSpinBox *>("spin_UdpMaxLines");
+  QVERIFY(autoTrim && maxLines);
+  QVERIFY(autoTrim->isChecked());
+  QCOMPARE(maxLines->value(), 200);
+  maxLines->setValue(50);
+  QTRY_COMPARE(log->maximumBlockCount(), 50);
+  QTRY_COMPARE(log->document()->blockCount(), 50);
+  autoTrim->click();
+  QTRY_COMPARE(log->maximumBlockCount(), 0);
+  QVERIFY(!maxLines->isEnabled());
+  for (int i = 0; i < 60; ++i) {
+   emit runtime.protocol().frameParsed(saved);
+   QVERIFY(QMetaObject::invokeMethod(&w.presenter(), "refreshDisplays"));
+  }
+  QTRY_COMPARE(log->document()->blockCount(), 110);
+  autoTrim->click();
+  QTRY_VERIFY(maxLines->isEnabled());
+  QTRY_COMPARE(log->maximumBlockCount(), 50);
+  QTRY_COMPARE(log->document()->blockCount(), 50);
   QCOMPARE(runtime.protocol().dataModel()->latest(), saved);
-  // Logs resume after cleanup; the serial and parser state remain independent.
+  // Logs resume normally; the serial and parser state remain independent.
   QCOMPARE(sender.writeDatagram(packet, QHostAddress::LocalHost, port), qint64(packet.size()));
   QTRY_VERIFY(log->toPlainText().contains("mp.wavelength"));
-  QVERIFY(serial->toPlainText().isEmpty());
+  QVERIFY(serial->toPlainText().contains("serial text"));
   qunsetenv("FOSD_CONFIG_FILE");
  }
  void acquisitionToDisplayAndFiles() {

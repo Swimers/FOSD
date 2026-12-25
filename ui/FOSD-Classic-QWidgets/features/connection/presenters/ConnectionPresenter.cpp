@@ -162,12 +162,6 @@ void ConnectionPresenter::bindModel() {
     if (m_panel != PanelId::Connection)
         return;
     m_historyClock.start();
-    m_receiveLogCleanupTimer.setParent(this);
-    m_receiveLogCleanupTimer.setObjectName("receiveLogCleanupTimer");
-    m_receiveLogCleanupTimer.setInterval(60000);
-    connect(&m_receiveLogCleanupTimer, &QTimer::timeout, this,
-            &ConnectionPresenter::clearReceiveLogs);
-    m_receiveLogCleanupTimer.start();
     QString error;
     m_parameters.read(&m_logSerial, false, &error);
     m_parameters.read(&m_logUdp, false, &error);
@@ -622,6 +616,36 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         m_showRawHex[channel] = fields.value(action).toBool();
         m_resetTraffic[channel] = true;
         message = tr("已切换原始 Hex 附加行显示");
+    } else if (action == "ckbox_SerialAutoTrim" || action == "ckbox_UdpAutoTrim" || action == "ckbox_TcpAutoTrim") {
+        const int channel =
+            action == "ckbox_SerialAutoTrim" ? 0 : action == "ckbox_UdpAutoTrim" ? 1 : 2;
+        const bool enabled = fields.value(action).toBool();
+        m_autoTrim[channel] = enabled;
+        const char *spinNames[] = {"spin_SerialMaxLines", "spin_UdpMaxLines", "spin_TcpMaxLines"};
+        updates[QStringLiteral("%1.enabled").arg(spinNames[channel])] = enabled;
+        if (enabled) {
+            auto &entries = m_traffic[channel];
+            while (entries.size() > m_maxLogLines[channel]) {
+                m_trafficBytes[channel] -= entries.first().rawBytes.size();
+                entries.removeFirst();
+            }
+        }
+        m_resetTraffic[channel] = true;
+        message = enabled ? tr("已启用行数上限（保留最新 %1 条）").arg(m_maxLogLines[channel])
+                          : tr("已关闭行数上限（仅手动清空）");
+    } else if (action == "spin_SerialMaxLines" || action == "spin_UdpMaxLines" || action == "spin_TcpMaxLines") {
+        const int channel =
+            action == "spin_SerialMaxLines" ? 0 : action == "spin_UdpMaxLines" ? 1 : 2;
+        m_maxLogLines[channel] = qBound(10, fields.value(action).toInt(), 10000);
+        if (m_autoTrim[channel]) {
+            auto &entries = m_traffic[channel];
+            while (entries.size() > m_maxLogLines[channel]) {
+                m_trafficBytes[channel] -= entries.first().rawBytes.size();
+                entries.removeFirst();
+            }
+        }
+        m_resetTraffic[channel] = true;
+        message = tr("已设置日志保留上限为 %1 条").arg(m_maxLogLines[channel]);
     } else if (action == "cbox_SerialDisplayMode" || action == "cbox_UdpDisplayMode" || action == "cbox_TcpDisplayMode") {
         const int channel =
             action == "cbox_SerialDisplayMode" ? 0 : action == "cbox_UdpDisplayMode" ? 1 : 2;
@@ -823,12 +847,18 @@ void ConnectionPresenter::poll() {
     for (int i = 0; i < 3; ++i) {
         QVariantList entries;
         for (const auto &entry : m_traffic[i]) {
-            if (m_resetTraffic[i] || entry.id > m_publishedTrafficId[i])
-                entries.append(
-                    QVariantMap{{"text", formatTraffic(i, entry)}, {"outgoing", entry.outgoing}});
+            if (m_resetTraffic[i] || entry.id > m_publishedTrafficId[i]) {
+                const auto parts = formatTrafficParts(i, entry);
+                entries.append(QVariantMap{{"header", parts.first},
+                                           {"data", parts.second},
+                                           {"text", parts.first + '\n' + parts.second},
+                                           {"outgoing", entry.outgoing}});
+            }
         }
         if (!entries.isEmpty() || m_resetTraffic[i])
-            raw[names[i]] = QVariantMap{{"entries", entries}, {"clear", m_resetTraffic[i]}};
+            raw[names[i]] = QVariantMap{{"entries", entries},
+                                        {"clear", m_resetTraffic[i]},
+                                        {"maxBlocks", m_autoTrim[i] ? m_maxLogLines[i] : 0}};
         if (!m_traffic[i].isEmpty())
             m_publishedTrafficId[i] = m_traffic[i].last().id;
         m_resetTraffic[i] = false;
@@ -953,22 +983,26 @@ void ConnectionPresenter::appendTraffic(Channel channel, const QByteArray &bytes
     auto &entries = m_traffic[i];
     entries.append(entry);
     m_trafficBytes[i] += entry.rawBytes.size();
-    if (m_trafficBytes[i] > 128 * 1024)
-        m_resetTraffic[i] = true; // Prune the document as well as the byte cache.
-    // Keep complete normal datagrams while bounding serial/TCP bursts and
-    // retained debug history. This limit also applies while Hex is hidden.
-    while (entries.size() > 200 || m_trafficBytes[i] > 128 * 1024) {
-        m_trafficBytes[i] -= entries.first().rawBytes.size();
-        entries.removeFirst();
+    if (m_autoTrim[i]) {
+        if (m_trafficBytes[i] > 128 * 1024)
+            m_resetTraffic[i] = true; // Prune the document as well as the byte cache.
+        // Keep complete normal datagrams while bounding serial/TCP bursts and
+        // retained debug history. This limit also applies while Hex is hidden.
+        while (entries.size() > m_maxLogLines[i] || m_trafficBytes[i] > 128 * 1024) {
+            m_trafficBytes[i] -= entries.first().rawBytes.size();
+            entries.removeFirst();
+        }
     }
 }
 
-QString ConnectionPresenter::formatTraffic(int channel, const TrafficEntry &entry) const {
+QPair<QString, QString> ConnectionPresenter::formatTrafficParts(int channel,
+                                                                  const TrafficEntry &entry) const {
     const char *names[] = {"SERIAL", "UDP", "TCP"};
-    QString line = QStringLiteral("[%1] %2 %3 | %4 | %5 B")
-                       .arg(entry.at.toString("yyyy-MM-dd HH:mm:ss.zzz"), names[channel],
-                            entry.outgoing ? tr("TX 发送请求") : tr("RX 接收"), entry.endpoint)
-                       .arg(entry.byteCount);
+    const QString header = QStringLiteral("[%1] %2 %3 | %4 | %5 B")
+                               .arg(entry.at.toString("yyyy-MM-dd HH:mm:ss.zzz"), names[channel],
+                                    entry.outgoing ? tr("TX 发送请求") : tr("RX 接收"),
+                                    entry.endpoint)
+                               .arg(entry.byteCount);
     QString dataLine = entry.summary;
     if (entry.showPayload) {
         const QString payload = m_rawHex[channel]
@@ -984,21 +1018,25 @@ QString ConnectionPresenter::formatTraffic(int channel, const TrafficEntry &entr
         if (entry.byteCount > entry.preview.size())
             dataLine += tr(" …（预览已截断）");
     }
-    QString result = line + '\n' + dataLine;
     if (m_showRawHex[channel]) {
         // Very long unbroken lines make QTextLayout expensive. Normal packets
         // stay on one line; large batches use bounded-width 32-byte rows.
         if (entry.rawBytes.size() <= 256)
-            result += '\n' + QString::fromLatin1(entry.rawBytes.toHex(' ').toUpper());
+            dataLine += '\n' + QString::fromLatin1(entry.rawBytes.toHex(' ').toUpper());
         else {
             for (int offset = 0; offset < entry.rawBytes.size(); offset += 32)
-                result += '\n' + QString::fromLatin1(entry.rawBytes.mid(offset, 32).toHex(' ').toUpper());
+                dataLine += '\n' + QString::fromLatin1(entry.rawBytes.mid(offset, 32).toHex(' ').toUpper());
         }
         if (entry.byteCount > entry.rawBytes.size())
-            result += tr(" …（原始 Hex 已截断，显示 %1/%2 B）")
+            dataLine += tr(" …（原始 Hex 已截断，显示 %1/%2 B）")
                           .arg(entry.rawBytes.size()).arg(entry.byteCount);
     }
-    return result;
+    return qMakePair(header, dataLine);
+}
+
+QString ConnectionPresenter::formatTraffic(int channel, const TrafficEntry &entry) const {
+    const auto parts = formatTrafficParts(channel, entry);
+    return parts.first + '\n' + parts.second;
 }
 
 QString ConnectionPresenter::udpLogEntry() const {

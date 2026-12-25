@@ -6,6 +6,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QCheckBox>
+#include <QSpinBox>
 #include <QMouseEvent>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -30,6 +31,11 @@ ConnectionView::ConnectionView(QWidget *parent) : QWidget(parent), m_ui(new Ui::
                 emit m_binding->actionTriggered(PanelId::Connection, edit->objectName());
             });
         }
+    }
+    for (auto *spin : {m_ui->spin_SerialMaxLines, m_ui->spin_UdpMaxLines, m_ui->spin_TcpMaxLines}) {
+        connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, spin](int) {
+            emit m_binding->actionTriggered(PanelId::Connection, spin->objectName());
+        });
     }
 }
 
@@ -168,12 +174,32 @@ void ConnectionView::setSpectrumTheme(bool dark) {
         for (auto block = log->document()->begin(); block.isValid(); block = block.next()) {
             if (block.userState() != 1 && block.userState() != 2)
                 continue;
+            const bool outgoing = block.userState() == 2;
+            const QString blockText = block.text();
+            const int sep = blockText.indexOf(QChar(0x2028));
+            const int blockStart = block.position();
+            const QColor metaColor(outgoing ? (dark ? "#7aa2cf" : "#4b6b94")
+                                            : (dark ? "#849cb5" : "#5c6f84"));
+            const QColor dataColor(outgoing ? (dark ? "#73b7ff" : "#1d4ed8")
+                                            : (dark ? "#63df91" : "#15803d"));
             QTextCursor cursor(block);
-            cursor.select(QTextCursor::BlockUnderCursor);
-            QTextCharFormat format;
-            format.setForeground(QColor(block.userState() == 2 ? (dark ? "#73b7ff" : "#1d4ed8")
-                                                               : (dark ? "#63df91" : "#15803d")));
-            cursor.mergeCharFormat(format);
+            if (sep >= 0) {
+                cursor.setPosition(blockStart);
+                cursor.setPosition(blockStart + sep + 1, QTextCursor::KeepAnchor);
+                QTextCharFormat metaFormat;
+                metaFormat.setForeground(metaColor);
+                cursor.mergeCharFormat(metaFormat);
+                cursor.setPosition(blockStart + sep + 1);
+                cursor.setPosition(blockStart + blockText.size(), QTextCursor::KeepAnchor);
+                QTextCharFormat dataFormat;
+                dataFormat.setForeground(dataColor);
+                cursor.mergeCharFormat(dataFormat);
+            } else {
+                cursor.select(QTextCursor::BlockUnderCursor);
+                QTextCharFormat format;
+                format.setForeground(dataColor);
+                cursor.mergeCharFormat(format);
+            }
         }
     }
     auto *plot = m_ui->cplot_Spectrum;
