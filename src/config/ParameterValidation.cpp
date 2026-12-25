@@ -4,15 +4,21 @@
 
 namespace fosd {
 
-bool Calculation::ImuMountingOrder::isValid() const {
+bool Calculation::ImuMountingOrder::isSchemeValid(ImuMountingScheme scheme) const {
+    const auto &addresses = addressesForScheme(scheme);
     std::array<bool, core::ImuCount> seen{};
-    for (const int address : sensorAddresses) {
+    for (const int address : addresses) {
         if (address < core::ImuFirstAddress || address > core::ImuLastAddress ||
             seen[address - core::ImuFirstAddress])
             return false;
         seen[address - core::ImuFirstAddress] = true;
     }
     return true;
+}
+
+bool Calculation::ImuMountingOrder::isValid() const {
+    return isSchemeValid(ImuMountingScheme::BSpline800x400) &&
+           isSchemeValid(ImuMountingScheme::Membrane1000x1000);
 }
 
 namespace config {
@@ -65,7 +71,9 @@ bool validateCoreSection(const QString &group, const ConfigSection &values, bool
     } else if (group == "calculation.imu") {
         Calculation::ImuMountingOrder order;
         ParameterArchive archive;
-        if (archive.convert(values.value("sensorAddresses"), order.sensorAddresses))
+        if (archive.convert(values.value("sensorAddresses"), order.sensorAddresses) &&
+            (!values.contains("membraneSensorAddresses") ||
+             archive.convert(values.value("membraneSensorAddresses"), order.membraneSensorAddresses)))
             return validateParameter(order, ready, error);
         ok = false;
     } else if (group == "calculation.models") {

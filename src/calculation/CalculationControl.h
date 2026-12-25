@@ -3,6 +3,7 @@
 #include "IFrameIFE.h"
 #include "fbg/YzxFiveIFE.h"
 #include "imu/ImuBSplineIFE.h"
+#include "imu/ImuMembraneIFE.h"
 #include "StrainCalibration.h"
 #include "core/Datamodel/CalculationRepository.h"
 #include "core/Datamodel/FrameRepository.h"
@@ -21,7 +22,16 @@ struct CalculationError {
     quint64 sourceRevision = 0;
 };
 using IFEFactory = std::function<std::unique_ptr<IFrameIFE>()>;
-enum class ReconstructionMethod { HyyIfe, Wing3FbgIfe, ImuBSpline, ImuBSplineSurface, ModelPreview, YzxFiveIfe };
+enum class ReconstructionMethod {
+    HyyIfe,
+    Wing3FbgIfe,
+    ImuBSpline,
+    ImuBSplineSurface,
+    ImuLagrange1m,
+    ImuQ81m,
+    ModelPreview,
+    YzxFiveIfe
+};
 
 inline bool isFbgMethod(ReconstructionMethod method) {
     return method == ReconstructionMethod::HyyIfe || method == ReconstructionMethod::Wing3FbgIfe ||
@@ -37,9 +47,23 @@ inline int fbgSensorCount(ReconstructionMethod method) {
     }
 }
 
+inline bool isImuMembraneMethod(ReconstructionMethod method) {
+    return method == ReconstructionMethod::ImuLagrange1m ||
+           method == ReconstructionMethod::ImuQ81m;
+}
+
+inline bool isImuDisplacementMethod(ReconstructionMethod method) {
+    return method == ReconstructionMethod::ImuBSpline || isImuMembraneMethod(method);
+}
+
 inline bool isImuMethod(ReconstructionMethod method) {
-    return method == ReconstructionMethod::ImuBSpline ||
+    return isImuDisplacementMethod(method) ||
            method == ReconstructionMethod::ImuBSplineSurface;
+}
+
+inline ImuMountingScheme imuSchemeForMethod(ReconstructionMethod method) {
+    return isImuMembraneMethod(method) ? ImuMountingScheme::Membrane1000x1000
+                                       : ImuMountingScheme::BSpline800x400;
 }
 
 namespace detail {
@@ -88,6 +112,7 @@ private:
     std::shared_ptr<const YzxFiveIFE> m_yzx;
     Strain m_yzxReference;
     std::unique_ptr<ImuBSplineIFE> m_imuDisplacementAlgorithm;
+    std::unique_ptr<ImuMembraneIFE> m_imuMembraneAlgorithm;
     ImuMountingOrder m_imuMountingOrder;
     ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;
     StrainCalibration *m_calibration = nullptr;

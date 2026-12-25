@@ -1,5 +1,6 @@
 #include "FOSD-Classic-QWidgets/model/WorkbenchModel.h"
 #include "calculation/imu/ImuBSplineSurface.h"
+#include "calculation/imu/ImuMembraneIFE.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -225,6 +226,10 @@ QString WorkbenchModel::configuredModelPath(ReconstructionMethod method) {
         return models.imuBSpline;
     case ReconstructionMethod::ImuBSplineSurface:
         return models.imuBSplineSurface;
+    case ReconstructionMethod::ImuLagrange1m:
+        return models.imuLagrange1m;
+    case ReconstructionMethod::ImuQ81m:
+        return models.imuQ81m;
     case ReconstructionMethod::ModelPreview:
         return {};
     }
@@ -330,7 +335,10 @@ WorkbenchState WorkbenchModel::state() const {
     s.imuFrameAvailable = bool(m_imuFrame);
     s.imuReferenceReady = m_imuReferenceReady;
     s.imuModelSupported = m_method == ReconstructionMethod::ImuBSplineSurface
-                              ? m_imuSurfaceModelSupported : m_imuModelSupported;
+                              ? m_imuSurfaceModelSupported
+                              : Calculation::isImuMembraneMethod(m_method)
+                                    ? m_imuMembraneModelSupported
+                                    : m_imuModelSupported;
     s.display = m_running ? DisplayState::Running
                           : m_displayPaused ? DisplayState::Paused : DisplayState::Stopped;
     s.recording = m_storagePending
@@ -524,16 +532,22 @@ void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
         return;
     }
     const Calculation::ImuBSplineIFE::Settings imuSettings;
+    const Calculation::ImuMembraneIFE::Settings membraneSettings;
     m_imuModelSupported = std::all_of(model->cbegin(), model->cend(), [&](const QVector<double> &xyz) {
         return xyz.size() == 3 && imuSettings.containsXY(xyz[0], xyz[1]);
     });
     m_imuSurfaceModelSupported = std::all_of(model->cbegin(), model->cend(), [](const QVector<double> &xyz) {
         return xyz.size() == 3 && Calculation::ImuBSplineSurface::containsXY(xyz[0], xyz[1]);
     });
+    m_imuMembraneModelSupported = std::all_of(model->cbegin(), model->cend(), [&](const QVector<double> &xyz) {
+        return xyz.size() == 3 && membraneSettings.containsXY(xyz[0], xyz[1]);
+    });
     if (Calculation::isImuMethod(m_method)) {
         m_imuReferenceReady = false;
         m_pendingImuFrame.reset();
-        m_captureImuOnModelLoad = m_imuModelSupported && m_method == ReconstructionMethod::ImuBSpline;
+        const bool supportedForCapture =
+            Calculation::isImuMembraneMethod(m_method) ? m_imuMembraneModelSupported : m_imuModelSupported;
+        m_captureImuOnModelLoad = supportedForCapture && Calculation::isImuDisplacementMethod(m_method);
         m_solving = false;
         m_calculation->setRunning(false);
     }
@@ -573,7 +587,7 @@ void WorkbenchModel::imuMountingOrderAccepted(quint64 revision, bool changed) {
     m_captureImuOnModelLoad = false;
     if (Calculation::isImuMethod(m_method)) {
         m_configurationRevision = qMax(m_configurationRevision, revision);
-        if (m_method == ReconstructionMethod::ImuBSpline) {
+        if (Calculation::isImuDisplacementMethod(m_method)) {
             m_solving = false;
             stopDisplayUpdates();
             notice(tr("IMU 安装顺序已更新，请重新采集参考帧"));
@@ -873,6 +887,8 @@ bool WorkbenchModel::loadCalibration(QString *error) {
 bool WorkbenchModel::canSolveImu() const {
     if (m_method == ReconstructionMethod::ImuBSplineSurface)
         return m_imuSurfaceModelSupported && m_imuConnected;
+    if (Calculation::isImuMembraneMethod(m_method))
+        return m_imuMembraneModelSupported && m_imuReferenceReady;
     return m_imuModelSupported && m_imuReferenceReady;
 }
 
@@ -965,9 +981,9 @@ bool WorkbenchModel::setWavelengthSource(protocol::WavelengthSource source, QStr
 }
 
 bool WorkbenchModel::captureImuReference(QString *error) {
-    if (m_method != ReconstructionMethod::ImuBSpline || m_configurationPending || !m_imuFrame) {
+    if (!Calculation::isImuDisplacementMethod(m_method) || m_configurationPending || !m_imuFrame) {
         if (error)
-            *error = tr("请选择 IMU B 样条，等待完整采集帧和当前配置提交完成");
+            *error = tr("请选择支持参考帧的 IMU 位移方案，等待完整采集帧和当前配置提交完成");
         return false;
     }
     m_captureImuOnModelLoad = false;
@@ -1107,6 +1123,7 @@ void WorkbenchModel::clearModel() {
     m_modelPending = false;
     m_imuModelSupported = false;
     m_imuSurfaceModelSupported = false;
+    m_imuMembraneModelSupported = false;
     m_captureImuOnModelLoad = false;
     if (Calculation::isImuMethod(m_method)) {
         m_pendingImuFrame.reset();

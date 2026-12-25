@@ -42,6 +42,8 @@
                 <item><property name="text"><string>FBG · YZX 五梁 30 点 IFE</string></property></item>
                 <item><property name="text"><string>IMU · B 样条位移</string></property></item>
                 <item><property name="text"><string>IMU · B 样条直接曲面</string></property></item>
+                <item><property name="text"><string>IMU · Lagrange 3D 位移 (1m)</string></property></item>
+                <item><property name="text"><string>IMU · Q8 分片 3D 位移 (1m)</string></property></item>
               </widget>
             </item>
             <item>

@@ -33,6 +33,8 @@ constexpr int MountingColumns = 4;
 constexpr int MountingRows = 2;
 constexpr int MountingX[MountingColumns] = {150, 350, 550, 750};
 constexpr int MountingY[MountingRows] = {210, 410};
+constexpr int MembraneMountingX[MountingColumns] = {125, 375, 625, 875};
+constexpr int MembraneMountingY[MountingRows] = {750, 250};
 static_assert(MountingColumns * MountingRows == core::ImuCount, "Expected a 4 by 2 mounting grid");
 
 ImuAcquisitionView::MountingOrder defaultMountingOrder() {
@@ -210,32 +212,41 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     m_mountingDialog->setObjectName(QStringLiteral("dialog_ImuMountingOrder"));
     m_mountingDialog->setWindowTitle(tr("IMU 安装顺序标定"));
     m_mountingDialog->setModal(false);
-    m_mountingDialog->setMinimumWidth(620);
+    m_mountingDialog->setMinimumWidth(640);
     auto *mountingDialogLayout = new QVBoxLayout(m_mountingDialog);
     mountingDialogLayout->setContentsMargins(12, 12, 12, 12);
-    auto *mountingHelp = new QLabel(
-        tr("配置 8 个 IMU 在模型安装位置上的地址映射。每个地址只能使用一次，应用后将保存配置并通知解算模块重新使用该顺序。"),
-        m_mountingDialog);
-    mountingHelp->setWordWrap(true);
-    mountingDialogLayout->addWidget(mountingHelp);
+
+    auto *schemeRow = new QHBoxLayout;
+    schemeRow->addWidget(new QLabel(tr("标定方案"), m_mountingDialog));
+    m_mountingScheme = new QComboBox(m_mountingDialog);
+    m_mountingScheme->setObjectName(QStringLiteral("combo_ImuMountingScheme"));
+    m_mountingScheme->addItem(tr("B 样条方案 (800×400 mm，下排→上排)"), 0);
+    m_mountingScheme->addItem(tr("1m 薄膜方案 (Lagrange/Q8，上排→下排)"), 1);
+    schemeRow->addWidget(m_mountingScheme, 1);
+    mountingDialogLayout->addLayout(schemeRow);
+
+    m_mountingHelp = new QLabel(m_mountingDialog);
+    m_mountingHelp->setWordWrap(true);
+    mountingDialogLayout->addWidget(m_mountingHelp);
 
     auto *mountingGrid = new QGridLayout;
+    mountingGrid->setObjectName(QStringLiteral("grid_ImuMounting"));
     mountingGrid->setHorizontalSpacing(10);
     mountingGrid->setVerticalSpacing(8);
     for (int column = 0; column < MountingColumns; ++column) {
-        auto *label = new QLabel(tr("X %1").arg(MountingX[column]), m_mountingDialog);
+        auto *label = new QLabel(m_mountingDialog);
+        m_mountingXLabels[column] = label;
         mountingGrid->addWidget(label, 0, column + 1, Qt::AlignHCenter);
     }
     for (int row = 0; row < MountingRows; ++row) {
+        auto *yLabel = new QLabel(m_mountingDialog);
+        m_mountingYLabels[row] = yLabel;
         const int gridRow = MountingRows - row;
-        mountingGrid->addWidget(new QLabel(tr("Y %1").arg(MountingY[row]), m_mountingDialog),
-                                gridRow, 0);
+        mountingGrid->addWidget(yLabel, gridRow, 0);
         for (int column = 0; column < MountingColumns; ++column) {
             const int position = row * MountingColumns + column;
             auto *address = new QComboBox(m_mountingDialog);
             address->setObjectName(QStringLiteral("combo_ImuMounting%1").arg(position + 1));
-            address->setAccessibleName(tr("X %1，Y %2 的设备地址")
-                                           .arg(MountingX[column]).arg(MountingY[row]));
             for (int device = core::ImuFirstAddress; device <= core::ImuLastAddress; ++device)
                 address->addItem(QStringLiteral("0x%1").arg(device, 2, 16, QLatin1Char('0')), device);
             m_mountingAddresses[position] = address;
@@ -245,6 +256,18 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
         }
     }
     mountingDialogLayout->addLayout(mountingGrid);
+    connect(m_mountingScheme, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                const int scheme = idx == 1 ? 1 : 0;
+                if (scheme == m_activeMountingScheme)
+                    return;
+                m_activeMountingScheme = scheme;
+                rebuildMountingOrderLabels();
+                setMountingOrderDraft(m_activeMountingScheme == 1
+                                          ? m_appliedMembraneMountingOrder
+                                          : m_appliedMountingOrder);
+                updateMountingOrderControls();
+            });
     auto *mountingButtons = new QHBoxLayout;
     m_resetMountingOrder->setObjectName(QStringLiteral("pbtn_ImuMountingReset"));
     m_saveMountingOrder->setObjectName(QStringLiteral("pbtn_ImuMountingApply"));
@@ -354,7 +377,13 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     connect(m_saveMountingOrder, &QPushButton::clicked, this, [this] {
         m_mountingOrderState = MountingOrderState::Saving;
         updateMountingOrderControls();
-        emit mountingOrderRequested(mountingOrderDraft());
+        const auto draft = mountingOrderDraft();
+        if (m_activeMountingScheme == 1) {
+            emit mountingOrdersRequested(m_appliedMountingOrder, draft);
+        } else {
+            emit mountingOrdersRequested(draft, m_appliedMembraneMountingOrder);
+            emit mountingOrderRequested(draft);
+        }
     });
     connect(m_movingAverageEnabled, &QCheckBox::toggled, this,
             [this] { updateFilterControls(); });
@@ -376,6 +405,8 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     setFilterDraft(FilterSettings{});
     updateFilterControls();
     m_appliedMountingOrder = defaultMountingOrder();
+    m_appliedMembraneMountingOrder = defaultMountingOrder();
+    rebuildMountingOrderLabels();
     setMountingOrderDraft(m_appliedMountingOrder);
     for (auto *view : m_orientationViews)
         if (view)
@@ -402,6 +433,63 @@ void ImuAcquisitionView::setMountingOrderDraft(const MountingOrder &order) {
     }
 }
 
+int ImuAcquisitionView::mountingPositionForGrid(int gridRowIndex, int column) const {
+    return gridRowIndex * MountingColumns + column;
+}
+
+void ImuAcquisitionView::rebuildMountingOrderLabels() {
+    if (!m_mountingDialog)
+        return;
+    const bool isMembrane = m_activeMountingScheme == 1;
+    if (m_mountingHelp) {
+        m_mountingHelp->setText(
+            isMembrane
+                ? tr("1m 薄膜方案（X 0–1000，Y 0–1000 mm，P21 左下角为相对原点）：按先上排（Y 750）后下排（Y 250）、每行从左到右配置 8 个 IMU 地址。")
+                : tr("B 样条方案（X 50–850，Y 110–510 mm）：按先下排（Y 210）后上排（Y 410）、每行从左到右配置 8 个 IMU 地址。"));
+    }
+    const int *xs = isMembrane ? MembraneMountingX : MountingX;
+    const int *ys = isMembrane ? MembraneMountingY : MountingY;
+    for (int col = 0; col < MountingColumns; ++col) {
+        if (m_mountingXLabels[col])
+            m_mountingXLabels[col]->setText(tr("X %1").arg(xs[col]));
+    }
+    auto *grid = m_mountingDialog->findChild<QGridLayout *>(QStringLiteral("grid_ImuMounting"));
+    for (int row = 0; row < MountingRows; ++row) {
+        // Higher Y is always displayed on the top visual row (gridRow = 1).
+        const int gridRow = isMembrane ? (row + 1) : (MountingRows - row);
+        if (m_mountingYLabels[row]) {
+            m_mountingYLabels[row]->setText(tr("Y %1").arg(ys[row]));
+            if (grid)
+                grid->addWidget(m_mountingYLabels[row], gridRow, 0);
+        }
+        for (int col = 0; col < MountingColumns; ++col) {
+            const int position = mountingPositionForGrid(row, col);
+            auto *combo = m_mountingAddresses[position];
+            if (combo) {
+                combo->setAccessibleName(tr("X %1，Y %2 的设备地址").arg(xs[col]).arg(ys[row]));
+                if (grid)
+                    grid->addWidget(combo, gridRow, col + 1);
+            }
+        }
+    }
+}
+
+void ImuAcquisitionView::setActiveMountingScheme(int scheme) {
+    const int normalized = scheme == 1 ? 1 : 0;
+    if (normalized == m_activeMountingScheme)
+        return;
+    m_activeMountingScheme = normalized;
+    if (m_mountingScheme) {
+        const QSignalBlocker blocker(m_mountingScheme);
+        m_mountingScheme->setCurrentIndex(normalized);
+    }
+    rebuildMountingOrderLabels();
+    setMountingOrderDraft(m_activeMountingScheme == 1
+                              ? m_appliedMembraneMountingOrder
+                              : m_appliedMountingOrder);
+    updateMountingOrderControls();
+}
+
 void ImuAcquisitionView::updateMountingOrderControls(const QString &message) {
     const auto draft = mountingOrderDraft();
     QSet<int> addresses;
@@ -409,8 +497,12 @@ void ImuAcquisitionView::updateMountingOrderControls(const QString &message) {
         addresses.insert(address);
     const bool unique = addresses.size() == core::ImuCount;
     const bool editing = m_mountingOrderState == MountingOrderState::Editing;
-    const bool changed = draft != m_appliedMountingOrder;
+    const auto &applied = m_activeMountingScheme == 1 ? m_appliedMembraneMountingOrder
+                                                      : m_appliedMountingOrder;
+    const bool changed = draft != applied;
     m_openMountingOrder->setEnabled(m_mountingOrderState != MountingOrderState::Saving);
+    if (m_mountingScheme)
+        m_mountingScheme->setEnabled(m_mountingOrderState != MountingOrderState::Saving);
     for (auto *combo : m_mountingAddresses)
         combo->setEnabled(editing);
     m_resetMountingOrder->setEnabled(editing && draft != defaultMountingOrder());
@@ -441,15 +533,21 @@ void ImuAcquisitionView::openMountingOrderDialog() {
 }
 
 void ImuAcquisitionView::setMountingOrder(const MountingOrder &order) {
-    m_appliedMountingOrder = order;
-    setMountingOrderDraft(order);
+    setMountingOrders(order, m_appliedMembraneMountingOrder);
+}
+
+void ImuAcquisitionView::setMountingOrders(const MountingOrder &bsplineOrder,
+                                           const MountingOrder &membraneOrder) {
+    m_appliedMountingOrder = bsplineOrder;
+    m_appliedMembraneMountingOrder = membraneOrder;
+    setMountingOrderDraft(m_activeMountingScheme == 1 ? membraneOrder : bsplineOrder);
     for (auto *view : m_orientationViews)
         if (view)
-            view->setMountingOrder(order);
+            view->setMountingOrder(bsplineOrder);
     for (auto *window : m_orientationWindows)
         if (window)
             for (auto *view : window->findChildren<ImuOrientationView *>())
-                view->setMountingOrder(order);
+                view->setMountingOrder(bsplineOrder);
     if (m_mountingOrderState == MountingOrderState::Loading)
         m_mountingOrderState = MountingOrderState::Editing;
     updateMountingOrderControls();

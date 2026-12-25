@@ -132,13 +132,21 @@ void CalculationWorker::setImuMountingOrder(const ImuMountingOrder &order) {
         reportError(QStringLiteral("imuMountingOrder"), error);
         return;
     }
-    const bool changed = !m_imuMountingOrderReady ||
-                         order.sensorAddresses != m_imuMountingOrder.sensorAddresses;
+    const bool bsplineChanged = !m_imuMountingOrderReady ||
+                                order.sensorAddresses != m_imuMountingOrder.sensorAddresses;
+    const bool membraneChanged = !m_imuMountingOrderReady ||
+                                 order.membraneSensorAddresses != m_imuMountingOrder.membraneSensorAddresses;
+    const bool changed = bsplineChanged || membraneChanged;
     if (changed) {
         m_imuMountingOrder = order;
         m_imuMountingOrderReady = true;
-        m_imuDisplacementAlgorithm.reset();
-        if (isImuMethod(m_method))
+        if (bsplineChanged)
+            m_imuDisplacementAlgorithm.reset();
+        if (membraneChanged)
+            m_imuMembraneAlgorithm.reset();
+        if ((m_method == ReconstructionMethod::ImuBSpline && bsplineChanged) ||
+            (m_method == ReconstructionMethod::ImuBSplineSurface && bsplineChanged) ||
+            (isImuMembraneMethod(m_method) && membraneChanged))
             selectReconstructionMethod(m_method);
     }
     emit imuMountingOrderAvailable(m_imuMountingOrder);
@@ -153,6 +161,22 @@ void CalculationWorker::setImuReference(const core::FrameSnapshotPtr &snapshot) 
     }
     const auto frame = snapshot ? std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data)
                                 : nullptr;
+    if (isImuMembraneMethod(m_method)) {
+        ImuMembraneIFE::Settings settings;
+        settings.surfaceType = m_method == ReconstructionMethod::ImuQ81m
+                                   ? ImuMembraneIFE::SurfaceType::Q8
+                                   : ImuMembraneIFE::SurfaceType::Lagrange;
+        settings.sensorAddresses = m_imuMountingOrder.membraneSensorAddresses;
+        std::unique_ptr<ImuMembraneIFE> algorithm(new ImuMembraneIFE(settings));
+        if (!frame || !algorithm->setReferenceFrame(*frame)) {
+            reportError(QStringLiteral("configuration"), QStringLiteral("Invalid IMU reference surface"),
+                        snapshot ? snapshot->revision : 0);
+            return;
+        }
+        m_imuMembraneAlgorithm = std::move(algorithm);
+        emit configurationAccepted(selectReconstructionMethod(m_method));
+        return;
+    }
     ImuBSplineIFE::Settings settings;
     settings.mountingOrder = m_imuMountingOrder;
     std::unique_ptr<ImuBSplineIFE> algorithm(new ImuBSplineIFE(settings));
@@ -182,7 +206,9 @@ void CalculationWorker::pollLatest() {
     const bool imu = isImuMethod(m_method);
     const auto &input = imu ? m_imuInput : m_input;
     const bool ready = imu ? m_imuMountingOrderReady &&
-                             (m_method == ReconstructionMethod::ImuBSplineSurface || m_imuDisplacementAlgorithm)
+                             (m_method == ReconstructionMethod::ImuBSplineSurface ||
+                              (isImuMembraneMethod(m_method) ? bool(m_imuMembraneAlgorithm)
+                                                             : bool(m_imuDisplacementAlgorithm)))
                            : bool(fbgAlgorithm());
     if (!input || !ready)
         return;
@@ -225,7 +251,8 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
             return;
         }
         const bool direct = m_method == ReconstructionMethod::ImuBSplineSurface;
-        if (!direct && !m_imuDisplacementAlgorithm) {
+        const bool membrane = isImuMembraneMethod(m_method);
+        if (!direct && (membrane ? !m_imuMembraneAlgorithm : !m_imuDisplacementAlgorithm)) {
             reportError(QStringLiteral("solve"), QStringLiteral("Set an IMU reference first"), revision);
             return;
         }
@@ -241,6 +268,16 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
             return;
         if (direct) {
             publishSurfaceResult(snapshot, *imu);
+            return;
+        }
+        if (membrane) {
+            const auto dofs = m_imuMembraneAlgorithm->calculateFrameDofs(*imu);
+            if (dofs.empty()) {
+                reportError(QStringLiteral("solve"), QStringLiteral("Could not solve the IMU membrane surface"),
+                            revision);
+                return;
+            }
+            publishResult(snapshot, *m_imuMembraneAlgorithm, dofs);
             return;
         }
         const auto dofs = m_imuDisplacementAlgorithm->calculateFrameDofs(*imu);

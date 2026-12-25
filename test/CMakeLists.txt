@@ -48,6 +48,10 @@ target_link_libraries(test_serial_wavelength_parser PRIVATE fosd_calculation fos
 fosd_add_test(test_calculation fast calculation_tests.cpp)
 target_link_libraries(test_calculation PRIVATE fosd_calculation fosd_protocol)
 
+fosd_add_test(test_imu_membrane fast imu_membrane_tests.cpp)
+target_link_libraries(test_imu_membrane PRIVATE fosd_calculation)
+target_compile_definitions(test_imu_membrane PRIVATE FOSD_MEMBRANE_STL_PATH="${PROJECT_SOURCE_DIR}/data/model/imu_membrane_1000x1000mm.stl")
+
 fosd_add_test(test_storage fast storage_tests.cpp)
 target_link_libraries(test_storage PRIVATE fosd_calculation fosd_protocol)
 

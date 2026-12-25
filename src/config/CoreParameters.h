@@ -75,11 +75,22 @@ struct CalculationConfiguration {
     CalibrationChannelData channelCalibration; // 校准通道数据
 };
 
+enum class ImuMountingScheme { BSpline800x400 = 0, Membrane1000x1000 = 1 };
+
 struct ImuMountingOrder {
-    // Bus addresses by mounting position. First the low-Y row, then the high-Y row,
-    // from low to high X within each row.
+    // 800x400 mm B-spline scheme: low-Y row (210 mm), then high-Y row (410 mm),
+    // from low to high X (150..750 mm) within each row.
     std::array<int, core::ImuCount> sensorAddresses{{0x50, 0x51, 0x52, 0x53,
                                                      0x54, 0x55, 0x56, 0x57}};
+    // 1000x1000 mm Lagrange/Q8 membrane scheme: high-Y row (750 mm), then low-Y row (250 mm),
+    // from low to high X (125..875 mm) within each row.
+    std::array<int, core::ImuCount> membraneSensorAddresses{{0x50, 0x51, 0x52, 0x53,
+                                                             0x54, 0x55, 0x56, 0x57}};
+    const std::array<int, core::ImuCount> &addressesForScheme(ImuMountingScheme scheme) const {
+        return scheme == ImuMountingScheme::Membrane1000x1000 ? membraneSensorAddresses
+                                                              : sensorAddresses;
+    }
+    bool isSchemeValid(ImuMountingScheme scheme) const;
     bool isValid() const;
 };
 
@@ -89,6 +100,8 @@ struct ReconstructionModelSettings {
     QString yzxFiveIfe = QStringLiteral("data/Model/YZX5.stl");
     QString imuBSpline = QStringLiteral("data/Model/imu_flat_reference_800x400mm.stl");
     QString imuBSplineSurface = QStringLiteral("data/Model/imu_flat_reference_800x400mm.stl");
+    QString imuLagrange1m = QStringLiteral("data/Model/imu_membrane_1000x1000mm.stl");
+    QString imuQ81m = QStringLiteral("data/Model/imu_membrane_1000x1000mm.stl");
 };
 } // namespace Calculation
 namespace protocol {

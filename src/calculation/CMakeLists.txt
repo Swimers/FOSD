@@ -14,6 +14,8 @@ add_library(fosd_calculation STATIC
     imu/ImuBSplineIFE.h
     imu/ImuBSplineSurface.cpp
     imu/ImuBSplineSurface.h
+    imu/ImuMembraneIFE.cpp
+    imu/ImuMembraneIFE.h
 )
 
 # Consumers include these headers as "calculation/CalculationControl.h", so the

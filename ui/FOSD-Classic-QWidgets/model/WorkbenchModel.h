@@ -270,7 +270,8 @@ class WorkbenchModel final : public QObject {
          m_storagePending = false, m_modelPending = false, m_configurationPending = false;
     bool m_fbgConfigured = false, m_fbgSolving = false, m_imuConnected = false,
          m_imuReferenceReady = false, m_imuReferencePending = false, m_imuModelSupported = false;
-    bool m_imuSurfaceModelSupported = false, m_captureImuOnModelLoad = false;
+    bool m_imuSurfaceModelSupported = false, m_imuMembraneModelSupported = false,
+         m_captureImuOnModelLoad = false;
     bool m_modelAutoLoaded = false, m_inManagedModelLoad = false;
     Calculation::ReconstructionMethod m_method = Calculation::ReconstructionMethod::ModelPreview;
     StoragePreferences m_storagePreferences;

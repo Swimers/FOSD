@@ -16,10 +16,11 @@ namespace ui {
 namespace classic {
 namespace {
 using Calculation::ReconstructionMethod;
-constexpr std::array<ReconstructionMethod, 6> ReconstructionMethods{{
+constexpr std::array<ReconstructionMethod, 8> ReconstructionMethods{{
     ReconstructionMethod::ModelPreview,
     ReconstructionMethod::HyyIfe, ReconstructionMethod::Wing3FbgIfe, ReconstructionMethod::YzxFiveIfe,
-    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface}};
+    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface,
+    ReconstructionMethod::ImuLagrange1m, ReconstructionMethod::ImuQ81m}};
 constexpr const char *MarkerAxisControls[] = {
     "ckbox_MarkerAxisX", "ckbox_MarkerAxisY", "ckbox_MarkerAxisZ"};
 constexpr const char *MarkerAngleControls[] = {
@@ -259,7 +260,9 @@ void VisualizationPresenter::refresh() {
         else if (imu && s.modelPending)
             status = tr("正在载入模型…");
         else if (imu && !s.imuModelSupported)
-            status = tr("模型超出 IMU 重构域（X 50–850，Y 110–510 mm）");
+            status = Calculation::isImuMembraneMethod(s.reconstructionMethod)
+                         ? tr("模型超出 1m 薄膜重构域（X 0–1000，Y 0–1000 mm）")
+                         : tr("模型超出 IMU 重构域（X 50–850，Y 110–510 mm）");
         else if (direct)
             status = tr("直接曲面已就绪，重构域左下角为零高");
         else if (imu)

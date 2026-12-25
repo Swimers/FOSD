@@ -91,14 +91,24 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
             &ImuAcquisitionView::filterSettingsAccepted);
     connect(protocol, &ProtocolControl::imuFilterSettingsError, imu,
             &ImuAcquisitionView::showFilterSettingsError);
-    connect(imu, &ImuAcquisitionView::mountingOrderRequested, calculation,
-            [calculation](const ImuAcquisitionView::MountingOrder &addresses) {
+    connect(imu, &ImuAcquisitionView::mountingOrdersRequested, calculation,
+            [calculation](const ImuAcquisitionView::MountingOrder &bsplineOrder,
+                          const ImuAcquisitionView::MountingOrder &membraneOrder) {
                 ImuMountingOrder order;
-                order.sensorAddresses = addresses;
+                order.sensorAddresses = bsplineOrder;
+                order.membraneSensorAddresses = membraneOrder;
                 calculation->setImuMountingOrder(order);
             });
     connect(calculation, &CalculationControl::imuMountingOrderAvailable, imu,
-            [imu](const ImuMountingOrder &order) { imu->setMountingOrder(order.sensorAddresses); });
+            [imu](const ImuMountingOrder &order) {
+                imu->setMountingOrders(order.sensorAddresses, order.membraneSensorAddresses);
+            });
+    connect(m_model.get(), &WorkbenchModel::stateChanged, imu, [this, imu] {
+        const auto method = m_model->state().reconstructionMethod;
+        if (fosd::Calculation::isImuMethod(method))
+            imu->setActiveMountingScheme(
+                static_cast<int>(fosd::Calculation::imuSchemeForMethod(method)));
+    });
     connect(calculation, &CalculationControl::imuMountingOrderAccepted, imu,
             [imu](quint64, bool changed) { imu->mountingOrderAccepted(changed); });
     connect(calculation, &CalculationControl::errorOccurred, imu, [imu](const CalculationError &error) {

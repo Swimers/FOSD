@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 function Get-BundledModelPaths {
     'data/Model/LeftWing2_new.stl'
     'data/Model/imu_flat_reference_800x400mm.stl'
+    'data/Model/imu_membrane_1000x1000mm.stl'
     'data/Model/YZX5.stl'
     'data/Model/YZX5.json'
 }

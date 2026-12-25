@@ -115,6 +115,7 @@ QString ParameterCodec<Calculation::ImuMountingOrder>::section() {
 void ParameterCodec<Calculation::ImuMountingOrder>::fields(
     ParameterArchive &archive, Calculation::ImuMountingOrder &value) {
     archive.field("sensorAddresses", value.sensorAddresses);
+    archive.field("membraneSensorAddresses", value.membraneSensorAddresses);
 }
 
 QString ParameterCodec<Calculation::ReconstructionModelSettings>::section() {
@@ -128,6 +129,8 @@ void ParameterCodec<Calculation::ReconstructionModelSettings>::fields(
     archive.field("yzxFiveIfe", value.yzxFiveIfe);
     archive.field("imuBSpline", value.imuBSpline);
     archive.field("imuBSplineSurface", value.imuBSplineSurface);
+    archive.field("imuLagrange1m", value.imuLagrange1m);
+    archive.field("imuQ81m", value.imuQ81m);
 }
 
 QString ParameterCodec<protocol::ImuFilterSettings>::section() {

@@ -57,6 +57,8 @@ public:
     void setRecordingState(bool recording, bool pending, const QString &path, const QString &error);
     void showRecordingError(const QString &message);
     void setMountingOrder(const MountingOrder &order);
+    void setMountingOrders(const MountingOrder &bsplineOrder, const MountingOrder &membraneOrder);
+    void setActiveMountingScheme(int scheme);
     void mountingOrderAccepted(bool changed);
     void showMountingOrderError(const QString &message);
     void setFilterSettings(const FilterSettings &settings);
@@ -71,6 +73,7 @@ signals:
     void stopRequested();
     void recordingRequested(bool enabled);
     void mountingOrderRequested(const MountingOrder &order);
+    void mountingOrdersRequested(const MountingOrder &bsplineOrder, const MountingOrder &membraneOrder);
     void filterSettingsRequested(const FilterSettings &settings);
     void scanRequested(bool fullScan);
     void addressChangeRequested(quint8 currentAddress, quint8 newAddress);
@@ -87,6 +90,8 @@ private:
     MountingOrder mountingOrderDraft() const;
     void setMountingOrderDraft(const MountingOrder &order);
     void updateMountingOrderControls(const QString &message = {});
+    void rebuildMountingOrderLabels();
+    int mountingPositionForGrid(int gridRowIndex, int column) const;
     FilterSettings filterDraft() const;
     void setFilterDraft(const FilterSettings &settings);
     void updateFilterControls(const QString &message = {});
@@ -123,11 +128,17 @@ private:
     QPushButton *m_changeAddress;
     QLabel *m_deviceStatus;
     std::array<QComboBox *, core::ImuCount> m_mountingAddresses{};
+    std::array<QLabel *, 4> m_mountingXLabels{};
+    std::array<QLabel *, 2> m_mountingYLabels{};
+    QComboBox *m_mountingScheme = nullptr;
+    QLabel *m_mountingHelp = nullptr;
     QPushButton *m_resetMountingOrder;
     QPushButton *m_saveMountingOrder;
     QPushButton *m_openMountingOrder;
     QDialog *m_mountingDialog = nullptr;
     MountingOrder m_mountingDialogDraftBefore{};
+    MountingOrder m_appliedMembraneMountingOrder{};
+    int m_activeMountingScheme = 0; // 0 = BSpline 800x400, 1 = Membrane 1000x1000
     QLabel *m_mountingStatus;
     QTableWidget *m_table;
     QScrollArea *m_orientationScroll = nullptr;
