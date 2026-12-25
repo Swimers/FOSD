@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$SourceDir,
     [Parameter(Mandatory = $true)][ValidatePattern('^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$')][string]$Version,
@@ -177,6 +177,34 @@ try {
         New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
         Copy-Item -LiteralPath $docSource -Destination $target
         $included.Add([pscustomobject]@{ Source = $target; Relative = $relative })
+    }
+    $guideHtml = Join-Path $PSScriptRoot '../doc/user-guides/解调仪上位机使用指南-V1.0.html'
+    if (Test-Path -LiteralPath $guideHtml -PathType Leaf) {
+        $guideTarget = Join-SafePath $payload 'docs/user-guide.html'
+        if (-not $destinations.Add('docs/user-guide.html')) { throw 'Duplicate document: docs/user-guide.html' }
+        New-Item -ItemType Directory -Path (Split-Path -Parent $guideTarget) -Force | Out-Null
+        Copy-Item -LiteralPath $guideHtml -Destination $guideTarget -ErrorAction Stop
+        $included.Add([pscustomobject]@{ Source = $guideTarget; Relative = 'docs/user-guide.html' })
+    }
+    $guideMediaDir = Join-Path $PSScriptRoot '../doc/user-guides/user-guide-media'
+    if (Test-Path -LiteralPath $guideMediaDir -PathType Container) {
+        foreach ($mediaFile in Get-ChildItem -LiteralPath $guideMediaDir -File | Sort-Object Name) {
+            $mediaRel = "docs/user-guide-media/$($mediaFile.Name)"
+            if (-not $destinations.Add($mediaRel)) { throw "Duplicate document asset: $mediaRel" }
+            $mediaTarget = Join-SafePath $payload $mediaRel
+            New-Item -ItemType Directory -Path (Split-Path -Parent $mediaTarget) -Force | Out-Null
+            Copy-Item -LiteralPath $mediaFile.FullName -Destination $mediaTarget -ErrorAction Stop
+            $included.Add([pscustomobject]@{ Source = $mediaTarget; Relative = $mediaRel })
+        }
+    }
+    $guideDocx = Join-Path $PSScriptRoot '../doc/user-guides/解调仪上位机使用指南-V1.0.docx'
+    if (Test-Path -LiteralPath $guideDocx -PathType Leaf) {
+        $docxRel = 'docs/解调仪上位机使用指南-V1.0.docx'
+        if (-not $destinations.Add($docxRel)) { throw "Duplicate document: $docxRel" }
+        $docxTarget = Join-SafePath $payload $docxRel
+        New-Item -ItemType Directory -Path (Split-Path -Parent $docxTarget) -Force | Out-Null
+        Copy-Item -LiteralPath $guideDocx -Destination $docxTarget -ErrorAction Stop
+        $included.Add([pscustomobject]@{ Source = $docxTarget; Relative = $docxRel })
     }
     if ($included.Count -gt 20000) { throw 'Deployment has too many files (maximum 20,000).' }
     [long]$uncompressedBytes = 0

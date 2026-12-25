@@ -215,6 +215,22 @@
               </spacer>
             </item>
             <item>
+              <widget class="QPushButton" name="pbtn_UserGuide">
+                <property name="minimumSize">
+                  <size>
+                    <width>0</width>
+                    <height>26</height>
+                  </size>
+                </property>
+                <property name="text">
+                  <string>操作指南</string>
+                </property>
+                <property name="toolTip">
+                  <string>打开上位机使用说明</string>
+                </property>
+              </widget>
+            </item>
+            <item>
               <widget class="QPushButton" name="pbtn_Settings">
                 <property name="minimumSize">
                   <size>

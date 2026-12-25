@@ -26,6 +26,12 @@
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointedit.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointselect.h"
 #include "FOSD-Classic-QWidgets/features/update/SoftwareSettingsDialog.h"
+#include "FOSD-Classic-QWidgets/controls/switchcontrol.h"
+#include <QDesktopServices>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QTextBrowser>
+#include <QUrl>
 #include <QTableWidget>
 #include <QPalette>
 #include <QAction>
@@ -162,6 +168,94 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
     applyFields({{"switch_Style", true}});
     applyTheme(true);
     initializeWindowGeometry();
+
+    auto *guideButton = findChild<QPushButton *>("pbtn_UserGuide");
+    if (guideButton) {
+        connect(guideButton, &QPushButton::clicked, this, [this] {
+            const QString appDir = QCoreApplication::applicationDirPath();
+            const QStringList htmlCandidates{
+                appDir + "/docs/user-guide.html",
+                appDir + "/docs/解调仪上位机使用指南-V1.0.html",
+                appDir + "/../docs/user-guide.html",
+                appDir + "/../../../doc/user-guides/解调仪上位机使用指南-V1.0.html",
+            };
+            QString htmlPath;
+            for (const auto &candidate : htmlCandidates) {
+                const QFileInfo info(candidate);
+                if (info.exists() && info.isFile()) {
+                    htmlPath = info.absoluteFilePath();
+                    break;
+                }
+            }
+            if (htmlPath.isEmpty()) {
+                QMessageBox::information(
+                    this, tr("操作指南"),
+                    tr("未找到操作指南文件（docs/user-guide.html）。请确认软件安装目录完整。"));
+                return;
+            }
+            const QStringList docxCandidates{
+                appDir + "/docs/解调仪上位机使用指南-V1.0.docx",
+                appDir + "/../../../doc/user-guides/解调仪上位机使用指南-V1.0.docx",
+            };
+            QString docxPath;
+            for (const auto &candidate : docxCandidates) {
+                const QFileInfo info(candidate);
+                if (info.exists() && info.isFile()) {
+                    docxPath = info.absoluteFilePath();
+                    break;
+                }
+            }
+            const auto *themeSwitch = findChild<SwitchControl *>("switch_Style");
+            const bool dark = themeSwitch && themeSwitch->isToggled();
+
+            QDialog dialog(this);
+            dialog.setObjectName("dialog_UserGuide");
+            dialog.setWindowTitle(tr("操作指南 — 解调仪上位机使用指南 V1.0"));
+            dialog.resize(940, 700);
+            auto *layout = new QVBoxLayout(&dialog);
+            auto *toolbar = new QHBoxLayout();
+            auto *homeButton = new QPushButton(tr("返回顶部 / 目录"), &dialog);
+            auto *openDocxButton = new QPushButton(tr("打开 Word 原文"), &dialog);
+            openDocxButton->setVisible(!docxPath.isEmpty());
+            auto *closeButton = new QPushButton(tr("关闭"), &dialog);
+            toolbar->addWidget(homeButton);
+            toolbar->addWidget(openDocxButton);
+            toolbar->addStretch(1);
+            toolbar->addWidget(closeButton);
+            layout->addLayout(toolbar);
+
+            auto *browser = new QTextBrowser(&dialog);
+            browser->setObjectName("browser_UserGuide");
+            browser->setOpenExternalLinks(true);
+            browser->setSearchPaths({QFileInfo(htmlPath).absolutePath()});
+            browser->document()->setDefaultStyleSheet(
+                dark ? QStringLiteral(
+                           "body { background-color: #182231; color: #dbe7f5; }"
+                           "h1, h2, h3, h4 { color: #f0f6fc; }"
+                           "a { color: #73b7ff; }"
+                           "table { border-color: #3d516b; }"
+                           "th { background-color: #223044; }"
+                           "th, td { border-color: #3d516b; }"
+                           ".toc { background-color: #1f2b3d; border-color: #3d516b; }")
+                     : QStringLiteral(
+                           "body { background-color: #ffffff; color: #1e293b; }"
+                           "h1, h2, h3, h4 { color: #0f172a; }"
+                           "a { color: #1d4ed8; }"
+                           "table { border-color: #cbd5e1; }"
+                           "th { background-color: #f1f5f9; }"
+                           "th, td { border-color: #cbd5e1; }"
+                           ".toc { background-color: #f8fafc; border-color: #cbd5e1; }"));
+            browser->setSource(QUrl::fromLocalFile(htmlPath));
+            layout->addWidget(browser, 1);
+
+            connect(homeButton, &QPushButton::clicked, browser, &QTextBrowser::home);
+            connect(openDocxButton, &QPushButton::clicked, &dialog, [docxPath] {
+                QDesktopServices::openUrl(QUrl::fromLocalFile(docxPath));
+            });
+            connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+            dialog.exec();
+        });
+    }
 
     auto *settingsButton = findChild<QPushButton *>("pbtn_Settings");
     connect(settingsButton, &QPushButton::clicked, this, [this] {
