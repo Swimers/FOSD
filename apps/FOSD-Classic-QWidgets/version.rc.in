@@ -1,0 +1,26 @@
+#include <winver.h>
+
+1 ICON "@xidian_icon@"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @version_fields@,0
+ PRODUCTVERSION @version_fields@,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "FOSD-Classic-QWidgets"
+            VALUE "FileVersion", "@FOSD_CLASSIC_VERSION@"
+            VALUE "OriginalFilename", "FOSD-Classic-QWidgets.exe"
+            VALUE "ProductName", "FOSD-Classic-QWidgets"
+            VALUE "ProductVersion", "@FOSD_CLASSIC_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

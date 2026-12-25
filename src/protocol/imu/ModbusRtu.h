@@ -11,6 +11,7 @@ namespace modbusRtu {
 // session currently issues only read requests.
 QByteArray encodeRequest(quint8 address, quint8 function, const QByteArray &payload);
 QByteArray readHoldingRegisters(quint8 address, quint16 firstRegister, quint16 registerCount);
+QByteArray writeSingleRegister(quint8 address, quint16 registerAddress, quint16 value);
 
 struct HoldingRegisterReply {
     bool exception = false;
@@ -22,6 +23,8 @@ struct HoldingRegisterReply {
 // in flight, retaining an incomplete candidate and discarding unrelated bytes.
 bool takeHoldingRegisterReply(QByteArray &buffer, quint8 address, quint16 registerCount,
                               HoldingRegisterReply &reply);
+bool takeWriteRegisterReply(QByteArray &buffer, quint8 address, quint16 registerAddress,
+                            quint16 value, bool &exception, quint8 &exceptionCode);
 
 } // namespace modbusRtu
 } // namespace protocol

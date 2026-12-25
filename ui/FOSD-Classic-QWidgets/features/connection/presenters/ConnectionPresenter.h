@@ -28,6 +28,7 @@ class ConnectionPresenter final : public PanelPresenter {
 
   private:
     void publishCalibration();
+    void publishRuntimeStatus(const application::WorkbenchState &state);
     void initializePorts(const QString &serialPort = QString(),
                          const QString &localAddress = QString());
     void initializeLocalAddresses(const QString &localAddress = QString());
@@ -50,11 +51,14 @@ class ConnectionPresenter final : public PanelPresenter {
                        bool, const QString &summary = QString(), int byteCount = -1,
                        bool showPayload = true, const QDateTime &at = QDateTime());
     QString formatTraffic(int, const TrafficEntry &) const;
+    QPair<QString, QString> formatTrafficParts(int, const TrafficEntry &) const;
     QString udpLogEntry() const;
     void flushUdpTraffic();
     void clearTraffic(int);
     bool m_rawHex[3] = {false, true, true};
     bool m_showRawHex[3] = {false, false, false};
+    bool m_autoTrim[3] = {true, true, true};
+    int m_maxLogLines[3] = {200, 200, 200};
     int m_trafficBytes[3] = {0, 0, 0};
     QVector<TrafficEntry> m_traffic[3];
     quint64 m_nextTrafficId[3] = {0, 0, 0};
@@ -76,9 +80,12 @@ class ConnectionPresenter final : public PanelPresenter {
     bool m_udpLogPending = false;
 
     config::ParameterStore m_parameters;
-    QTimer m_receiveLogCleanupTimer;
     QMap<QString, QVariantList> m_history;
     QElapsedTimer m_historyClock;
+    QElapsedTimer m_runtimePollClock;
+    quint64 m_metricRevision = 0;
+    QString m_metricText;
+    QVariantMap m_presentedRuntimeStatus;
     quint64 m_presentedFrame = 0;
     QSet<int> m_channels;
     bool m_filterChannels = false;

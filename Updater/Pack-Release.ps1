@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$SourceDir,
     [Parameter(Mandatory = $true)][ValidatePattern('^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$')][string]$Version,
@@ -80,7 +80,7 @@ try {
         'lib/FOSD-Classic-Application.dll', 'lib/Qt5Core.dll', 'lib/Qt5Gui.dll',
         'lib/Qt5Widgets.dll', 'lib/Qt5Network.dll', 'lib/Qt5SerialPort.dll', 'lib/Qt5Sql.dll',
         'lib/plugins/platforms/qwindows.dll', 'lib/plugins/sqldrivers/qsqlite.dll',
-        'lib/vtkCommonCore-8.2.dll', 'qt.conf', 'config/core-defaults.ini'
+        'lib/vtkCommonCore-8.2.dll', 'lib/msvcp140.dll', 'lib/vcruntime140.dll', 'config/core-defaults.ini'
     )
 
     foreach ($file in $sourceFiles) {
@@ -91,6 +91,9 @@ try {
         $include = $true
 
         if ($parts | Where-Object { $_ -in @('.git', '.vs', '.vscode', 'Testing', 'tests', 'test', 'logs', 'log', 'CrashDumps') }) {
+            $include = $false
+        }
+        elseif ($parts.Count -eq 1 -and $relative -ine $Executable -and $file.Extension -ine '.dll') {
             $include = $false
         }
         elseif ($parts[0] -ieq 'Updater') { $include = $false }
@@ -148,8 +151,60 @@ try {
         }
         $modelTarget = Join-SafePath $payload $modelPath
         New-Item -ItemType Directory -Path (Split-Path -Parent $modelTarget) -Force | Out-Null
-        Copy-Item -LiteralPath $modelSource -Destination $modelTarget -ErrorAction Stop
+        if ($modelName -ieq 'YZX5.json') {
+            # Publish only geometry. referenceNm is a measurement from the local instrument.
+            $profile = Get-Content -LiteralPath $modelSource -Raw -Encoding UTF8 | ConvertFrom-Json
+            $geometry = [ordered]@{}
+            foreach ($key in @('version', 'sensorPos', 'sectionX', 'beta', 'bounds')) {
+                $geometry[$key] = $profile.$key
+            }
+            if ($geometry.version -ne 1 -or $geometry.sensorPos.Count -ne 5 -or $geometry.bounds.Count -ne 2) {
+                throw "Invalid five-beam geometry: $modelSource"
+            }
+            [IO.File]::WriteAllText($modelTarget, ($geometry | ConvertTo-Json -Depth 12 -Compress), [Text.UTF8Encoding]::new($false))
+        }
+        else {
+            Copy-Item -LiteralPath $modelSource -Destination $modelTarget -ErrorAction Stop
+        }
         $included.Add([pscustomobject]@{ Source = $modelTarget; Relative = $modelPath })
+    }
+    foreach ($doc in @('LICENSE', "Release/V$Version.md")) {
+        $docSource = Join-Path $PSScriptRoot "../$doc"
+        if (-not (Test-Path -LiteralPath $docSource -PathType Leaf)) { continue }
+        $relative = if ($doc -eq 'LICENSE') { 'docs/LICENSE' } else { 'docs/RELEASE-NOTES.md' }
+        if (-not $destinations.Add($relative)) { throw "Duplicate document: $relative" }
+        $target = Join-SafePath $payload $relative
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Copy-Item -LiteralPath $docSource -Destination $target
+        $included.Add([pscustomobject]@{ Source = $target; Relative = $relative })
+    }
+    $guideHtml = Join-Path $PSScriptRoot '../doc/user-guides/解调仪上位机使用指南-V1.0.html'
+    if (Test-Path -LiteralPath $guideHtml -PathType Leaf) {
+        $guideTarget = Join-SafePath $payload 'docs/user-guide.html'
+        if (-not $destinations.Add('docs/user-guide.html')) { throw 'Duplicate document: docs/user-guide.html' }
+        New-Item -ItemType Directory -Path (Split-Path -Parent $guideTarget) -Force | Out-Null
+        Copy-Item -LiteralPath $guideHtml -Destination $guideTarget -ErrorAction Stop
+        $included.Add([pscustomobject]@{ Source = $guideTarget; Relative = 'docs/user-guide.html' })
+    }
+    $guideMediaDir = Join-Path $PSScriptRoot '../doc/user-guides/user-guide-media'
+    if (Test-Path -LiteralPath $guideMediaDir -PathType Container) {
+        foreach ($mediaFile in Get-ChildItem -LiteralPath $guideMediaDir -File | Sort-Object Name) {
+            $mediaRel = "docs/user-guide-media/$($mediaFile.Name)"
+            if (-not $destinations.Add($mediaRel)) { throw "Duplicate document asset: $mediaRel" }
+            $mediaTarget = Join-SafePath $payload $mediaRel
+            New-Item -ItemType Directory -Path (Split-Path -Parent $mediaTarget) -Force | Out-Null
+            Copy-Item -LiteralPath $mediaFile.FullName -Destination $mediaTarget -ErrorAction Stop
+            $included.Add([pscustomobject]@{ Source = $mediaTarget; Relative = $mediaRel })
+        }
+    }
+    $guideDocx = Join-Path $PSScriptRoot '../doc/user-guides/解调仪上位机使用指南-V1.0.docx'
+    if (Test-Path -LiteralPath $guideDocx -PathType Leaf) {
+        $docxRel = 'docs/解调仪上位机使用指南-V1.0.docx'
+        if (-not $destinations.Add($docxRel)) { throw "Duplicate document: $docxRel" }
+        $docxTarget = Join-SafePath $payload $docxRel
+        New-Item -ItemType Directory -Path (Split-Path -Parent $docxTarget) -Force | Out-Null
+        Copy-Item -LiteralPath $guideDocx -Destination $docxTarget -ErrorAction Stop
+        $included.Add([pscustomobject]@{ Source = $docxTarget; Relative = $docxRel })
     }
     if ($included.Count -gt 20000) { throw 'Deployment has too many files (maximum 20,000).' }
     [long]$uncompressedBytes = 0
@@ -166,17 +221,17 @@ try {
         fileCount = $included.Count + 2
         excludedLocalOrBuildFiles = $excludedCount
     }
-    $metadataPath = Join-Path $payload 'BUILD-INFO.json'
+    $metadataPath = Join-Path $payload 'config/BUILD-INFO.json'
     [IO.File]::WriteAllText($metadataPath, ($buildInfo | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
-    $included.Add([pscustomobject]@{ Source = $metadataPath; Relative = 'BUILD-INFO.json' })
+    $included.Add([pscustomobject]@{ Source = $metadataPath; Relative = 'config/BUILD-INFO.json' })
 
     $checksumLines = foreach ($item in $included | Sort-Object Relative) {
         $hash = (Get-FileHash -LiteralPath $item.Source -Algorithm SHA256).Hash.ToLowerInvariant()
         "$hash  $($item.Relative)"
     }
-    $checksumFile = Join-Path $payload 'SHA256SUMS.txt'
+    $checksumFile = Join-Path $payload 'config/SHA256SUMS.txt'
     [IO.File]::WriteAllLines($checksumFile, [string[]]$checksumLines, [Text.UTF8Encoding]::new($false))
-    $included.Add([pscustomobject]@{ Source = $checksumFile; Relative = 'SHA256SUMS.txt' })
+    $included.Add([pscustomobject]@{ Source = $checksumFile; Relative = 'config/SHA256SUMS.txt' })
 
     $stream = [IO.File]::Open($tempArchive, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     try {

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+  <class>Disp3DReplayDockPanel</class>
+  <widget class="QWidget" name="Disp3DReplayDockPanel">
+    <layout class="QVBoxLayout" name="layout_Replay">
+      <item>
+        <widget class="QLabel" name="label_ReplayHint">
+          <property name="text"><string>请选择“FBG · YZX 五梁 30 点 IFE”预设以回放实测数据。</string></property>
+          <property name="wordWrap"><bool>true</bool></property>
+        </widget>
+      </item>
+      <item>
+        <widget class="QGroupBox" name="group_YzxReplay">
+          <property name="title"><string>YZX 五梁 · 30 点 FBG</string></property>
+          <layout class="QVBoxLayout" name="layout_YzxReplay">
+            <property name="spacing"><number>10</number></property>
+            <item>
+              <widget class="QLabel" name="label_ReplaySource">
+                <property name="wordWrap"><bool>true</bool></property>
+              </widget>
+            </item>
+            <item>
+              <layout class="QHBoxLayout" name="layout_ReplayProgress">
+                <item><widget class="QLabel" name="label_ReplayStatus"/></item>
+                <item>
+                  <widget class="QLabel" name="label_ReplayFrame">
+                    <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                  </widget>
+                </item>
+              </layout>
+            </item>
+            <item>
+              <widget class="QPushButton" name="pbtn_YzxReplay">
+                <property name="text"><string>实测回放</string></property>
+                <property name="toolTip"><string>循环读取模型同目录的实测数据。回放期间关闭实时解算。</string></property>
+              </widget>
+            </item>
+            <item>
+              <widget class="QLabel" name="label_ReplayHelp">
+                <property name="text"><string>循环播放，最高 10 帧/秒。&#10;工具栏可暂停或继续回放。</string></property>
+                <property name="wordWrap"><bool>true</bool></property>
+              </widget>
+            </item>
+          </layout>
+        </widget>
+      </item>
+      <item>
+        <spacer name="verticalSpacer">
+          <property name="orientation"><enum>Qt::Vertical</enum></property>
+          <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+        </spacer>
+      </item>
+    </layout>
+  </widget>
+  <resources/>
+  <connections/>
+</ui>

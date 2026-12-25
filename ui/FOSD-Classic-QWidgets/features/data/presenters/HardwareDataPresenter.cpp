@@ -23,13 +23,17 @@ void HardwareDataPresenter::poll() {
     if (!data || !data->sourceFrame || data == m_presented)
         return;
     QVariantList rows;
-    for (int i = 0; i < data->selectedStrains.size(); ++i)
-        rows.append(QVariant(
-            QVariantList{i + 1, data->sourceIndices.value(i) + 1, data->selectedStrains[i]}));
+    for (int i = 0; i < data->selectedStrains.size(); ++i) {
+        const int source = data->sourceIndices.value(i);
+        rows.append(QVariant(QVariantList{
+            i + 1, source + 1, data->calibratedWavelengths.value(source, qQNaN()),
+            data->selectedStrains[i]}));
+    }
     presentOwn(
         PanelId::HardwareData,
         {{"tableWidget",
-          QVariantMap{{"headers", QStringList{tr("IFE 输入"), tr("波长源序号"), tr("标定应变")}},
+          QVariantMap{{"headers", QStringList{tr("IFE 输入"), tr("波长源序号"),
+                                            tr("校准波长 (nm)"), tr("标定应变")}},
                       {"rows", rows}}}});
     m_presented = data;
 }

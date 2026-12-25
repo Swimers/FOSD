@@ -14,6 +14,7 @@ enum class PanelId {
     ModelPanel,
     ScenePanel,
     InfoPanel,
+    ReplayPanel,
     KeyPointEdit,
     KeyPointSelect,
     HardwareData,

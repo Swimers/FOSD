@@ -1,7 +1,9 @@
 #pragma once
 #include "config/CoreParameters.h"
 #include "IFrameIFE.h"
+#include "fbg/YzxFiveIFE.h"
 #include "imu/ImuBSplineIFE.h"
+#include "imu/ImuMembraneIFE.h"
 #include "StrainCalibration.h"
 #include "core/Datamodel/CalculationRepository.h"
 #include "core/Datamodel/FrameRepository.h"
@@ -20,11 +22,48 @@ struct CalculationError {
     quint64 sourceRevision = 0;
 };
 using IFEFactory = std::function<std::unique_ptr<IFrameIFE>()>;
-enum class ReconstructionMethod { HyyIfe, Wing3FbgIfe, ImuBSpline, ImuBSplineSurface };
+enum class ReconstructionMethod {
+    HyyIfe,
+    Wing3FbgIfe,
+    ImuBSpline,
+    ImuBSplineSurface,
+    ImuLagrange1m,
+    ImuQ81m,
+    ModelPreview,
+    YzxFiveIfe
+};
+
+inline bool isFbgMethod(ReconstructionMethod method) {
+    return method == ReconstructionMethod::HyyIfe || method == ReconstructionMethod::Wing3FbgIfe ||
+           method == ReconstructionMethod::YzxFiveIfe;
+}
+
+inline int fbgSensorCount(ReconstructionMethod method) {
+    switch (method) {
+    case ReconstructionMethod::HyyIfe: return 12;
+    case ReconstructionMethod::Wing3FbgIfe: return 3;
+    case ReconstructionMethod::YzxFiveIfe: return 30;
+    default: return 0;
+    }
+}
+
+inline bool isImuMembraneMethod(ReconstructionMethod method) {
+    return method == ReconstructionMethod::ImuLagrange1m ||
+           method == ReconstructionMethod::ImuQ81m;
+}
+
+inline bool isImuDisplacementMethod(ReconstructionMethod method) {
+    return method == ReconstructionMethod::ImuBSpline || isImuMembraneMethod(method);
+}
 
 inline bool isImuMethod(ReconstructionMethod method) {
-    return method == ReconstructionMethod::ImuBSpline ||
+    return isImuDisplacementMethod(method) ||
            method == ReconstructionMethod::ImuBSplineSurface;
+}
+
+inline ImuMountingScheme imuSchemeForMethod(ReconstructionMethod method) {
+    return isImuMembraneMethod(method) ? ImuMountingScheme::Membrane1000x1000
+                                       : ImuMountingScheme::BSpline800x400;
 }
 
 namespace detail {
@@ -35,6 +74,7 @@ public:
                       std::shared_ptr<core::CalculationRepository> output, IFEFactory factory,
                       core::FrameRepositoryPtr imuInput);
     quint64 selectReconstructionMethod(ReconstructionMethod method);
+    quint64 setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm, const Strain &reference);
 public slots:
     void initialize();
     void shutdown();
@@ -67,8 +107,12 @@ private:
     std::shared_ptr<core::CalculationRepository> m_output;
     IFEFactory m_factory;
     std::unique_ptr<IFrameIFE> m_algorithm;
+    const IFrameIFE *fbgAlgorithm() const;
     std::unique_ptr<IFrameIFE> m_wing3Algorithm;
+    std::shared_ptr<const YzxFiveIFE> m_yzx;
+    Strain m_yzxReference;
     std::unique_ptr<ImuBSplineIFE> m_imuDisplacementAlgorithm;
+    std::unique_ptr<ImuMembraneIFE> m_imuMembraneAlgorithm;
     ImuMountingOrder m_imuMountingOrder;
     ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;
     StrainCalibration *m_calibration = nullptr;
@@ -78,6 +122,7 @@ private:
     quint64 m_modelRevision = 0;
     quint64 m_configurationRevision = 0;
     bool m_stopping = false;
+    bool m_yzxCalibrationConfigured = false;
     bool m_running = true;
     bool m_imuMountingOrderReady = false;
 };
@@ -103,6 +148,7 @@ public:
     void setImuReference(const core::FrameSnapshotPtr &snapshot);
     // Switch inputs and clear the previous result without reapplying calibration.
     quint64 selectReconstructionMethod(ReconstructionMethod method);
+    quint64 setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm, const Strain &reference);
     void setRunning(bool enabled);
     void setModel(const core::ModelData &model);
     void clearModel();

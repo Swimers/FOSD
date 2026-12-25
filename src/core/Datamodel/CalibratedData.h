@@ -6,8 +6,9 @@ namespace core {
 struct CalibratedData {
     FrameSnapshotPtr sourceFrame;
     quint64 configurationRevision = 0;
-    QVector<double> calibratedStrains; // Before channel selection/gain.
-    QVector<double> selectedStrains;   // Actual IFE input, after selection/gain.
+    QVector<double> calibratedWavelengths; // Raw-order wavelengths after per-sensor correction.
+    QVector<double> calibratedStrains; // Raw-order strain after the wavelength equation.
+    QVector<double> selectedStrains;   // Actual IFE input after channel reordering.
     QVector<int> sourceIndices;        // Selected index -> original record index.
 };
 

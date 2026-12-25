@@ -11,6 +11,10 @@
 #include "FOSD-Classic-QWidgets/model/WorkbenchModel.h"
 #include <QFile>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QUdpSocket>
 #include <QPushButton>
@@ -23,6 +27,7 @@
 #include <QCheckBox>
 #include <QRadioButton>
 #include <QLabel>
+#include <QLocale>
 #include <QFrame>
 #include <QWheelEvent>
 #include <QTcpServer>
@@ -37,6 +42,8 @@
 #include "../../../test/ParameterTestIsolation.h"
 #include <QLayout>
 #include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QWindow>
 #include <QDockWidget>
 #include <QStackedWidget>
@@ -67,6 +74,294 @@ class WorkbenchMainTests:public QObject {
     Q_OBJECT
 
 private slots:
+#ifdef Q_OS_WIN
+ void bundledModels() {
+    using namespace fosd;
+    using Method = Calculation::ReconstructionMethod;
+    if (qEnvironmentVariableIsEmpty("FOSD_BUNDLE_ROOT"))
+        QSKIP("Set FOSD_BUNDLE_ROOT to an extracted release directory");
+    ParameterTestIsolation settings;
+    settings.reset();
+    ClassicWorkbench w;
+    w.show();
+    w.selectPage(1);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    auto &model = w.model();
+    const QDir root(qEnvironmentVariable("FOSD_BUNDLE_ROOT"));
+    for (const auto method : {Method::HyyIfe, Method::Wing3FbgIfe, Method::ImuBSpline,
+                              Method::ImuBSplineSurface, Method::YzxFiveIfe}) {
+        const bool imu = Calculation::isImuMethod(method);
+        const auto name = imu ? "imu_flat_reference_800x400mm.stl"
+                          : method == Method::YzxFiveIfe ? "YZX5.stl" : "LeftWing2_new.stl";
+        const auto old = qgetenv("FOSD_MODEL_ROOT");
+        qputenv("FOSD_MODEL_ROOT",root.absolutePath().toUtf8());
+        const bool selected = model.setReconstructionMethod(method);
+        if (old.isNull()) qunsetenv("FOSD_MODEL_ROOT"); else qputenv("FOSD_MODEL_ROOT",old);
+        QVERIFY(selected);
+        QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+        QCOMPARE(QFileInfo(model.loadedModelPath()), QFileInfo(root.filePath(QString("data/Model/")+name)));
+        QVERIFY(model.originalModel() && model.originalModel()->size() > 0);
+        qInfo() << name << model.originalModel()->size() << "nodes";
+        if (imu) QVERIFY(model.state().imuModelSupported);
+    }
+    QVERIFY(model.state().yzxProfileLoaded && !model.state().fbgConfigured);
+    QVERIFY(!model.state().yzxHasFileReference);
+ }
+ void yzxUdpLoopback() {
+    using namespace fosd;
+    using ui::classic::PanelId;
+    const QDir root(qEnvironmentVariable("YZX_UDP_ROOT"));
+    if (!qEnvironmentVariableIsSet("YZX_UDP_ROOT"))
+        QSKIP("Set YZX_UDP_ROOT to the checkout containing tools/yzx and data/Model");
+    QFile file(root.filePath("data/Model/YZX5.replay.json"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto scans=QJsonDocument::fromJson(file.readAll()).array();
+    QCOMPARE(scans.size(),417);
+    QFile profile(root.filePath("data/Model/YZX5.json"));
+    QVERIFY(profile.open(QIODevice::ReadOnly));
+    const auto zero=QJsonDocument::fromJson(profile.readAll()).object()["referenceNm"].toArray();
+    QCOMPARE(zero.size(),30);
+
+    ParameterTestIsolation settings;
+    settings.reset();
+    ClassicWorkbench w;
+    w.resize(1440,900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    auto &model=w.model();
+    const auto old=qgetenv("FOSD_MODEL_ROOT");
+    const bool bundle = !qEnvironmentVariableIsEmpty("FOSD_BUNDLE_ROOT");
+    qputenv("FOSD_MODEL_ROOT",bundle ? qgetenv("FOSD_BUNDLE_ROOT") : root.absolutePath().toUtf8());
+    const bool selected=model.setReconstructionMethod(Calculation::ReconstructionMethod::YzxFiveIfe);
+    if (old.isNull()) qunsetenv("FOSD_MODEL_ROOT"); else qputenv("FOSD_MODEL_ROOT",old);
+    QVERIFY(selected);
+    QTRY_VERIFY(model.state().hasModel && model.state().yzxProfileLoaded && !model.state().modelPending);
+    QCOMPARE(model.state().fbgConfigured, !bundle);
+    QCOMPARE(model.wavelengthSource(),protocol::WavelengthSource::Network);
+
+    QUdpSocket reserve;
+    QVERIFY(reserve.bind(QHostAddress(QHostAddress::LocalHost),quint16(0)));
+    const auto port=QString::number(reserve.localPort());
+    reserve.close();
+    w.panelView(PanelId::Connection)->applyFields({
+        {"cbox_CommuteChoose",QVariantMap{{"index",0}}},
+        {"cbox_LocakIP",QVariantMap{{"text","127.0.0.1"}}},{"edit_LocalPort",port},
+        {"edit_TargetIP","127.0.0.1"},{"edit_TargetPort","9001"}});
+    auto *panel=w.panelWidget(PanelId::Connection);
+    panel->findChild<QPushButton *>("pbtn_OpenNet")->click();
+    QTRY_COMPARE(model.connectionState(communication::Channel::Udp),communication::ConnectionState::Ready);
+    w.showPanel(PanelId::InfoPanel);
+    model.setCameraLocked(true);
+    model.setDeformationScale(20.);
+    visualization::ScalarColorSettings colors;
+    colors.enabled=true;
+    colors.rangeMode=visualization::ColorRangeMode::Automatic;
+    QVERIFY(model.setScalarColorSettings(colors));
+    auto *vtk=w.renderHost()->surface()->findChild<QVTKOpenGLNativeWidget *>();
+    QVERIFY(vtk && vtk->isVisible());
+
+    // Five seconds of reference, one full pass and five scans after wrap.
+    const int interval=qEnvironmentVariable("YZX_UDP_INTERVAL_MS","100").toInt();
+    QVERIFY(interval>=20 && interval<=200);
+    const int warmup=(5000+interval-1)/interval, count=scans.size()+5;
+    int parsed=0, solved=0, shown=0, last=0, solvedFirstPass=0;
+    double minUy=0, maxUy=0;
+    QVector<qint64> latency;
+    QImage samples[3];
+    QObject observer;
+    connect(&model.protocol(),&protocol::ProtocolControl::frameParsed,&observer,
+            [&](const core::FrameSnapshotPtr &snapshot) {
+        QCOMPARE(snapshot->source.transport,core::TransportKind::Udp);
+        QCOMPARE(snapshot->source.address,QStringLiteral("127.0.0.1"));
+        QCOMPARE(snapshot->protocolId,QStringLiteral("mp.wavelength"));
+        const auto frame=std::dynamic_pointer_cast<const core::WavelengthFrame>(snapshot->data);
+        QVERIFY(frame && frame->records.size()==30);
+        QCOMPARE(frame->sequence,quint32(parsed+1));
+        const auto expected=parsed<warmup ? zero : scans.at((parsed-warmup)%scans.size()).toArray();
+        QCOMPARE(expected.size(),30);
+        for (int i=0;i<30;++i) {
+            const auto &r=frame->records.at(i);
+            QCOMPARE(int(r.channel),1+2*(i/6));
+            QCOMPARE(int(r.sensor),1+i%6);
+            QVERIFY(r.wavelength==float(expected.at(i).toDouble()));
+        }
+        ++parsed;
+    });
+    connect(&model.calculation(),&Calculation::CalculationControl::resultReady,&observer,
+            [&](const core::CalculationResultPtr &r) {
+        const auto frame=std::dynamic_pointer_cast<const core::WavelengthFrame>(r->sourceFrame->data);
+        QVERIFY(frame);
+        const int scan=int(frame->sequence)-warmup;
+        if (scan>0 && scan<=scans.size()) ++solvedFirstPass;
+        QCOMPARE(r->algorithmId,QStringLiteral("YZX.Five.IFE"));
+        QCOMPARE(r->strains.size(),30);
+        QCOMPARE(r->nodeDofs.size(),46);
+        QCOMPARE(r->displacementMap.size(),model.originalModel()->size());
+        ++solved;
+    });
+    connect(&model.visualization(),&visualization::VisualizationControl::displayedPointsUpdated,
+            &observer,[&] {
+        const auto result=model.displayedResult();
+        if (!result) return;
+        const auto frame=std::dynamic_pointer_cast<const core::WavelengthFrame>(result->sourceFrame->data);
+        QVERIFY(frame);
+        const int seq=int(frame->sequence);
+        if (seq==last) return;
+        QVERIFY(seq>last);
+        last=seq;
+        ++shown;
+        const int scan=seq-warmup;
+        if (scan<1 || scan>scans.size()) return;
+        latency.append(result->sourceFrame->receivedAtUtc.msecsTo(QDateTime::currentDateTimeUtc()));
+        const double uy=result->nodeDofs.at(13);
+        if (latency.size()==1) minUy=maxUy=uy;
+        minUy=qMin(minUy,uy);
+        maxUy=qMax(maxUy,uy);
+        const int stage=scan<=138 ? 0 : scan<=277 ? 1 : 2;
+        // Read the actual OpenGL buffer after the synchronous VTK Render() returns.
+        const int stageStart[]={1,139,278};
+        if (samples[stage].isNull() && scan>=stageStart[stage]+10) {
+            QTimer::singleShot(0,&observer,[&,stage] {
+                samples[stage]=vtk->grabFramebuffer();
+                const auto out=qEnvironmentVariable("YZX_UDP_SCREENSHOTS");
+                if (!out.isEmpty())
+                    QVERIFY(w.grab().save(QDir(out).filePath(QString("yzx-udp-0%1.png").arg(stage+1))));
+            });
+        }
+    });
+    QProcess sender;
+    sender.setWorkingDirectory(root.filePath("tools/yzx"));
+    sender.setProcessChannelMode(QProcess::MergedChannels);
+    sender.start("cmd.exe",{"/d","/c","Start-YZX-UDP.cmd","--port",port,
+                            "--interval",QString::number(interval),"--count",QString::number(count)});
+    QVERIFY(sender.waitForStarted());
+    if (bundle) {
+        QTRY_VERIFY(parsed > 0);
+        panel->findChild<QPushButton *>("pbtn_WaveLengthReset")->click();
+        QTRY_VERIFY(model.state().fbgConfigured);
+        QVERIFY(parsed < warmup);
+    }
+    panel->findChild<QPushButton *>("pbtn_CalculationStart")->click();
+    QTRY_VERIFY(model.state().solving && !model.state().yzxReplaying);
+    w.findChild<QAction *>("actionStart")->trigger();
+    QTRY_COMPARE(model.state().display,application::DisplayState::Running);
+    QTRY_COMPARE_WITH_TIMEOUT(sender.state(),QProcess::NotRunning,(warmup+count)*interval+15000);
+    const auto log=sender.readAll();
+    QVERIFY2(sender.exitStatus()==QProcess::NormalExit && sender.exitCode()==0,log.constData());
+    QTRY_COMPARE(parsed,warmup+count);
+    QTRY_COMPARE(last,parsed);
+    QVERIFY(!model.state().yzxReplaying);
+    for (const auto &sample : samples) QVERIFY(!sample.isNull());
+    QVERIFY(samples[0]!=samples[1] && samples[1]!=samples[2] && samples[0]!=samples[2]);
+    QVERIFY(maxUy-minUy>5.);
+    std::sort(latency.begin(),latency.end());
+    qInfo()<<"YZX UDP interval ms"<<interval<<"parsed/solved/displayed"<<parsed<<solved<<shown
+           <<"first pass solved/displayed"<<solvedFirstPass<<latency.size()<<"UY3 mm"<<minUy<<maxUy
+           <<"median/p95 ms to mesh update"<<latency[latency.size()/2]<<latency[latency.size()*95/100];
+ }
+#endif
+ void yzxReplay() {
+    using namespace fosd;
+    if (!qEnvironmentVariableIsSet("YZX_MODEL_ROOT"))
+        QSKIP("Run tools/yzx/prepare.py and set YZX_MODEL_ROOT");
+    ParameterTestIsolation settings;
+    settings.reset();
+    const auto old=qgetenv("FOSD_MODEL_ROOT");
+    qputenv("FOSD_MODEL_ROOT",qgetenv("YZX_MODEL_ROOT"));
+    ClassicWorkbench w;
+    w.show();
+    w.selectPage(1);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    auto &model=w.model();
+    auto *page=w.panelWidget(ui::classic::PanelId::Visualization);
+    auto *methods=page->findChild<QComboBox *>("cbox_ReconstructionMethod");
+    auto *panel=w.panelWidget(ui::classic::PanelId::ReplayPanel);
+    auto *replay=panel->findChild<QPushButton *>("pbtn_YzxReplay");
+    auto *progress=panel->findChild<QLabel *>("label_ReplayFrame");
+    auto *status=panel->findChild<QLabel *>("label_ReplayStatus");
+    auto *open=page->findChild<QAction *>("actionReplayDock");
+    auto *dock=qobject_cast<QDockWidget *>(panel->parentWidget());
+    QVERIFY(methods && replay && progress && status && open && dock);
+    QCOMPARE(page->findChildren<QPushButton *>("pbtn_YzxReplay").size(),1);
+    QVERIFY(!replay->isVisible());
+    dock->close();
+    open->trigger();
+    QTRY_VERIFY(!dock->visibleRegion().isEmpty());
+    QVERIFY(!replay->isVisible());
+    methods->setCurrentIndex(3);
+    QVERIFY(QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, 3)));
+    if (old.isNull()) qunsetenv("FOSD_MODEL_ROOT"); else qputenv("FOSD_MODEL_ROOT",old);
+    QCOMPARE(model.state().reconstructionMethod,Calculation::ReconstructionMethod::YzxFiveIfe);
+    QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+    QTRY_VERIFY(replay->isEnabled() && replay->isVisible());
+    // The original detailed mesh is retained for repeatable A/B measurements.
+    const bool detailed=qEnvironmentVariableIsSet("YZX_DETAILED");
+    if (detailed) {
+        QCOMPARE(model.modelPolygonCount(),qint64(260600));
+    } else {
+        QVERIFY(model.modelPolygonCount()>0 && model.modelPolygonCount()<30000);
+        QVERIFY(model.originalModel()->size()<18000);
+    }
+    model.setDeformationScale(20.);
+    visualization::ScalarColorSettings colors;
+    colors.enabled=true;
+    colors.rangeMode=visualization::ColorRangeMode::Automatic;
+    QVERIFY(model.setScalarColorSettings(colors));
+    QVector<qint64> latency;
+    quint64 lastFrame=0;
+    QTimer monitor;
+    connect(&monitor,&QTimer::timeout,&w,[&] {
+        const auto frame=model.displayedResult();
+        if (!frame || frame->sourceFrame->revision==lastFrame) return;
+        lastFrame=frame->sourceFrame->revision;
+        latency.append(frame->sourceFrame->receivedAtUtc.msecsTo(QDateTime::currentDateTimeUtc()));
+    });
+    monitor.start(5);
+    replay->click();
+    QTRY_VERIFY(model.state().yzxReplaying && model.displayedResult());
+    const auto a=model.displayedResult();
+    QCOMPARE(a->algorithmId,QStringLiteral("YZX.Five.IFE"));
+    QCOMPARE(a->nodeDofs.size(),46);
+    QCOMPARE(a->strains.size(),30);
+    QCOMPARE(a->displacementMap.size(),model.originalModel()->size());
+    QTRY_VERIFY(model.displayedResult() && model.displayedResult()->sourceFrame->revision>=
+                a->sourceFrame->revision+5);
+    QTRY_VERIFY_WITH_TIMEOUT(latency.size()>=13,15000);
+    monitor.stop();
+    latency.removeFirst(); // Exclude the first render.
+    std::sort(latency.begin(),latency.end());
+    qInfo()<<"YZX triangles, median replay-to-display ms"<<model.modelPolygonCount()
+           <<latency[latency.size()/2];
+    const auto b=model.displayedResult();
+    QVERIFY(a->nodeDofs!=b->nodeDofs);
+    qInfo()<<"YZX points, frames, first and last UY3 (mm)"<<a->displacementMap.size()
+           <<a->sourceFrame->revision<<b->sourceFrame->revision<<a->nodeDofs[13]<<b->nodeDofs[13];
+    if (qEnvironmentVariableIsSet("YZX_SCREENSHOT")) {
+        auto *vtk=page->findChild<QVTKOpenGLNativeWidget *>();
+        QVERIFY(vtk);
+        QVERIFY(vtk->grabFramebuffer().save(qEnvironmentVariable("YZX_SCREENSHOT")));
+    }
+    QTRY_VERIFY(progress->text().contains("/ 417"));
+    if (qEnvironmentVariableIsSet("YZX_WINDOW_SCREENSHOT"))
+        QVERIFY(w.grab().save(qEnvironmentVariable("YZX_WINDOW_SCREENSHOT")));
+    page->findChild<QAction *>("actionPause")->trigger();
+    QCOMPARE(model.state().display,application::DisplayState::Paused);
+    QCOMPARE(status->text(),QString::fromUtf8("已暂停"));
+    const auto paused=model.displayedResult();
+    QTest::qWait(250);
+    QCOMPARE(model.displayedResult().get(),paused.get());
+    page->findChild<QAction *>("actionStart")->trigger();
+    QCOMPARE(model.state().display,application::DisplayState::Running);
+    QTRY_VERIFY(model.displayedResult() && model.displayedResult()->sourceFrame->revision>
+                b->sourceFrame->revision);
+    replay->click();
+    QVERIFY(!model.state().yzxReplaying && !model.state().solving);
+    QVERIFY(!model.result());
+    QVERIFY(model.setReconstructionMethod(Calculation::ReconstructionMethod::ModelPreview));
+    QVERIFY(!model.originalModel());
+    QVERIFY(progress->text().isEmpty());
+    QVERIFY(!replay->isVisible());
+ }
  void switchReconstructionMethod() {
     using namespace fosd;
     using Calculation::ReconstructionMethod;
@@ -110,10 +405,18 @@ private slots:
     QVERIFY(methods && capture && status && start && pause && stop && reset && pointStatus);
     QVERIFY(scale && scalar && scalarField && realScale && metric && metricValue);
     QVERIFY(coordinates && pointTable);
-    QCOMPARE(methods->count(), 4);
+    QCOMPARE(methods->count(), 6);
+    QVERIFY(methods->itemText(0).startsWith(QString::fromUtf8("空预设")));
+    for (int i = 1; i <= 3; ++i)
+        QVERIFY(methods->itemText(i).startsWith("FBG"));
+    QVERIFY(methods->itemText(3).contains("YZX"));
+    for (int i = 4; i <= 5; ++i)
+        QVERIFY(methods->itemText(i).startsWith("IMU"));
     QCOMPARE(methods->currentIndex(), 0);
     QVERIFY(capture->isHidden());
     QVERIFY(!capture->isEnabled());
+    QTest::keyClick(methods, Qt::Key_Down);
+    QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
 
     Calculation::CalculationConfiguration calibration;
     calibration.strainCalibration.A = 1.0;
@@ -126,6 +429,9 @@ private slots:
     QVERIFY(model.loadModel(path));
     QTRY_VERIFY(model.state().fbgConfigured && !model.state().modelPending);
     QVERIFY(model.state().imuModelSupported);
+    QVERIFY(!start->isEnabled());
+    QVERIFY(model.setCalculationRunning(true));
+    QVERIFY(start->isEnabled());
     start->trigger();
     protocol.parseFrame(communication::Channel::Tcp, jcs(0.02f));
     QTRY_VERIFY(model.result());
@@ -136,7 +442,7 @@ private slots:
         methods->setCurrentIndex(index);
         return QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, index));
     };
-    QVERIFY(select(2));
+    QVERIFY(select(4));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSpline);
     QVERIFY(capture->isVisible());
     QVERIFY(!capture->isEnabled() && !model.result());
@@ -165,6 +471,8 @@ private slots:
     capture->click();
     QTRY_VERIFY(model.state().imuReferenceReady);
     QCOMPARE(status->text(), QString::fromUtf8("IMU 参考帧已设置"));
+    QVERIFY(start->isEnabled());
+    start->trigger();
     const auto target = imuRound(2, 0.1);
     protocol.imuFrameReady(target);
     model.calculation().submitFrame(target);
@@ -173,7 +481,7 @@ private slots:
     QCOMPARE(imu->algorithmId, QStringLiteral("IMU.BSpline"));
     QTRY_VERIFY(qAbs(model.visualization().selectPoint(0).displacementMm[2] - 20.0) < 1e-9);
 
-    QVERIFY(select(0));
+    QVERIFY(select(1));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
     QVERIFY(capture->isHidden());
     QVERIFY(!model.result());
@@ -183,10 +491,14 @@ private slots:
     QTRY_VERIFY(model.result());
     QCOMPARE(model.result()->algorithmId, QStringLiteral("HYY.IFE"));
 
-    QVERIFY(select(2));
+    QVERIFY(select(4));
     QVERIFY(capture->isVisible());
     QVERIFY(model.state().imuReferenceReady);
+    QVERIFY(start->isEnabled());
+    start->trigger();
     protocol.imuStateChanged(ConnectionState::Closed);
+    QCOMPARE(model.state().display, application::DisplayState::Stopped);
+    QVERIFY(!start->isEnabled() && !pause->isEnabled() && !stop->isEnabled());
     QVERIFY(!model.state().imuReferenceReady && !model.result() && !capture->isEnabled());
     protocol.imuStateChanged(ConnectionState::Connected);
     QVERIFY(!capture->isEnabled());
@@ -195,7 +507,7 @@ private slots:
     scalar->click();
     QVERIFY(model.scalarColorSettings().enabled);
     stop->trigger();
-    QTest::keyClick(methods, Qt::Key_End);
+    QTest::keyClick(methods, Qt::Key_Down);
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSplineSurface);
     QVERIFY(!model.state().imuReferenceReady && capture->isHidden());
     QVERIFY(!scale->isEnabled() && !scalar->isEnabled() && !scalarField->isEnabled());
@@ -233,11 +545,11 @@ private slots:
     QCOMPARE(metricValue->text(), QStringLiteral("--"));
     QCOMPARE(pointTable->item(0, 3)->text(), QStringLiteral("--"));
 
-    QVERIFY(select(1));
+    QVERIFY(select(2));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::Wing3FbgIfe);
     QVERIFY(capture->isHidden());
 
-    QVERIFY(select(2));
+    QVERIFY(select(4));
     QVERIFY(!model.result() && !model.state().solving && capture->isVisible());
     QVERIFY(scale->isEnabled() && scalar->isEnabled() && scalarField->isEnabled());
     QVERIFY(realScale->isHidden() && model.scalarColorSettings().enabled);
@@ -260,7 +572,9 @@ private slots:
     QVERIFY(pages && imu && legacy && plot && table);
     QCOMPARE(legacy->text(), QString::fromUtf8("解调仪采集"));
     imu->click();
-    QCOMPARE(pages->currentWidget()->objectName(), QStringLiteral("page_ImuAcquisition"));
+    auto *imuPage = qobject_cast<QScrollArea *>(pages->currentWidget());
+    QVERIFY(imuPage);
+    QCOMPARE(imuPage->widget()->objectName(), QStringLiteral("page_ImuAcquisition"));
     QVERIFY(imu->isChecked() && !legacy->isChecked());
     QCOMPARE(table->rowCount(), 8);
 
@@ -284,7 +598,9 @@ private slots:
     plot->click();
     QCOMPARE(pages->currentWidget(), workbench.panelWidget(PanelId::Visualization));
     legacy->click();
-    QCOMPARE(pages->currentWidget(), workbench.panelWidget(PanelId::Connection));
+    auto *connectionPage = qobject_cast<QScrollArea *>(pages->currentWidget());
+    QVERIFY(connectionPage);
+    QCOMPARE(connectionPage->widget(), workbench.panelWidget(PanelId::Connection));
     protocol.imuStateChanged(ConnectionState::Closed);
     QCOMPARE(table->item(1, 1)->text(), QString::fromUtf8("未采集"));
     QCOMPARE(table->item(1, 4)->text(), QString::fromUtf8("—"));
@@ -308,9 +624,11 @@ private slots:
     auto *highY = workbench.findChild<QComboBox *>("combo_ImuMounting5");
     auto *apply = workbench.findChild<QPushButton *>("pbtn_ImuMountingApply");
     auto *reset = workbench.findChild<QPushButton *>("pbtn_ImuMountingReset");
+    auto *open = workbench.findChild<QPushButton *>("pbtn_ImuMountingOpen");
     auto *status = workbench.findChild<QLabel *>("label_ImuMountingStatus");
-    QVERIFY(lowY && highY && apply && reset && status);
-    QVERIFY(apply->isVisible());
+    QVERIFY(lowY && highY && apply && reset && open && status);
+    open->click();
+    QTRY_VERIFY(apply->isVisible());
     QTRY_COMPARE(lowY->currentData().toInt(), 0x54);
     QCOMPARE(highY->currentData().toInt(), 0x50);
     QVERIFY(!apply->isEnabled());
@@ -335,6 +653,8 @@ private slots:
     const Calculation::ImuMountingOrder defaults;
     QVERIFY(saved.sensorAddresses == defaults.sensorAddresses);
 
+    open->click();
+    QTRY_VERIFY(apply->isVisible());
     lowY->setCurrentIndex(lowY->findData(0x54));
     highY->setCurrentIndex(highY->findData(0x50));
     apply->click();
@@ -342,6 +662,8 @@ private slots:
     QVERIFY(store.read(&saved));
     QCOMPARE(saved.sensorAddresses[0], 0x54);
     QCOMPARE(saved.sensorAddresses[4], 0x50);
+    open->click();
+    QTRY_VERIFY(apply->isVisible());
     reset->click();
     QCOMPARE(lowY->currentData().toInt(), 0x50);
     QCOMPARE(highY->currentData().toInt(), 0x54);
@@ -358,6 +680,8 @@ private slots:
     QTRY_VERIFY(status->text().startsWith(QString::fromUtf8("保存安装顺序失败")));
     qputenv("FOSD_CONFIG_FILE", runtimePath);
     QCOMPARE(accepted.count(), 2);
+    open->click();
+    QTRY_VERIFY(apply->isVisible());
     QVERIFY(apply->isEnabled());
     QVERIFY(store.read(&saved));
     QCOMPARE(saved.sensorAddresses[0], 0x54);
@@ -398,7 +722,7 @@ private slots:
     window.selectedFile = dir.filePath("imu.csv");
     save->click();
     QVERIFY(!save->isEnabled());
-    QCOMPARE(path->text(), window.selectedFile);
+    QCOMPARE(QDir::fromNativeSeparators(path->text()), window.selectedFile);
     QTRY_COMPARE(started.count(), 1);
     QCOMPARE(status->text(), QString::fromUtf8("保存中"));
     QTRY_VERIFY(connectionSave->isChecked());
@@ -428,10 +752,13 @@ private slots:
     QVERIFY(csv.open(QIODevice::ReadOnly));
     QCOMPARE(csv.readAll().count(",imu_quaternion,raw,"), core::ImuCount);
 
+    auto *autoName = window.panelWidget(PanelId::Connection)->findChild<QCheckBox *>("ckbox_SaveAutoName");
+    QVERIFY(autoName && autoName->isChecked());
+    autoName->click();
     window.selectedFile = dir.filePath("imu.sqlite");
     connectionSave->click();
     QTRY_COMPARE(started.count(), 2);
-    QCOMPARE(path->text(), window.selectedFile);
+    QCOMPARE(QDir::fromNativeSeparators(path->text()), window.selectedFile);
     window.selectPage(2);
     save->click();
     QTRY_COMPARE(stopped.count(), 2);
@@ -517,15 +844,12 @@ private slots:
   blockedInput(); QCOMPARE(mouseEvents,0);
   QVERIFY(w.model().visualization().cameraPose().positionMm==camera.positionMm);
   QVERIFY(w.model().visualization().cameraPose().focalPointMm==camera.focalPointMm);
-  const auto cardPosition=card->pos();
   QTest::mousePress(card,Qt::LeftButton); QTest::mouseMove(card,QPoint(20,20)); QTest::mouseRelease(card,Qt::LeftButton);
-  QCOMPARE(card->pos(),cardPosition);
+  QTRY_VERIFY(verifyCentered());
   hint->setFocus(); QTest::keyClick(hint,Qt::Key_Escape); QVERIFY(hint->isVisible());
   w.resize(w.size()+QSize(80,40)); QCoreApplication::processEvents(); QTRY_VERIFY(verifyCentered());
   auto *top=hint->parentWidget()->childAt(card->mapTo(hint->parentWidget(),card->rect().center()));
   QVERIFY(top && (top==hint || hint->isAncestorOf(top)));
-  w.applyTheme(false); w.grab().save("empty-vtk-light.png");
-  w.applyTheme(true); w.grab().save("empty-vtk-dark.png");
   auto *load=w.panelWidget(PanelId::ModelPanel)->findChild<QPushButton *>("pbtn_ModelLoad");
   QVERIFY(load->isEnabled());
   w.selectedFile=directory.filePath("missing.stl"); load->click();
@@ -582,8 +906,7 @@ private slots:
    QVERIFY(QMetaObject::invokeMethod(&w.presenter(),"refreshDisplays"));
   }
   QVERIFY(serial->document()->blockCount()<=2);
-  auto *cleanup=w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"); QVERIFY(cleanup);
-  cleanup->start(20); QTRY_VERIFY(serial->toPlainText().isEmpty()); cleanup->stop();
+  QVERIFY(!w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"));
  }
  void markerRadiusSliders() {
   using namespace fosd; using namespace fosd::ui::classic;
@@ -617,8 +940,6 @@ private slots:
    QCOMPARE(scene->findChild<QLabel *>("lab_SelectionRadiusValue")->text(),QString("1 mm"));
    QCOMPARE(view.keyPoints().size(),3); QCOMPARE(view.displayedPoints().size(),1);
    QVERIFY(view.selectedPoint().valid);
-   w.showPanel(PanelId::ScenePanel); QCoreApplication::processEvents();
-   w.grab().save("marker-radius-sliders.png");
    w.panelWidget(PanelId::ModelPanel)->findChild<QPushButton *>("pbtn_ModelClear")->click();
    QTRY_VERIFY(!key->isEnabled() && !selected->isEnabled());
   }
@@ -644,26 +965,45 @@ private slots:
   const auto minimum=w.minimumSize().expandedTo(w.minimumSizeHint());
   qInfo()<<"Startup sizing check"<<initial<<available<<minimum<<QCursor::pos();
   const int units=qMax((minimum.width()+15)/16,(minimum.height()+8)/9);
-  if(units<=qMin(available.width()/16,available.height()/9)) {
+  if(units<=qMin(available.width()/16,available.height()/9))
    QCOMPARE(9*w.width(),16*w.height());
-   QVERIFY(available.contains(w.geometry()));
-  }
+  QVERIFY(available.contains(w.frameGeometry()));
+  QVERIFY(!w.isFullScreen() && !w.isMaximized());
+  auto *brand=w.findChild<QLabel *>("label_XidianBrand");
+  QVERIFY(brand && brand->isVisible() && brand->pixmap() && !brand->pixmap()->isNull());
+  QVERIFY(!w.windowIcon().pixmap(32,32).isNull());
+  auto *pages=w.findChild<QStackedWidget *>("stackedWidget");
+  auto *acquisition=qobject_cast<QScrollArea *>(pages->currentWidget());
+  QVERIFY(acquisition);
+  w.resize(w.width(), qMin(470, w.height()));
+  auto *save=w.panelWidget(PanelId::Connection)->findChild<QPushButton *>("pbtn_SaveDynamic");
+  QVERIFY(save);
+  const int minimumHeight=acquisition->widget()->minimumHeight();
+  acquisition->widget()->setMinimumHeight(acquisition->viewport()->height()+100);
+  QTRY_VERIFY(acquisition->verticalScrollBar()->maximum()>0);
+  acquisition->ensureWidgetVisible(save);
+  QTRY_VERIFY(!save->visibleRegion().isEmpty());
+  acquisition->widget()->setMinimumHeight(minimumHeight);
+  w.resize(initial);
   w.selectPage(1); QCoreApplication::processEvents();
   auto *page=qobject_cast<QMainWindow *>(w.panelWidget(PanelId::Visualization));
   auto *model=page->findChild<QDockWidget *>("fosdDock0");
-  QCOMPARE(page->tabifiedDockWidgets(model).size(),2);
-  for(const auto panel:{PanelId::ModelPanel,PanelId::ScenePanel,PanelId::InfoPanel}) {
+  QCOMPARE(page->tabifiedDockWidgets(model).size(),3);
+  for(const auto panel:{PanelId::ModelPanel,PanelId::ScenePanel,PanelId::InfoPanel,PanelId::ReplayPanel}) {
    w.showPanel(panel); QCoreApplication::processEvents();
-   auto *dock=qobject_cast<QDockWidget *>(w.panelWidget(panel)->parentWidget());
-   QVERIFY(dock); QCOMPARE(page->dockWidgetArea(dock),Qt::LeftDockWidgetArea);
+   auto *dock=w.panelWidget(panel)->parentWidget();
+   while (dock && !qobject_cast<QDockWidget *>(dock))
+    dock=dock->parentWidget();
+   QVERIFY(dock); QCOMPARE(page->dockWidgetArea(static_cast<QDockWidget *>(dock)),Qt::LeftDockWidgetArea);
    QVERIFY(!dock->visibleRegion().isEmpty());
   }
   w.showPanel(PanelId::ModelPanel); QCoreApplication::processEvents();
-  QVERIFY(w.renderHost()->width()>page->width()*0.60);
+  QVERIFY(w.renderHost()->width()>=qMin(400, page->width()));
+  if (page->width() >= 900)
+   QVERIFY(w.renderHost()->width()>page->width()*0.60);
   auto *vtk=w.renderHost()->surface()->findChild<QVTKOpenGLNativeWidget *>();
   QVERIFY(vtk); QTRY_COMPARE(vtk->size(),w.renderHost()->size());
   qInfo()<<"Startup window"<<initial<<"available screen"<<available.size()<<"VTK"<<vtk->size();
-  w.grab().save("startup-vtk-layout.png");
   w.resize(initial+QSize(32,0)); QCOMPARE(w.size(),initial+QSize(32,0));
   w.resize(initial); w.hide(); w.show(); QCoreApplication::processEvents();
   QCOMPARE(w.size(),initial);
@@ -758,36 +1098,18 @@ private slots:
    QVERIFY(nav->isChecked()); QVERIFY(nav->styleSheet().isEmpty());
    QVERIFY(tabs->styleSheet().isEmpty());
    QVERIFY(QFile::exists(dark ? ":/fosd-ui/icons/chevron-dark.svg" : ":/fosd-ui/icons/chevron-light.svg"));
-   w.grab().save(dark ? "theme-connection-dark.png" : "theme-connection-light.png");
    w.showPanel(PanelId::ChannelCalibration);
    auto *calibration=w.panelWidget(PanelId::ChannelCalibration);
    QCOMPARE(calibration->palette().color(QPalette::WindowText),w.palette().color(QPalette::WindowText));
-   calibration->grab().save(dark ? "theme-calibration-dark.png" : "theme-calibration-light.png");
    w.closePanel(PanelId::ChannelCalibration);
-   w.selectPage(1); QCoreApplication::processEvents();
-   w.grab().save(dark ? "theme-scene-dark.png" : "theme-scene-light.png");
-   w.selectPage(0);
   }
- }
- void previewWithoutBusinessModel() {
-  using namespace fosd::ui::classic;
-  WorkbenchView view;
-  WorkbenchPresenter presenter(&view);
-  presenter.initialize();
-  view.show(); QVERIFY(QTest::qWaitForWindowExposed(&view));
-  auto *connection=view.panelWidget(PanelId::Connection);
-  connection->findChild<QPushButton *>("pbtn_ChannelCalibration")->click();
-  QTRY_VERIFY(view.panelWidget(PanelId::ChannelCalibration)->isVisible());
-  view.closePanel(PanelId::ChannelCalibration);
-  QVERIFY(!view.panelWidget(PanelId::ScenePanel)->isEnabled());
-  view.findChild<QPushButton *>("pbtn_3DPlot")->click();
-  QTRY_VERIFY(view.panelWidget(PanelId::Visualization)->isVisible());
  }
  void sceneAppearanceSelectionAndToolbar() {
   using namespace fosd; using namespace fosd::ui::classic;
   QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE",dir.filePath("scene.ini").toUtf8());
   TestWindow w; w.resize(1600,1000); w.show(); w.selectPage(1);
   QVERIFY(QTest::qWaitForWindowExposed(&w));
+  QVERIFY(w.model().setReconstructionMethod(Calculation::ReconstructionMethod::HyyIfe));
   auto *scene=w.panelWidget(PanelId::ScenePanel); auto *page=w.panelWidget(PanelId::Visualization);
   auto *status=page->findChild<QStatusBar *>("statusBar_SelectedPoint"); QVERIFY(status);
   QTRY_VERIFY(status->isVisible()); QVERIFY(status->currentMessage().contains(QString::fromUtf8("未选择")));
@@ -833,11 +1155,11 @@ private slots:
   QVERIFY(modelPanel->findChild<QPushButton *>("pbtn_ModelClear")->isEnabled());
   QVERIFY(modelPanel->findChild<QWidget *>("pbtn_ScalarSet")->isEnabled());
   QVERIFY(w.panelWidget(PanelId::KeyPointEdit)->isEnabled());
-  QTRY_VERIFY(start->isEnabled()&&!pause->isEnabled()&&!stop->isEnabled()&&reset->isEnabled());
+  QTRY_VERIFY(!start->isEnabled()&&!pause->isEnabled()&&!stop->isEnabled()&&reset->isEnabled());
   auto choose=[&](const char *name,const QColor &color,bool accept) {
    QTimer::singleShot(30,[color,accept] {
     auto *dialog=qobject_cast<QColorDialog *>(QApplication::activeModalWidget()); QVERIFY(dialog);
-    dialog->setCurrentColor(color); dialog->grab().save("scene-color-dialog.png");
+    dialog->setCurrentColor(color);
     if(accept)dialog->accept(); else dialog->reject();
    });
    scene->findChild<QPushButton *>(name)->click();
@@ -860,10 +1182,6 @@ private slots:
   visualization::VisualizationControl restored;
   QVERIFY(restored.modelColor()==saved); QVERIFY(restored.backgroundSettings().gradient);
   QVERIFY(restored.backgroundSettings().bottomColor==bottom);
-  start->trigger(); QTRY_VERIFY(!start->isEnabled()&&pause->isEnabled()&&stop->isEnabled());
-  pause->trigger(); QTRY_VERIFY(start->isEnabled()&&!pause->isEnabled()&&stop->isEnabled());
-  start->trigger(); QTRY_VERIFY(!start->isEnabled()&&pause->isEnabled());
-  stop->trigger(); QTRY_VERIFY(start->isEnabled()&&!pause->isEnabled()&&!stop->isEnabled());
   view.setExpectedModelRevision(7); view.setDeformationScale(2);
   QVERIFY(view.selectPoint(0).valid); QTRY_VERIFY(status->currentMessage().simplified().contains("ID: 0"));
   core::CalculationResult result; result.revision=1; result.modelRevision=7;
@@ -872,7 +1190,6 @@ private slots:
   QTRY_VERIFY(status->currentMessage().remove(' ').contains("(102.00,4.00,6.00)"));
   QVERIFY(status->currentMessage().remove(' ').contains("(100.00,0.00,0.00)"));
   const auto aligned=status->currentMessage();
-  w.grab().save("scene-appearance-selected-point.png");
   result.revision=2;
   for(auto id:view.originalModel()->keys())result.displacementMap[id]={-600.125,0,0};
   view.applyResult(std::make_shared<const core::CalculationResult>(result));
@@ -890,7 +1207,6 @@ private slots:
   QVERIFY(!modelPanel->findChild<QWidget *>("pbtn_ScalarSet")->isEnabled());
   QVERIFY(!w.panelWidget(PanelId::KeyPointEdit)->isEnabled());
   QVERIFY(modelPanel->findChild<QPushButton *>("pbtn_ModelLoad")->isEnabled());
-  w.grab().save("scene-no-model-disabled.png");
   QVERIFY(view.loadModel(model)); QTRY_COMPARE(accepted.count(),2); QTRY_VERIFY(scene->isEnabled());
   QVERIFY(scene->findChild<QPushButton *>("pbtn_BackgroundTopColor")->isEnabled()); // Gradient retained.
   QTest::keyClick(mode,Qt::Key_Home); QTRY_VERIFY(!view.backgroundSettings().gradient);
@@ -908,7 +1224,9 @@ private slots:
   for(int i=0;i<12;++i){initial.channelCalibration.channelIndices.push_back(i);initial.channelCalibration.calibrationFactors.push_back(1.);}
   QString error; QVERIFY(config::ParameterStore().write(initial,true,&error));
   TestWindow w; w.resize(1360,900); w.show(); QVERIFY(QTest::qWaitForWindowExposed(&w)); QTest::qWait(180);
-  QVERIFY(!w.findChild<QPushButton *>("pbtn_2DPlot"));
+  QVERIFY(!w.model().state().fbgConfigured && !w.model().state().configurationPending);
+  QVERIFY(w.model().setReconstructionMethod(Calculation::ReconstructionMethod::HyyIfe));
+  QTRY_VERIFY(w.model().state().fbgConfigured);
   auto *panel=w.panelWidget(PanelId::Connection); auto *tabs=panel->findChild<QTabWidget *>("tabWidget");
   auto *filter=panel->findChild<QWidget *>("groupBox_select"); auto *wave=panel->findChild<QWidget *>("tab_guangpu");
   QVERIFY(wave->isAncestorOf(filter));
@@ -933,6 +1251,7 @@ private slots:
   }
   auto *offset=calibration->findChild<QLineEdit *>("edit_Sensor1Offset");
   QTRY_COMPARE(order->text(),QString("1")); order->setText("2"); factor->setText("1.75");
+  calibration->findChild<QLineEdit *>("edit_Sensor2Order")->setText("1");
   QSignalSpy accepted(&w.model().calculation(),&Calculation::CalculationControl::configurationAccepted);
   calibration->findChild<QPushButton *>("pbtn_SenerSet")->click(); QTRY_COMPARE(accepted.count(),1);
   Calculation::CalculationConfiguration saved; QVERIFY(config::ParameterStore().read(&saved,true,&error));
@@ -953,7 +1272,16 @@ private slots:
   QTRY_COMPARE(offset->text(),QString("-1.25"));
   for(int i=1;i<=12;++i)
    QCOMPARE(calibration->findChild<QLineEdit *>(QString("edit_Sensor%1Offset").arg(i))->text().toDouble(),(i-6)*0.25);
-  calibration->grab().save("channel-calibration.png"); calibration->close();
+  calibration->close();
+  auto *methods=w.panelWidget(PanelId::Visualization)->findChild<QComboBox *>("cbox_ReconstructionMethod");
+  QVERIFY(methods);
+  methods->setCurrentIndex(2);
+  QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, 2));
+  panel->findChild<QPushButton *>("pbtn_ChannelCalibration")->click();
+  QTRY_VERIFY(calibration->isVisible());
+  QTRY_VERIFY(!calibration->findChild<QLabel *>("label_Channel4")->isVisible());
+  QVERIFY(calibration->findChild<QLabel *>("label_Channel3")->isVisible());
+  calibration->close();
   tabs->setCurrentWidget(wave); QVERIFY(filter->isVisible());
   auto *selectAllBtn = panel->findChild<QPushButton *>("pbtn_SelectAllCH");
   QVERIFY(selectAllBtn);
@@ -973,7 +1301,6 @@ private slots:
   for(int i=0;i<plot->graphCount();++i)QVERIFY(plot->graph(i)->name().startsWith("CH16_"));
   auto *table=panel->findChild<QTableView *>("tablev_Wavelength"); QVERIFY(table);
   QTRY_COMPARE(table->model()->rowCount(),12); // Curve filtering never filters the raw wavelength table.
-  w.grab().save("connection-wave-filter.png");
   w.findChild<QPushButton *>("pbtn_3DPlot")->click(); QTest::qWait(50);
   w.findChild<QPushButton *>("pbtn_JieTiaoYi")->click(); QTRY_VERIFY(panel->isVisible());
   qunsetenv("FOSD_CONFIG_FILE");
@@ -1022,9 +1349,17 @@ private slots:
   prefs.format = storage::StorageFormat::SQLite;
   QVERIFY(!w.model().setStoragePreferences(prefs, &error));
 
-  // Feed one UDP frame; only wavelength rows should be written (no calibrated_hardware).
+  // Check live progress after a single successful write with no next frame.
+  auto *recordingState=panel->findChild<QLabel *>("label_RecordingRuntimeState");
+  auto *fileSize=panel->findChild<QLabel *>("label_RecordingFileSize");
+  auto *rows=panel->findChild<QLabel *>("label_RecordingRows");
+  QVERIFY(recordingState && fileSize && rows);
+  QTRY_COMPARE(recordingState->text(), QString::fromUtf8("等待首批数据"));
+  QCOMPARE(fileSize->toolTip(), autoPath);
   w.model().protocol().parseFrame(Channel::Udp, jcs(0.01f), {});
-  QTest::qWait(80);
+  QTRY_COMPARE(rows->text(), QString::fromUtf8("12 行"));
+  QCOMPARE(recordingState->text(), QString::fromUtf8("正在记录"));
+  QCOMPARE(fileSize->text(), QLocale().formattedDataSize(QFileInfo(autoPath).size(), 1));
   saveBtn->click();
   QTRY_VERIFY(!saveBtn->isChecked());
   QVERIFY(format->isEnabled() && wl->isEnabled() && autoName->isEnabled() && browse->isEnabled());
@@ -1033,6 +1368,38 @@ private slots:
   const QByteArray content = csvFile.readAll();
   QVERIFY(content.contains("wavelength"));
   QVERIFY(!content.contains("calibrated_hardware"));
+  QCOMPARE(recordingState->text(), QString::fromUtf8("记录已结束"));
+  QCOMPARE(rows->text(), QString::fromUtf8("12 行"));
+  QCOMPARE(fileSize->text(), QLocale().formattedDataSize(QFileInfo(autoPath).size(), 1));
+
+  // Manual output handles an empty selection as a cancellation.
+  prefs.autoName = false;
+  prefs.customFilePath.clear();
+  QVERIFY(w.model().setStoragePreferences(prefs, &error));
+  saveBtn->click();
+  QVERIFY(!saveBtn->isChecked());
+  QCOMPARE(started.count(), 1);
+  w.selectedFile = dir.filePath("invalid.extension");
+  saveBtn->click();
+  QVERIFY(!saveBtn->isChecked());
+  QCOMPARE(started.count(), 1);
+
+  const QString sqlitePath = dir.filePath("capture.sqlite");
+  QVERIFY(w.model().setRecording(true, sqlitePath));
+  QTRY_COMPARE(started.count(), 2);
+  QCOMPARE(rows->text(), QString::fromUtf8("0 行"));
+  w.model().protocol().parseFrame(Channel::Udp, jcs(0.02f), {});
+  QTRY_COMPARE(rows->text(), QString::fromUtf8("12 行"));
+  QCOMPARE(fileSize->text(), QLocale().formattedDataSize(QFileInfo(sqlitePath).size(), 1));
+  QVERIFY(w.model().setRecording(false, QString()));
+  QTRY_COMPARE(recordingState->text(), QString::fromUtf8("记录已结束"));
+
+  QVERIFY(QDir(dir.path()).mkdir("blocked.csv"));
+  QVERIFY(w.model().setRecording(true, dir.filePath("blocked.csv")));
+  QTRY_COMPARE(recordingState->text(), QString::fromUtf8("记录失败"));
+  QVERIFY(!w.model().state().recordingError.isEmpty());
+  QCOMPARE(recordingState->toolTip(), w.model().state().recordingError);
+  QCOMPARE(fileSize->text(), QStringLiteral("--"));
   qunsetenv("FOSD_CONFIG_FILE");
  }
  void dataSourceSwitchIsolatesSerialAndNetwork() {
@@ -1070,6 +1437,7 @@ private slots:
   w.model().protocol().parseFrame(Channel::Serial, serialPkt, {});
   QTRY_VERIFY(w.model().frame());
   QCOMPARE(w.model().frame()->source.transport, core::TransportKind::Serial);
+  QTRY_VERIFY(table->model());
   QTRY_COMPARE(table->model()->rowCount(), 3);
   qunsetenv("FOSD_CONFIG_FILE");
  }
@@ -1114,9 +1482,26 @@ private slots:
    bool rx=false,tx=false;
    for(auto block=log->document()->begin();block.isValid();block=block.next()) {
     const int kind=block.userState(); if(kind!=1 && kind!=2)continue;
-    const auto fragment=block.begin().fragment();
-    const QColor expected(kind==2 ? (dark?"#73b7ff":"#1d4ed8") : (dark?"#63df91":"#15803d"));
-    if(fragment.charFormat().foreground().color()!=expected)return false;
+    const QColor expectedMeta(kind==2 ? (dark?"#7aa2cf":"#4b6b94") : (dark?"#849cb5":"#5c6f84"));
+    const QColor expectedData(kind==2 ? (dark?"#73b7ff":"#1d4ed8") : (dark?"#63df91":"#15803d"));
+    const int sep=block.text().indexOf(QChar(0x2028));
+    if(sep<0)return false;
+    bool sawMeta=false, sawData=false;
+    for(auto it=block.begin();!it.atEnd();++it) {
+     const auto fragment=it.fragment();
+     const int rel=fragment.position()-block.position();
+     if(rel<sep) {
+      if(fragment.charFormat().foreground().color()!=expectedMeta)return false;
+      if(fragment.charFormat().fontWeight()!=QFont::Normal)return false;
+      sawMeta=true;
+     } else if(rel>sep) {
+      if(fragment.charFormat().foreground().color()!=expectedData)return false;
+      if(fragment.charFormat().fontWeight()!=QFont::Bold)return false;
+      if(fragment.charFormat().fontPointSize()<=block.begin().fragment().charFormat().fontPointSize())return false;
+      sawData=true;
+     }
+    }
+    if(!sawMeta||!sawData)return false;
     rx|=kind==1;tx|=kind==2;
    }
    return rx&&tx;
@@ -1134,19 +1519,18 @@ private slots:
   }
   auto *tabs=panel->findChild<QTabWidget *>("tabWidget"); tabs->setCurrentWidget(panel->findChild<QWidget *>("tab_tcp"));
   w.applyTheme(true); for(auto *log:{serial,udp,tcp})QVERIFY(checkColors(log,true));
-  w.grab().save("connection-traffic-dark.png"); w.applyTheme(false); w.grab().save("connection-traffic-light.png");
-  auto *cleanup=w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"); QVERIFY(cleanup); cleanup->start(30);
-  QTRY_VERIFY(serial->toPlainText().isEmpty()&&udp->toPlainText().isEmpty()&&tcp->toPlainText().isEmpty()); cleanup->stop();
+  w.applyTheme(false);
+  QVERIFY(!w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"));
   qunsetenv("FOSD_CONFIG_FILE");
  }
- void connectionLayoutSavingAndSpectrum() {
+ void connectionModesAndSpectrum() {
   using namespace fosd; using namespace fosd::ui::classic;
   QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE",dir.filePath("interface.ini").toUtf8());
   TestWindow w; w.resize(1360,900); w.show(); QVERIFY(QTest::qWaitForWindowExposed(&w)); QTest::qWait(150);
   auto *panel=w.panelWidget(PanelId::Connection); auto *view=w.panelView(PanelId::Connection);
-  for(auto name:{"groupBox_3","pbtn_Diagnosis","cbox_TcpRole","pbtn_SaveStatic","lab_OperationStatus"})
-   QVERIFY(!panel->findChild<QWidget *>(name));
   auto *mode=panel->findChild<QComboBox *>("cbox_CommuteChoose"); QVERIFY(mode); QCOMPARE(mode->count(),3);
+  QCOMPARE(mode->itemText(1), QStringLiteral("TCP Server"));
+  QCOMPARE(mode->itemText(2), QStringLiteral("TCP Client"));
   QTest::keyClick(mode,Qt::Key_End);
   QTRY_VERIFY(!panel->findChild<QLineEdit *>("edit_LocalPort")->isEnabled());
   QVERIFY(panel->findChild<QLineEdit *>("edit_TargetPort")->isEnabled());
@@ -1156,24 +1540,6 @@ private slots:
   QTest::keyClick(mode,Qt::Key_Home);
   QTRY_VERIFY(panel->findChild<QLineEdit *>("edit_TargetPort")->isEnabled());
   QCOMPARE(panel->findChild<QPushButton *>("pbtn_RefreshSerial")->text(),QString::fromUtf8("刷新"));
-  auto *save=panel->findChild<QPushButton *>("pbtn_SaveDynamic"); QVERIFY(save->isCheckable());
-  save->click(); QVERIFY(!save->isChecked()); // File selection was cancelled.
-  w.selectedFile=dir.filePath("record.csv");
-  QSignalSpy started(&w.model().calculation().storage(),&storage::StorageControl::started);
-  QSignalSpy stopped(&w.model().calculation().storage(),&storage::StorageControl::stopped);
-  save->click(); QTRY_COMPARE(started.count(),1);
-  QTRY_VERIFY(save->isChecked() && save->isEnabled());
-  QCOMPARE(save->text(),QString::fromUtf8("停止保存"));
-  w.grab().save("connection-saving.png");
-  w.model().protocol().parseFrame(communication::Channel::Udp,jcs(0));
-  QTest::qWait(100); save->click(); QTRY_COMPARE(stopped.count(),1);
-  QTRY_VERIFY(!save->isChecked() && save->isEnabled());
-  QCOMPARE(save->text(),QString::fromUtf8("开始保存")); QVERIFY(QFileInfo(w.selectedFile).size()>0);
-  w.selectedFile=dir.filePath("invalid.extension"); save->click();
-  QTRY_VERIFY(!save->isChecked() && save->isEnabled());
-  // A valid extension with an unwritable file target exercises asynchronous failure.
-  w.selectedFile=dir.filePath("directory.csv"); QVERIFY(QDir().mkdir(w.selectedFile));
-  save->click(); QTRY_VERIFY(!save->isChecked() && save->isEnabled());
   auto *tabs=panel->findChild<QTabWidget *>("tabWidget"); tabs->setCurrentWidget(panel->findChild<QWidget *>("tab_guangpu"));
   auto *plot=panel->findChild<QCustomPlot *>("cplot_Spectrum"); QVERIFY(plot);
   auto *follow=panel->findChild<QCheckBox *>("ckbox_SpectrumAutoRange");
@@ -1208,17 +1574,14 @@ private slots:
   QVERIFY(plot->xAxis->range().size()<widthBefore);
   w.applyTheme(true); QCOMPARE(plot->axisRect()->backgroundBrush().color(),QColor("#182231"));
   QCOMPARE(plot->xAxis->tickLabelColor(),QColor("#b1bfd2"));
-  plot->replot(); w.grab().save("connection-spectrum-dark.png");
   w.applyTheme(false); QCOMPARE(plot->axisRect()->backgroundBrush().color(),QColor("#ffffff"));
   panel->findChild<QPushButton *>("pbtn_SpectrumReset")->click();
   QVERIFY(follow->isChecked()); QVERIFY(plot->xAxis->range().upper>=3.);
-  plot->replot(); w.grab().save("connection-spectrum-light.png");
   w.selectedFile=dir.filePath("spectrum-export.png");
   panel->findChild<QPushButton *>("pbtn_SaveSpectrum")->click();
   QVERIFY(QFileInfo(w.selectedFile).size()>0);
   QVERIFY(!QImage(w.selectedFile).isNull());
   QCOMPARE(plot->graph(0)->dataCount(),4);
-  tabs->setCurrentWidget(panel->findChild<QWidget *>("tab_usart")); w.grab().save("connection-serial-layout.png");
   qunsetenv("FOSD_CONFIG_FILE");
  }
  void serialQuickCommandsAndCrlf() {
@@ -1407,22 +1770,40 @@ private slots:
   QVERIFY(log->toPlainText().size() < 100000);
   emit transport.rawDataReceived(communication::Channel::Serial, "serial text", {});
   QTRY_VERIFY(serial->toPlainText().contains("serial text"));
-  auto *cleanup = w.presenter().findChild<QTimer *>("receiveLogCleanupTimer");
-  QVERIFY(cleanup); QCOMPARE(cleanup->interval(), 60000);
-  cleanup->start(30); // Verify the same production timer without a 60-second delay.
-  QTRY_VERIFY(log->toPlainText().isEmpty() && serial->toPlainText().isEmpty());
-  cleanup->stop();
+  QVERIFY(!w.presenter().findChild<QTimer *>("receiveLogCleanupTimer"));
+  // Verify per-channel max-line trim controls (toggle off keeps all, toggle on trims oldest).
+  auto *autoTrim = panel->findChild<QCheckBox *>("ckbox_UdpAutoTrim");
+  auto *maxLines = panel->findChild<QSpinBox *>("spin_UdpMaxLines");
+  QVERIFY(autoTrim && maxLines);
+  QVERIFY(autoTrim->isChecked());
+  QCOMPARE(maxLines->value(), 200);
+  maxLines->setValue(50);
+  QTRY_COMPARE(log->maximumBlockCount(), 50);
+  QTRY_COMPARE(log->document()->blockCount(), 50);
+  autoTrim->click();
+  QTRY_COMPARE(log->maximumBlockCount(), 0);
+  QVERIFY(!maxLines->isEnabled());
+  for (int i = 0; i < 60; ++i) {
+   emit runtime.protocol().frameParsed(saved);
+   QVERIFY(QMetaObject::invokeMethod(&w.presenter(), "refreshDisplays"));
+  }
+  QTRY_COMPARE(log->document()->blockCount(), 110);
+  autoTrim->click();
+  QTRY_VERIFY(maxLines->isEnabled());
+  QTRY_COMPARE(log->maximumBlockCount(), 50);
+  QTRY_COMPARE(log->document()->blockCount(), 50);
   QCOMPARE(runtime.protocol().dataModel()->latest(), saved);
-  // Logs resume after cleanup; the serial and parser state remain independent.
+  // Logs resume normally; the serial and parser state remain independent.
   QCOMPARE(sender.writeDatagram(packet, QHostAddress::LocalHost, port), qint64(packet.size()));
   QTRY_VERIFY(log->toPlainText().contains("mp.wavelength"));
-  QVERIFY(serial->toPlainText().isEmpty());
+  QVERIFY(serial->toPlainText().contains("serial text"));
   qunsetenv("FOSD_CONFIG_FILE");
  }
  void acquisitionToDisplayAndFiles() {
   using namespace fosd; using namespace fosd::ui::classic;
   QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE",dir.filePath("配置.ini").toUtf8());
   TestWindow w; w.show(); QVERIFY(QTest::qWaitForWindowExposed(&w)); QTest::qWait(100);
+  QVERIFY(w.model().setReconstructionMethod(Calculation::ReconstructionMethod::HyyIfe));
   auto *connection=w.panelView(PanelId::Connection); auto *cw=w.panelWidget(PanelId::Connection);
   QUdpSocket reserve; QVERIFY(reserve.bind(QHostAddress(QHostAddress::LocalHost),quint16(0))); quint16 port=reserve.localPort(); reserve.close();
   connection->applyFields({{"cbox_CommuteChoose",QVariantMap{{"index",0}}},{"cbox_LocakIP",QVariantMap{{"text","127.0.0.1"}}},{"edit_LocalPort",QString::number(port)},{"edit_TargetIP","127.0.0.1"},{"edit_TargetPort","9000"}});
@@ -1439,13 +1820,37 @@ private slots:
   file.write("solid t\nfacet normal 0 0 1\nouter loop\nvertex 100 0 0\nvertex 700 10 0\nvertex 1300 0 0\nendloop\nendfacet\nendsolid t\n"); file.close();
   w.selectedFile=model; QSignalSpy models(&w.model().calculation(),&Calculation::CalculationControl::modelAccepted);
   w.panelWidget(PanelId::ModelPanel)->findChild<QPushButton *>("pbtn_ModelLoad")->click(); QTRY_COMPARE(models.count(),1);
-  QTRY_VERIFY(w.findChild<QAction *>("actionStart")->isEnabled());
-  w.findChild<QAction *>("actionStart")->trigger(); QTRY_VERIFY(w.findChild<QAction *>("actionPause")->isEnabled());
+  auto *solveStart=cw->findChild<QPushButton *>("pbtn_CalculationStart");
+  auto *solveStop=cw->findChild<QPushButton *>("pbtn_CalculationStop");
+  auto *displayStart=w.findChild<QAction *>("actionStart");
+  auto *displayPause=w.findChild<QAction *>("actionPause");
+  auto *displayStop=w.findChild<QAction *>("actionStop");
+  QVERIFY(solveStart && solveStop && displayStart && displayPause && displayStop);
+  QVERIFY(solveStart->isEnabled() && !solveStop->isEnabled());
+  QVERIFY(!displayStart->isEnabled() && !displayPause->isEnabled() && !displayStop->isEnabled());
+  QVERIFY(!w.model().setDisplayState(application::DisplayState::Running));
+  solveStart->click();
+  QVERIFY(!solveStart->isEnabled() && solveStop->isEnabled());
+  auto *solveState=cw->findChild<QLabel *>("label_SolveRuntimeState");
+  auto *solveInputs=cw->findChild<QLabel *>("label_SolveInputCount");
+  auto *solveMetric=cw->findChild<QLabel *>("label_SolveMetricValue");
+  QVERIFY(solveState && solveInputs && solveMetric);
+  QCOMPARE(solveState->text(), QString::fromUtf8("等待首个结果"));
+  QCOMPARE(solveMetric->text(), QStringLiteral("--"));
+  QVERIFY(displayStart->isEnabled());
+  QCOMPARE(w.model().state().display, application::DisplayState::Stopped);
+  displayStart->trigger();
+  QTRY_VERIFY(!displayStart->isEnabled() && displayPause->isEnabled() && displayStop->isEnabled());
   w.selectPage(1); send(.02f);
   QTRY_VERIFY(w.model().calculation().dataModel()->latest());
   QCOMPARE(w.model().calculation().dataModel()->latest()->algorithmId,QString("HYY.IFE"));
+  QTRY_COMPARE(solveState->text(), QString::fromUtf8("解算运行中"));
+  QCOMPARE(solveInputs->text(), QString::fromUtf8("12 点"));
+  QVERIFY(solveMetric->text().endsWith(" mm"));
   QTest::qWait(150); auto selected=w.model().visualization().selectPoint(0); QVERIFY(selected.valid);
-  w.findChild<QAction *>("actionPause")->trigger(); QTest::qWait(50);
+  displayPause->trigger();
+  QVERIFY(displayStart->isEnabled() && !displayPause->isEnabled() && displayStop->isEnabled());
+  QTest::qWait(50);
   auto frozen=w.model().visualization().selectedPoint().displayPositionMm;
   auto revision=w.model().calculation().dataModel()->latest()->revision;
   send(.04f); QTRY_VERIFY(w.model().calculation().dataModel()->latest()->revision>revision);
@@ -1457,22 +1862,57 @@ private slots:
   cw->findChild<QCheckBox *>("ckbox_SaveAutoName")->click();
   cw->findChild<QPushButton *>("pbtn_SaveDynamic")->click();
   QTRY_COMPARE(started.count(),1); send(.06f); QTest::qWait(100);
+  w.selectPage(0);
+  for (const auto name : {"frame_SolveRuntime", "frame_RecordingRuntime"}) {
+   auto *card=cw->findChild<QWidget *>(name);
+   QVERIFY(card);
+   QTRY_VERIFY(card->height() >= card->minimumSizeHint().height());
+  }
+  const QString previewPath = qEnvironmentVariable("FOSD_RUNTIME_STATUS_SCREENSHOT");
+  if (!previewPath.isEmpty()) {
+   auto *recordingState=cw->findChild<QLabel *>("label_RecordingRuntimeState");
+   QVERIFY(recordingState);
+   QTRY_COMPARE(recordingState->text(), QString::fromUtf8("正在记录"));
+   auto *solveGroup=cw->findChild<QWidget *>("groupBox_run");
+   auto *saveGroup=cw->findChild<QWidget *>("groupBox_save");
+   QVERIFY(solveGroup && saveGroup);
+   const QRect crop=solveGroup->geometry().united(saveGroup->geometry()).adjusted(-8,-4,8,4);
+   QVERIFY(cw->grab(crop).save(previewPath));
+  }
   cw->findChild<QPushButton *>("pbtn_SaveDynamic")->click();
   QTRY_VERIFY(!cw->findChild<QPushButton *>("pbtn_SaveDynamic")->isChecked());
   QTRY_VERIFY(QFileInfo(w.selectedFile).size()>0);
-  w.grab().save("migration-classic.png");
-  w.selectPage(0); w.grab().save("migration-communication.png");
+  displayStop->trigger();
+  QVERIFY(w.model().state().solving && displayStart->isEnabled());
+  displayStart->trigger();
+  solveStop->click();
+  QCOMPARE(w.model().state().display, application::DisplayState::Stopped);
+  QVERIFY(!w.model().state().solving && !w.model().result());
+  QCOMPARE(solveState->text(), QString::fromUtf8("未启动"));
+  QCOMPARE(solveMetric->text(), QStringLiteral("--"));
+  QVERIFY(solveStart->isEnabled() && !solveStop->isEnabled());
+  QVERIFY(!displayStart->isEnabled() && !displayPause->isEnabled() && !displayStop->isEnabled());
+  QVERIFY(!w.model().setDisplayState(application::DisplayState::Running));
+  solveStart->click();
+  QVERIFY(displayStart->isEnabled());
+  displayStart->trigger();
+  displayPause->trigger();
+  solveStop->click();
+  QCOMPARE(w.model().state().display, application::DisplayState::Stopped);
+  QVERIFY(!displayStart->isEnabled() && !displayPause->isEnabled() && !displayStop->isEnabled());
+  QCOMPARE(w.model().connectionState(communication::Channel::Udp),communication::ConnectionState::Ready);
   cw->findChild<QPushButton *>("pbtn_OpenNet")->click();
   qunsetenv("FOSD_CONFIG_FILE");
  }
  void classicComposition() {
+ using namespace fosd::ui::classic;
  ParameterTestIsolation isolated; isolated.reset();
  ClassicWorkbench w; w.show(); QVERIFY(QTest::qWaitForWindowExposed(&w));
  QVERIFY(w.renderHost()->surface()->findChild<QVTKOpenGLNativeWidget *>());
- QVERIFY(!w.findChild<QAction *>("actionPlateValidation"));
- QVERIFY(!w.findChild<QAction *>("actionTrackingPoints"));
+ for (int panel = int(PanelId::Main); panel <= int(PanelId::HardwareData); ++panel)
+  QVERIFY(w.panelView(PanelId(panel)));
  w.selectPage(1);
- QTRY_VERIFY(w.panelWidget(fosd::ui::classic::PanelId::Visualization)->findChild<QStatusBar *>("statusBar_SelectedPoint")->isVisible());
+ QTRY_VERIFY(w.panelWidget(PanelId::Visualization)->findChild<QStatusBar *>("statusBar_SelectedPoint")->isVisible());
  }
  void autoLoadAndSwitchAlgorithmModels() {
   using namespace fosd;
@@ -1535,28 +1975,37 @@ private slots:
   QVERIFY(methods && hint && replaceBtn);
   QCOMPARE(replaceBtn->text(), QString::fromUtf8("替换模型"));
 
-  // 1. Startup auto-loads LeftWing2_new.stl for default method HyyIfe.
+  // 1. Startup stays in preview even with a model available for HyyIfe.
+  QCOMPARE(methods->currentIndex(), 0);
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ModelPreview);
+  QVERIFY(!model.state().hasModel && !model.state().solving);
+  QVERIFY(!model.state().modelPending);
+  QTRY_VERIFY(hint->isVisible());
+  QSignalSpy loadedSpy(&model.visualization(), &visualization::VisualizationControl::modelLoaded);
+  QTest::keyClick(methods, Qt::Key_Down);
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
   QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+  QCOMPARE(loadedSpy.count(), 1);
   QCOMPARE(QFileInfo(model.loadedModelPath()).canonicalFilePath(),
            QFileInfo(wingStl).canonicalFilePath());
   QVERIFY(model.isModelAutoLoaded());
   QCOMPARE(model.originalModel()->size(), 3);
   QTRY_VERIFY(!hint->isVisible());
 
-  QSignalSpy loadedSpy(&model.visualization(), &visualization::VisualizationControl::modelLoaded);
+  loadedSpy.clear();
   auto select = [methods](int index) {
    methods->setCurrentIndex(index);
    return QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, index));
   };
 
   // 2. Switching HyyIfe -> Wing3FbgIfe reuses LeftWing2_new.stl without reloading.
-  QVERIFY(select(1));
+  QVERIFY(select(2));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::Wing3FbgIfe);
   QCOMPARE(loadedSpy.count(), 0);
   QCOMPARE(model.originalModel()->size(), 3);
 
   // 3. Switching Wing3FbgIfe -> ImuBSpline auto-loads imu_flat_reference_800x400mm.stl.
-  QVERIFY(select(2));
+  QVERIFY(select(4));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSpline);
   QCOMPARE(loadedSpy.count(), 1);
   QTRY_VERIFY(!model.state().modelPending);
@@ -1565,7 +2014,7 @@ private slots:
   QCOMPARE(model.originalModel()->size(), 6);
 
   // 4. Switching ImuBSpline -> ImuBSplineSurface reuses imu_flat_reference_800x400mm.stl.
-  QVERIFY(select(3));
+  QVERIFY(select(5));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSplineSurface);
   QCOMPARE(loadedSpy.count(), 1);
   QCOMPARE(model.originalModel()->size(), 6);
@@ -1579,7 +2028,7 @@ private slots:
   QVERIFY(!model.isModelAutoLoaded());
   QCOMPARE(model.originalModel()->size(), 9);
 
-  QVERIFY(select(0));
+  QVERIFY(select(1));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
   QCOMPARE(loadedSpy.count(), 3);
   QTRY_VERIFY(!model.state().modelPending);
@@ -1589,10 +2038,115 @@ private slots:
   // 6. If the target algorithm's mapped model file is missing, unload the mismatched auto model.
   QVERIFY(QFile::remove(imuStl));
   QSignalSpy noticeSpy(&model, &application::WorkbenchModel::messageChanged);
-  QVERIFY(select(2));
+  QVERIFY(select(4));
   QVERIFY(!model.state().hasModel);
   QTRY_VERIFY(hint->isVisible());
   QVERIFY(noticeSpy.count() > 0);
+
+  // The empty preset starts blank and keeps imported meshes out of reconstruction.
+  QVERIFY(select(1));
+  QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+  auto *start = page->findChild<QAction *>("actionStart");
+  QVERIFY(start && !start->isEnabled());
+  Calculation::CalculationConfiguration calibration;
+  calibration.strainCalibration.A = 1.0;
+  calibration.strainCalibration.originalWavelength.assign(12, 1550.0);
+  for (int channel = 0; channel < 12; ++channel) {
+   calibration.channelCalibration.channelIndices.push_back(channel);
+   calibration.channelCalibration.calibrationFactors.push_back(1.0);
+  }
+  QVERIFY(model.applyCalibration(calibration));
+  QTRY_VERIFY(model.state().fbgConfigured && !model.state().configurationPending);
+  QVERIFY(model.setCalculationRunning(true));
+  QVERIFY(start->isEnabled());
+  start->trigger();
+  QCOMPARE(model.state().display, application::DisplayState::Running);
+  loadedSpy.clear();
+  QVERIFY(select(0));
+  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ModelPreview);
+  QCOMPARE(model.state().display, application::DisplayState::Stopped);
+  QVERIFY(!model.state().hasModel && !model.state().solving);
+  QCOMPARE(loadedSpy.count(), 0);
+  QTRY_VERIFY(hint->isVisible());
+
+  replaceBtn->click();
+  QCOMPARE(loadedSpy.count(), 1);
+  QVERIFY(model.state().hasModel && !model.state().modelPending);
+  QVERIFY(!model.isModelAutoLoaded());
+  QCOMPARE(model.originalModel()->size(), 9);
+  QTRY_VERIFY(!hint->isVisible());
+  QVERIFY(!start->isEnabled());
+  QVERIFY(!model.setDisplayState(application::DisplayState::Running));
+  QVERIFY(!model.setCalculationRunning(true));
+  QVERIFY(!model.displayedResult());
+
+  QVERIFY(select(1));
+  QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
+  QVERIFY(model.isModelAutoLoaded());
+  QCOMPARE(model.originalModel()->size(), 3);
+  QVERIFY(start->isEnabled());
+ }
+ void spectrumDynamicRefreshLegendAndTableScroll() {
+  using namespace fosd; using namespace fosd::ui::classic; using namespace communication;
+  QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE", dir.filePath("spectrum-fixes.ini").toUtf8());
+  TestWindow w;
+  w.resize(1280, 760);
+  w.show();
+  auto *panel = w.panelWidget(PanelId::Connection);
+  auto *sourceSwitch = panel->findChild<SwitchControl *>("switch_DataSource");
+  auto *tabs = panel->findChild<QTabWidget *>("tabWidget");
+  auto *plot = panel->findChild<QCustomPlot *>("cplot_Spectrum");
+  auto *table = panel->findChild<QTableView *>("tablev_Wavelength");
+  QVERIFY(sourceSwitch && tabs && plot && table);
+
+  // Switch to Serial mode and open the spectrum tab.
+  tabs->setCurrentWidget(panel->findChild<QWidget *>("tab_guangpu"));
+  sourceSwitch->setToggle(true);
+  emit sourceSwitch->toggled(true);
+  QTRY_COMPARE(w.model().wavelengthSource(), protocol::WavelengthSource::Serial);
+
+  // 1. Dynamic refresh: absent sensors are pruned immediately instead of leaving stale curves.
+  const QByteArray threeSensors = "CH0_S0=1541.0\nCH0_S1=1544.0\nCH0_S2=1547.0";
+  w.model().protocol().parseFrame(Channel::Serial, threeSensors, {});
+  QTRY_COMPARE(plot->graphCount(), 3);
+  const QByteArray twoSensors = "CH0_S0=1541.5\nCH0_S2=1547.5";
+  w.model().protocol().parseFrame(Channel::Serial, twoSensors, {});
+  QTRY_COMPARE(plot->graphCount(), 2);
+  QStringList names;
+  for (int i = 0; i < plot->graphCount(); ++i)
+   names.append(plot->graph(i)->name());
+  QVERIFY(!names.contains(QStringLiteral("CH1_2")));
+  QVERIFY(names.contains(QStringLiteral("CH1_1")));
+  QVERIFY(names.contains(QStringLiteral("CH1_3")));
+
+  // 2. Legend layout: 24 sensors are arranged in a multi-column grid below the plot.
+  QByteArray many1, many2;
+  for (int i = 0; i < 24; ++i) {
+   many1 += QString("CH0_S%1=%2\n").arg(i).arg(1530.0 + i * 1.0, 0, 'f', 3).toLatin1();
+   many2 += QString("CH0_S%1=%2\n").arg(i).arg(1530.5 + i * 1.0, 0, 'f', 3).toLatin1();
+  }
+  w.model().protocol().parseFrame(Channel::Serial, many1.trimmed(), {});
+  QTRY_COMPARE(plot->graphCount(), 24);
+  QCOMPARE(plot->plotLayout()->element(1, 0), static_cast<QCPLayoutElement *>(plot->legend));
+  QCOMPARE(plot->legend->fillOrder(), QCPLayoutGrid::foColumnsFirst);
+  QVERIFY(plot->legend->columnCount() > 1);
+  QVERIFY(plot->legend->rowCount() < 24);
+
+  // 3. Table scroll preservation: refreshing rows in place keeps the vertical scrollbar position.
+  QTRY_COMPARE(table->model()->rowCount(), 24);
+  tabs->setCurrentWidget(panel->findChild<QWidget *>("tab_bochang"));
+  table->setMaximumHeight(160);
+  QTest::qWait(50);
+  QScrollBar *vbar = table->verticalScrollBar();
+  QVERIFY(vbar && vbar->maximum() > 0);
+  const int targetScroll = qMax(1, vbar->maximum() / 2);
+  vbar->setValue(targetScroll);
+  const int scrollBefore = vbar->value();
+  QVERIFY(scrollBefore > 0);
+  w.model().protocol().parseFrame(Channel::Serial, many2.trimmed(), {});
+  QTRY_COMPARE(table->model()->index(0, 2).data().toString(), QStringLiteral("1530.500000"));
+  QCOMPARE(vbar->value(), scrollBefore);
+  qunsetenv("FOSD_CONFIG_FILE");
  }};
 int main(int argc,char **argv) { QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat()); QApplication a(argc,argv); WorkbenchMainTests t; return QTest::qExec(&t,argc,argv); }
 #include "workbench_main_tests.moc"

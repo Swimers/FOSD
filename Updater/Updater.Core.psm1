@@ -1,6 +1,14 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Get-BundledModelPaths {
+    'data/Model/LeftWing2_new.stl'
+    'data/Model/imu_flat_reference_800x400mm.stl'
+    'data/Model/imu_membrane_1000x1000mm.stl'
+    'data/Model/YZX5.stl'
+    'data/Model/YZX5.json'
+}
+
 function Assert-PlainPath([string]$Path) {
     $current = [IO.Path]::GetFullPath($Path)
     while ($current) {
@@ -82,21 +90,20 @@ function Test-GitHubRedirectTarget([uri]$InitialUrl, [uri]$TargetUrl) {
     return $true
 }
 
-function Assert-UpdateManifestUrl([uri]$Url) {
-    if (-not (Test-GitHubReleaseUrl $Url) -or
-        $Url.AbsolutePath.TrimEnd('/').Split('/')[-1] -cne 'manifest.json') {
-        throw 'Use a public GitHub Release HTTPS attachment URL ending in manifest.json.'
+function Assert-UpdateUrl([uri]$Url, [uri]$Origin, [bool]$AllowHttp, [bool]$AllowGitHubRelease = $false) {
+    if (-not $Url.IsAbsoluteUri -or $Url.UserInfo -or $Url.Fragment -or
+        ($Url.Scheme -ne 'https' -and -not ($AllowHttp -and $Url.Scheme -eq 'http'))) {
+        throw 'Use HTTPS URLs without userinfo/fragments; trusted LAN HTTP requires -AllowInsecureHttp.'
+    }
+    if ($Origin -and $Url.GetLeftPart([UriPartial]::Authority) -ne $Origin.GetLeftPart([UriPartial]::Authority)) {
+        if (-not ($AllowGitHubRelease -and (Test-GitHubReleasePair $Origin $Url))) {
+            throw 'Manifest and package must use the same origin or the same GitHub repository release path.'
+        }
     }
 }
 
-function Get-BundledModelPaths {
-    'data/Model/LeftWing2_new.stl'
-    'data/Model/imu_flat_reference_800x400mm.stl'
-}
-
 function Receive-UpdateFile([uri]$Url, [string]$Destination, [long]$MaxBytes,
-                            [int]$TimeoutSeconds = 600) {
-    if (-not (Test-GitHubReleaseUrl $Url)) { throw 'Download URL must be a GitHub Release HTTPS attachment.' }
+                            [int]$TimeoutSeconds = 600, [bool]$AllowGitHubRedirect = $false) {
     Add-Type -AssemblyName System.Net.Http
     if ([enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls12') {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -121,7 +128,7 @@ function Receive-UpdateFile([uri]$Url, [string]$Destination, [long]$MaxBytes,
                     throw "HTTP ${status}: redirect limit or missing Location header."
                 }
                 $nextUrl = [Uri]::new($currentUrl, $location)
-                if (-not (Test-GitHubRedirectTarget $Url $nextUrl)) {
+                if (-not $AllowGitHubRedirect -or -not (Test-GitHubRedirectTarget $Url $nextUrl)) {
                     throw "HTTP ${status}: redirect target is not an allowed GitHub release host: $nextUrl"
                 }
                 $response.Dispose()

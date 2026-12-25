@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace fosd {
@@ -74,6 +75,21 @@ quint64 CalculationWorker::selectReconstructionMethod(ReconstructionMethod metho
     return ++m_configurationRevision;
 }
 
+quint64 CalculationWorker::setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm,
+                                         const Strain &reference) {
+    m_yzx = std::move(algorithm);
+    m_yzxReference = reference;
+    m_yzxCalibrationConfigured = false;
+    m_seenFrame.reset();
+    m_output->clear();
+    return ++m_configurationRevision;
+}
+
+const IFrameIFE *CalculationWorker::fbgAlgorithm() const {
+    if (m_method == ReconstructionMethod::YzxFiveIfe) return m_yzx.get();
+    return m_method == ReconstructionMethod::Wing3FbgIfe ? m_wing3Algorithm.get() : m_algorithm.get();
+}
+
 void CalculationWorker::shutdown() {
     m_stopping = true;
     const auto timers = findChildren<QTimer *>();
@@ -103,6 +119,7 @@ void CalculationWorker::configure(const CalculationConfiguration &configuration)
     }
     m_algorithm = std::move(algorithm);
     m_wing3Algorithm.reset(new Wing3FbgIFE);
+    m_yzxCalibrationConfigured = m_method == ReconstructionMethod::YzxFiveIfe;
     m_calibration->setCalibrationStrainData(configuration.strainCalibration);
     m_calibration->setCalibrationChannelData(configuration.channelCalibration);
     m_seenFrame.reset();
@@ -115,13 +132,21 @@ void CalculationWorker::setImuMountingOrder(const ImuMountingOrder &order) {
         reportError(QStringLiteral("imuMountingOrder"), error);
         return;
     }
-    const bool changed = !m_imuMountingOrderReady ||
-                         order.sensorAddresses != m_imuMountingOrder.sensorAddresses;
+    const bool bsplineChanged = !m_imuMountingOrderReady ||
+                                order.sensorAddresses != m_imuMountingOrder.sensorAddresses;
+    const bool membraneChanged = !m_imuMountingOrderReady ||
+                                 order.membraneSensorAddresses != m_imuMountingOrder.membraneSensorAddresses;
+    const bool changed = bsplineChanged || membraneChanged;
     if (changed) {
         m_imuMountingOrder = order;
         m_imuMountingOrderReady = true;
-        m_imuDisplacementAlgorithm.reset();
-        if (isImuMethod(m_method))
+        if (bsplineChanged)
+            m_imuDisplacementAlgorithm.reset();
+        if (membraneChanged)
+            m_imuMembraneAlgorithm.reset();
+        if ((m_method == ReconstructionMethod::ImuBSpline && bsplineChanged) ||
+            (m_method == ReconstructionMethod::ImuBSplineSurface && bsplineChanged) ||
+            (isImuMembraneMethod(m_method) && membraneChanged))
             selectReconstructionMethod(m_method);
     }
     emit imuMountingOrderAvailable(m_imuMountingOrder);
@@ -136,6 +161,22 @@ void CalculationWorker::setImuReference(const core::FrameSnapshotPtr &snapshot) 
     }
     const auto frame = snapshot ? std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data)
                                 : nullptr;
+    if (isImuMembraneMethod(m_method)) {
+        ImuMembraneIFE::Settings settings;
+        settings.surfaceType = m_method == ReconstructionMethod::ImuQ81m
+                                   ? ImuMembraneIFE::SurfaceType::Q8
+                                   : ImuMembraneIFE::SurfaceType::Lagrange;
+        settings.sensorAddresses = m_imuMountingOrder.membraneSensorAddresses;
+        std::unique_ptr<ImuMembraneIFE> algorithm(new ImuMembraneIFE(settings));
+        if (!frame || !algorithm->setReferenceFrame(*frame)) {
+            reportError(QStringLiteral("configuration"), QStringLiteral("Invalid IMU reference surface"),
+                        snapshot ? snapshot->revision : 0);
+            return;
+        }
+        m_imuMembraneAlgorithm = std::move(algorithm);
+        emit configurationAccepted(selectReconstructionMethod(m_method));
+        return;
+    }
     ImuBSplineIFE::Settings settings;
     settings.mountingOrder = m_imuMountingOrder;
     std::unique_ptr<ImuBSplineIFE> algorithm(new ImuBSplineIFE(settings));
@@ -160,14 +201,16 @@ void CalculationWorker::setModel(const core::ModelData &model) {
 }
 
 void CalculationWorker::pollLatest() {
+    if (m_stopping || !m_running || m_method == ReconstructionMethod::ModelPreview)
+        return;
     const bool imu = isImuMethod(m_method);
     const auto &input = imu ? m_imuInput : m_input;
-    const IFrameIFE *fbgAlgorithm =
-        m_method == ReconstructionMethod::Wing3FbgIfe ? m_wing3Algorithm.get() : m_algorithm.get();
     const bool ready = imu ? m_imuMountingOrderReady &&
-                             (m_method == ReconstructionMethod::ImuBSplineSurface || m_imuDisplacementAlgorithm)
-                           : bool(fbgAlgorithm);
-    if (m_stopping || !m_running || !input || !ready)
+                             (m_method == ReconstructionMethod::ImuBSplineSurface ||
+                              (isImuMembraneMethod(m_method) ? bool(m_imuMembraneAlgorithm)
+                                                             : bool(m_imuDisplacementAlgorithm)))
+                           : bool(fbgAlgorithm());
+    if (!input || !ready)
         return;
     const auto snapshot = input->latest();
     if (snapshot && snapshot != m_seenFrame)
@@ -199,7 +242,7 @@ void CalculationWorker::setExternalPoints(const core::PointMap &points) {
 }
 
 void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
-    if (m_stopping)
+    if (m_stopping || m_method == ReconstructionMethod::ModelPreview)
         return;
     const quint64 revision = snapshot ? snapshot->revision : 0;
     if (isImuMethod(m_method)) {
@@ -208,7 +251,8 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
             return;
         }
         const bool direct = m_method == ReconstructionMethod::ImuBSplineSurface;
-        if (!direct && !m_imuDisplacementAlgorithm) {
+        const bool membrane = isImuMembraneMethod(m_method);
+        if (!direct && (membrane ? !m_imuMembraneAlgorithm : !m_imuDisplacementAlgorithm)) {
             reportError(QStringLiteral("solve"), QStringLiteral("Set an IMU reference first"), revision);
             return;
         }
@@ -226,6 +270,16 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
             publishSurfaceResult(snapshot, *imu);
             return;
         }
+        if (membrane) {
+            const auto dofs = m_imuMembraneAlgorithm->calculateFrameDofs(*imu);
+            if (dofs.empty()) {
+                reportError(QStringLiteral("solve"), QStringLiteral("Could not solve the IMU membrane surface"),
+                            revision);
+                return;
+            }
+            publishResult(snapshot, *m_imuMembraneAlgorithm, dofs);
+            return;
+        }
         const auto dofs = m_imuDisplacementAlgorithm->calculateFrameDofs(*imu);
         if (dofs.empty()) {
             reportError(QStringLiteral("solve"), QStringLiteral("Could not solve the IMU surface"),
@@ -235,8 +289,7 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         publishResult(snapshot, *m_imuDisplacementAlgorithm, dofs);
         return;
     }
-    const IFrameIFE *activeAlgorithm =
-        m_method == ReconstructionMethod::Wing3FbgIfe ? m_wing3Algorithm.get() : m_algorithm.get();
+    const IFrameIFE *activeAlgorithm = fbgAlgorithm();
     if (!activeAlgorithm) {
         reportError(QStringLiteral("solve"), QStringLiteral("Set a valid configuration first"),
                     revision);
@@ -252,16 +305,50 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
                     revision);
         return;
     }
+    if (m_method == ReconstructionMethod::YzxFiveIfe) {
+        core::CalibratedData data;
+        const auto values = YzxFiveIFE::wavelengths(*wavelength, &data.sourceIndices);
+        Strain calibratedValues = values;
+        Strain calibratedReference = m_yzxReference;
+        if (m_yzxCalibrationConfigured) {
+            calibratedValues = m_calibration->applyWavelengthCalibration(values);
+            calibratedReference = m_calibration->applyWavelengthCalibration(m_yzxReference);
+            if (calibratedValues.empty() || calibratedReference.empty()) {
+                reportError(QStringLiteral("calibration"), m_calibration->lastError(), revision);
+                return;
+            }
+        }
+        const auto eps = YzxFiveIFE::directional(calibratedValues, calibratedReference);
+        const auto dofs = activeAlgorithm->calculateDofs(eps);
+        if (dofs.empty()) {
+            reportError("solve", QStringLiteral("YZX requires CH0/2/4/6/8 S0..5 and valid references"), revision);
+            return;
+        }
+        data.sourceFrame = snapshot;
+        data.configurationRevision = m_configurationRevision;
+        data.selectedStrains = QVector<double>::fromStdVector(eps);
+        data.calibratedStrains.fill(std::numeric_limits<double>::quiet_NaN(), wavelength->records.size());
+        for (int i = 0; i < data.sourceIndices.size(); ++i)
+            data.calibratedStrains[data.sourceIndices[i]] = data.selectedStrains[i];
+        emit calibratedReady(std::make_shared<const core::CalibratedData>(std::move(data)));
+        if (m_model) publishResult(snapshot, *activeAlgorithm, dofs, eps);
+        return;
+    }
     Wavelength values;
     values.reserve(size_t(wavelength->records.size()));
     for (const auto &record : wavelength->records)
         values.push_back(double(record.wavelength));
-    const Strain calibrated = m_calibration->applyCalibration(values);
-    if (calibrated.empty()) {
+    const Strain calibratedWavelength = m_calibration->applyWavelengthCalibration(values);
+    if (calibratedWavelength.empty()) {
         reportError(QStringLiteral("calibration"), m_calibration->lastError(), revision);
         return;
     }
-    const Strain strains = m_calibration->rearrangeCalibration(calibrated);
+    const Strain calibratedStrain = m_calibration->applyStrainCalibration(calibratedWavelength);
+    if (calibratedStrain.empty()) {
+        reportError(QStringLiteral("calibration"), m_calibration->lastError(), revision);
+        return;
+    }
+    const Strain strains = m_calibration->rearrangeCalibration(calibratedStrain);
     if (strains.empty()) {
         reportError(QStringLiteral("calibration"), m_calibration->lastError(), revision);
         return;
@@ -270,7 +357,8 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     core::CalibratedData hardware;
     hardware.sourceFrame = snapshot;
     hardware.configurationRevision = m_configurationRevision;
-    hardware.calibratedStrains = QVector<double>::fromStdVector(calibrated);
+    hardware.calibratedWavelengths = QVector<double>::fromStdVector(calibratedWavelength);
+    hardware.calibratedStrains = QVector<double>::fromStdVector(calibratedStrain);
     hardware.selectedStrains = QVector<double>::fromStdVector(strains);
     hardware.sourceIndices =
         QVector<int>::fromStdVector(m_calibration->getCalibrationChannelData().channelIndices);
@@ -292,7 +380,7 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
 
 void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
                                       const IFrameIFE &algorithm, const NodeDofs &dofs,
-                                      const Strain &strains) {
+                                      const Strain &strains) {  //计算发布位移数据
     core::CalculationResult result;
     result.sourceFrame = snapshot;
     result.algorithmId = algorithm.IFEId();
@@ -493,6 +581,15 @@ quint64 CalculationControl::selectReconstructionMethod(ReconstructionMethod meth
     quint64 revision = 0;
     QMetaObject::invokeMethod(m_worker, [this, method, &revision] {
         revision = m_worker->selectReconstructionMethod(method);
+    }, Qt::BlockingQueuedConnection);
+    return revision;
+}
+
+quint64 CalculationControl::setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm,
+                                          const Strain &reference) {
+    quint64 revision = 0;
+    QMetaObject::invokeMethod(m_worker, [&] {
+        revision = m_worker->setYzxProfile(algorithm, reference);
     }, Qt::BlockingQueuedConnection);
     return revision;
 }

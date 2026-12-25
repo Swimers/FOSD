@@ -6,6 +6,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QCheckBox>
+#include <QSpinBox>
 #include <QMouseEvent>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -30,6 +31,11 @@ ConnectionView::ConnectionView(QWidget *parent) : QWidget(parent), m_ui(new Ui::
                 emit m_binding->actionTriggered(PanelId::Connection, edit->objectName());
             });
         }
+    }
+    for (auto *spin : {m_ui->spin_SerialMaxLines, m_ui->spin_UdpMaxLines, m_ui->spin_TcpMaxLines}) {
+        connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, spin](int) {
+            emit m_binding->actionTriggered(PanelId::Connection, spin->objectName());
+        });
     }
 }
 
@@ -67,6 +73,14 @@ void ConnectionView::applyFields(const QVariantMap &fields) {
         
     if (fields.contains("edit_SavePath"))
         m_ui->edit_SavePath->setToolTip(m_ui->edit_SavePath->text());
+    if (fields.contains("_recordingFilePath")) {
+        const auto path = fields.value("_recordingFilePath").toString();
+        m_ui->label_RecordingFileSize->setToolTip(path.isEmpty() ? tr("实际输出文件的当前大小") : path);
+    }
+    if (fields.contains("_recordingRuntimeError")) {
+        const auto error = fields.value("_recordingRuntimeError").toString();
+        m_ui->label_RecordingRuntimeState->setToolTip(error.isEmpty() ? tr("当前数据记录状态") : error);
+    }
 
     m_ui->pbtn_SaveDynamic->setText(m_ui->pbtn_SaveDynamic->isChecked() ? tr("停止保存") : tr("开始保存"));
 }
@@ -80,6 +94,20 @@ void ConnectionView::initializeSpectrum() {
     plot->xAxis->setLabel(tr("时间 (s)"));
     plot->yAxis->setLabel(tr("波长 (nm)"));
     plot->setSelectionTolerance(10);
+    // Place legend below the curve area in a multi-column grid so 20+ sensors do not overflow vertically.
+    plot->plotLayout()->addElement(1, 0, plot->legend);
+    plot->plotLayout()->setRowStretchFactor(0, 1.0);
+    plot->plotLayout()->setRowStretchFactor(1, 0.001);
+    plot->legend->setFillOrder(QCPLayoutGrid::foColumnsFirst, false);
+    plot->legend->setWrap(8);
+    plot->legend->setColumnSpacing(10);
+    plot->legend->setRowSpacing(2);
+    plot->legend->setIconSize(14, 8);
+    plot->legend->setIconTextPadding(4);
+    plot->legend->setMargins(QMargins(4, 3, 4, 3));
+    QFont legendFont = plot->legend->font();
+    legendFont.setPointSize(8);
+    plot->legend->setFont(legendFont);
     connect(m_ui->ckbox_SpectrumAutoRange, &QCheckBox::toggled, this, [this, plot](bool enabled) {
         plot->setProperty("spectrumAutoRange", enabled);
         if (enabled) {
@@ -146,12 +174,32 @@ void ConnectionView::setSpectrumTheme(bool dark) {
         for (auto block = log->document()->begin(); block.isValid(); block = block.next()) {
             if (block.userState() != 1 && block.userState() != 2)
                 continue;
+            const bool outgoing = block.userState() == 2;
+            const QString blockText = block.text();
+            const int sep = blockText.indexOf(QChar(0x2028));
+            const int blockStart = block.position();
+            const QColor metaColor(outgoing ? (dark ? "#7aa2cf" : "#4b6b94")
+                                            : (dark ? "#849cb5" : "#5c6f84"));
+            const QColor dataColor(outgoing ? (dark ? "#73b7ff" : "#1d4ed8")
+                                            : (dark ? "#63df91" : "#15803d"));
             QTextCursor cursor(block);
-            cursor.select(QTextCursor::BlockUnderCursor);
-            QTextCharFormat format;
-            format.setForeground(QColor(block.userState() == 2 ? (dark ? "#73b7ff" : "#1d4ed8")
-                                                               : (dark ? "#63df91" : "#15803d")));
-            cursor.mergeCharFormat(format);
+            if (sep >= 0) {
+                cursor.setPosition(blockStart);
+                cursor.setPosition(blockStart + sep + 1, QTextCursor::KeepAnchor);
+                QTextCharFormat metaFormat;
+                metaFormat.setForeground(metaColor);
+                cursor.mergeCharFormat(metaFormat);
+                cursor.setPosition(blockStart + sep + 1);
+                cursor.setPosition(blockStart + blockText.size(), QTextCursor::KeepAnchor);
+                QTextCharFormat dataFormat;
+                dataFormat.setForeground(dataColor);
+                cursor.mergeCharFormat(dataFormat);
+            } else {
+                cursor.select(QTextCursor::BlockUnderCursor);
+                QTextCharFormat format;
+                format.setForeground(dataColor);
+                cursor.mergeCharFormat(format);
+            }
         }
     }
     auto *plot = m_ui->cplot_Spectrum;

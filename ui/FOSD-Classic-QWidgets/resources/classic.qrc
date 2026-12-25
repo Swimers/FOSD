@@ -2,7 +2,6 @@
     <!-- Keep public URLs stable while storing assets by type. -->
     <qresource prefix="/icon">
         <file alias="icon/3D_Plot.png">icons/3D_Plot.png</file>
-        <file alias="icon/favicon.ico">icons/favicon.ico</file>
         <file alias="icon/Help_icon.png">icons/Help_icon.png</file>
         <file alias="icon/Menu.png">icons/Menu.png</file>
         <file alias="icon/Model_icon.png">icons/Model_icon.png</file>
@@ -16,12 +15,16 @@
         <file alias="light.qss">styles/classic-light.qss</file>
     </qresource>
     <qresource prefix="/fosd-ui/icons">
+        <file alias="xidian.ico">icons/xidian.ico</file>
+        <file alias="xidian-university.jpg">icons/xidian-university.jpg</file>
         <file alias="info-dark.svg">icons/info-dark.svg</file>
         <file alias="info-light.svg">icons/info-light.svg</file>
         <file alias="scene-dark.svg">icons/scene-dark.svg</file>
         <file alias="scene-light.svg">icons/scene-light.svg</file>
         <file alias="play-dark.svg">icons/play-dark.svg</file>
+        <file alias="replay-dark.svg">icons/replay-dark.svg</file>
         <file alias="play-light.svg">icons/play-light.svg</file>
+        <file alias="replay-light.svg">icons/replay-light.svg</file>
         <file alias="pause-dark.svg">icons/pause-dark.svg</file>
         <file alias="pause-light.svg">icons/pause-light.svg</file>
         <file alias="stop-dark.svg">icons/stop-dark.svg</file>

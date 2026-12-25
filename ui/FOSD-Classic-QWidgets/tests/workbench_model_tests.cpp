@@ -40,6 +40,7 @@ class WorkbenchModelTests : public QObject {
         QTemporaryDir dir;
         qputenv("FOSD_CONFIG_FILE", dir.filePath("calibration.ini").toUtf8());
         application::WorkbenchModel model;
+        QVERIFY(model.setReconstructionMethod(Calculation::ReconstructionMethod::HyyIfe));
         Calculation::CalculationConfiguration configuration;
         configuration.strainCalibration.A = 1;
         configuration.strainCalibration.originalWavelength.assign(12, 1550.0);
@@ -181,6 +182,7 @@ class WorkbenchModelTests : public QObject {
         QTemporaryDir dir;
         qputenv("FOSD_CONFIG_FILE", dir.filePath("parameters.ini").toUtf8());
         application::WorkbenchModel model;
+        QVERIFY(model.setReconstructionMethod(Calculation::ReconstructionMethod::HyyIfe));
         QSignalSpy frames(&model.protocol(), &protocol::ProtocolControl::frameParsed),
             configs(&model, &application::WorkbenchModel::configurationApplied);
         auto feed = [&](int n) {
@@ -216,6 +218,8 @@ class WorkbenchModelTests : public QObject {
         core::ModelData geometry;
         geometry[0] = {100, 0, 0};
         model.calculation().setModel(geometry);
+        QVERIFY(!model.state().solving);
+        QVERIFY(model.setCalculationRunning(true, &error));
         feed(30);
         QTRY_VERIFY(results.count() > 0);
         QVERIFY(model.setCalculationRunning(false, &error));

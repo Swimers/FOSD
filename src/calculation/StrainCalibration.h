@@ -21,7 +21,7 @@ public:
     ~StrainCalibration() = default;
 
     void initializeCalibration();
-    // 设置映射、比例及偏置；偏置为空时按零处理，否则长度须与映射一致。
+    // 设置算法输入到原始波长记录的映射，以及每路波长倍率和 nm 偏置。
     // 参数在 checkPara() 和计算入口校验，不接受非有限偏置。
     void setCalibrationChannelData(const CalibrationChannelData &channelData);
     void setCalibrationStrainData(const CalibrationStrainData &strainData);
@@ -33,6 +33,9 @@ public:
 
     bool checkPara();
 
+    // Full chain stages. The first result remains in raw record order.
+    Strain applyWavelengthCalibration(const Wavelength &inputWavelength);
+    Strain applyStrainCalibration(const Wavelength &calibratedWavelength);
     Strain applyCalibration(const Wavelength &inputWavelength);
     Strain rearrangeCalibration(const Strain &calibratedStrain);
 

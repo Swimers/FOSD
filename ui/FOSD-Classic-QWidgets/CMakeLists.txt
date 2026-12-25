@@ -6,7 +6,7 @@ add_library(fosd_classic_contracts STATIC
 target_include_directories(fosd_classic_contracts PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(fosd_classic_contracts PUBLIC Qt5::Core)
 
-add_library(fosd_classic_model STATIC model/WorkbenchModel.h model/WorkbenchModel.cpp model/WorkbenchMarkers.cpp)
+add_library(fosd_classic_model STATIC model/WorkbenchModel.h model/WorkbenchModel.cpp model/WorkbenchMarkers.cpp model/WorkbenchYzx.cpp)
 target_include_directories(fosd_classic_model PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(fosd_classic_model PUBLIC fosd_protocol fosd_calculation fosd_visualization)
 set_target_properties(fosd_classic_contracts PROPERTIES LINKER_LANGUAGE CXX)
@@ -41,11 +41,13 @@ add_library(fosd_classic_widgets STATIC
     common/CoordinateText.h common/UiResources.h common/UiResources.cpp resources/classic.qrc
     application/WorkbenchView.h application/WorkbenchView.cpp
     features/imu/views/ImuAcquisitionView.h features/imu/views/ImuAcquisitionView.cpp
+    features/imu/views/ImuOrientationView.h features/imu/views/ImuOrientationView.cpp
     features/connection/views/ConnectionRenderers.h features/connection/views/ConnectionRenderers.cpp
     features/connection/views/connectwindow.h features/connection/views/connectwindow.cpp features/connection/views/connectwindow.ui
     features/connection/views/channlCalibration.h features/connection/views/channlCalibration.cpp features/connection/views/channlCalibration.ui
     features/visualization/views/disp3dwindow.h features/visualization/views/disp3dwindow.cpp features/visualization/views/disp3dwindow.ui
     features/visualization/views/docks/disp3dinfodockpanel.h features/visualization/views/docks/disp3dinfodockpanel.cpp features/visualization/views/docks/disp3dinfodockpanel.ui
+    features/visualization/views/docks/disp3dreplaydockpanel.h features/visualization/views/docks/disp3dreplaydockpanel.cpp features/visualization/views/docks/disp3dreplaydockpanel.ui
     features/visualization/views/docks/disp3dviewdockpanel.h features/visualization/views/docks/disp3dviewdockpanel.cpp features/visualization/views/docks/disp3dviewdockpanel.ui
     features/visualization/views/docks/disp3dmodeldockpanel.h features/visualization/views/docks/disp3dmodeldockpanel.cpp features/visualization/views/docks/disp3dmodeldockpanel.ui
     features/visualization/views/keypoints/disp3dkeypointedit.h features/visualization/views/keypoints/disp3dkeypointedit.cpp features/visualization/views/keypoints/disp3dkeypointedit.ui
@@ -59,10 +61,13 @@ add_library(fosd_classic_widgets STATIC
 )
 target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls Qt5::Widgets Qt5::Network)
 target_link_libraries(fosd_classic_widgets PRIVATE fosd_core Qt5::SerialPort)
+if(TARGET fosd_visualization_qt)
+    target_link_libraries(fosd_classic_widgets PRIVATE fosd_visualization_qt)
+endif()
 
 if(FOSD_BUILD_WORKBENCH_APP)
     add_subdirectory(application)
 endif()
-if(FOSD_BUILD_TESTS OR FOSD_WORKBENCH_BUILD_TESTS)
+if(FOSD_WORKBENCH_BUILD_TESTS)
     add_subdirectory(tests)
 endif()

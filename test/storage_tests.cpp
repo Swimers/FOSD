@@ -72,7 +72,7 @@ CalculationConfiguration settings() {
     config.strainCalibration.A = 4;
     config.strainCalibration.B = 3;
     config.channelCalibration.channelIndices = {2, 0};
-    config.channelCalibration.calibrationFactors = {2, 3};
+    config.channelCalibration.calibrationFactors = {1, 1};
     return config;
 }
 
@@ -594,12 +594,12 @@ void StorageTests::calculationToStorage() {
         QCOMPARE(rows[5][StrainValue].toDouble(), 6.0);
         QCOMPARE(rows[6][Stage], QStringLiteral("selected"));
         QCOMPARE(rows[6][SourceIndex].toInt(), 2);
-        QCOMPARE(rows[6][StrainValue].toDouble(), 12.0);
+        QCOMPARE(rows[6][StrainValue].toDouble(), 6.0);
         QCOMPARE(rows[7][SourceIndex].toInt(), 0);
         QCOMPARE(rows[8][PointIdCol], QString::number(qlonglong(pointId)));
-        QCOMPARE(rows[8][DxMm].toDouble(), 12.0);
+        QCOMPARE(rows[8][DxMm].toDouble(), 6.0);
         QCOMPARE(rows[8][DyMm].toDouble(), 2.0);
-        QCOMPARE(rows[8][XMm].toDouble(), 52.0);
+        QCOMPARE(rows[8][XMm].toDouble(), 46.0);
         QCOMPARE(rows[8][ModelRevision], QStringLiteral("1"));
         // Restart appends a new session, selecting only wavelengths.
         config.dataTypes = DataType::Wavelength;

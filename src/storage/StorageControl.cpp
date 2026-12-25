@@ -1,4 +1,5 @@
 #include "StorageControl.h"
+#include <QFileInfo>
 #include "config/ParameterStore.h"
 #include "StorageRecords.h"
 #include <QSet>
@@ -38,7 +39,11 @@ bool validateConfiguration(const StorageConfiguration &config, QString *error) {
 }
 } // namespace
 namespace detail {
-StorageWorker::StorageWorker(WriterFactory factory) : m_factory(std::move(factory)) {
+StorageWorker::StorageWorker(WriterFactory factory)
+    : m_factory(std::move(factory)), m_progressTimer(new QTimer(this)) {
+    m_progressTimer->setSingleShot(true);
+    m_progressTimer->setInterval(500);
+    connect(m_progressTimer, &QTimer::timeout, this, &StorageWorker::publishProgress);
 }
 
 void StorageWorker::start(const StorageConfiguration &configuration) {
@@ -68,6 +73,8 @@ void StorageWorker::start(const StorageConfiguration &configuration) {
     }
     m_writer = std::move(writer);
     m_session = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_writtenRows = 0;
+    publishProgress();
     emit started(m_session);
 }
 
@@ -80,6 +87,7 @@ void StorageWorker::stop() {
     m_writer->close();
     m_writer.reset();
     m_session.clear();
+    publishProgress();
     emit stopped();
 }
 
@@ -92,6 +100,7 @@ void StorageWorker::flush() {
         m_writer->close();
         m_writer.reset();
         m_session.clear();
+        publishProgress();
         emit stopped();
     }
 }
@@ -151,7 +160,16 @@ void StorageWorker::writeBatch(const StorageBatch &batch) {
         failWrite(error, batch.sourceRevision);
         return;
     }
+    m_writtenRows += quint64(batch.records.size());
+    if (!m_progressTimer->isActive())
+        m_progressTimer->start();
     emit batchWritten(batch.type, batch.sourceRevision, batch.records.size());
+}
+
+void StorageWorker::publishProgress() {
+    m_progressTimer->stop();
+    const QFileInfo file(m_configuration.path);
+    emit progressChanged(m_writtenRows, file.isFile() ? file.size() : -1);
 }
 
 void StorageWorker::failWrite(const QString &message, quint64 revision) {
@@ -159,6 +177,7 @@ void StorageWorker::failWrite(const QString &message, quint64 revision) {
     m_writer->close();
     m_writer.reset();
     m_session.clear();
+    publishProgress();
     emit stopped();
 }
 
@@ -208,6 +227,8 @@ StorageControl::StorageControl(QThread &host, WriterFactory factory, QObject *pa
     connect(m_worker.data(), &detail::StorageWorker::stopped, this, &StorageControl::stopped);
     connect(m_worker.data(), &detail::StorageWorker::batchWritten, this,
             &StorageControl::batchWritten);
+    connect(m_worker.data(), &detail::StorageWorker::progressChanged, this,
+            &StorageControl::progressChanged);
     connect(m_worker.data(), &detail::StorageWorker::errorOccurred, this,
             &StorageControl::errorOccurred);
 }

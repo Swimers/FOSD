@@ -165,8 +165,12 @@ void UpdateCheckDialog::beginCheck() {
         return;
     }
     const QUrl url(m_preferences.manifestUrl.trimmed());
-    if (!isGitHubUpdateManifestUrl(url)) {
-        setStatus(tr("更新源必须是公开 GitHub Releases 的 HTTPS manifest.json 地址，已跳过本次检查。"), true);
+    const QString scheme = url.scheme().toLower();
+    if (!url.isValid() || url.isRelative() || url.host().isEmpty() ||
+        !url.userInfo().isEmpty() || !url.fragment().isEmpty() ||
+        (scheme != QStringLiteral("https") &&
+         !(m_preferences.allowInsecureHttp && scheme == QStringLiteral("http")))) {
+        setStatus(tr("更新源地址无效或未允许 HTTP，已跳过本次检查。"), true);
         skipStartupCheck();
         return;
     }
@@ -174,8 +178,11 @@ void UpdateCheckDialog::beginCheck() {
     setStatus(tr("正在连接更新源…"));
     m_timeout->start(m_preferences.timeoutSeconds * 1000);
 #ifdef Q_OS_WIN
-    checkWindowsHttps(url);
-#else
+    if (scheme == QStringLiteral("https")) {
+        checkWindowsHttps(url);
+        return;
+    }
+#endif
     QNetworkRequest request(url);
     m_redirectCount = 0;
     request.setHeader(QNetworkRequest::UserAgentHeader,
@@ -183,7 +190,6 @@ void UpdateCheckDialog::beginCheck() {
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     m_reply = m_network->get(request);
     m_reply->setReadBufferSize(1024 * 1024 + 1);
-#endif
 }
 
 #ifdef Q_OS_WIN
@@ -240,7 +246,8 @@ void UpdateCheckDialog::finishCheck(QNetworkReply *reply) {
         const QUrl targetUrl = reply->url().resolved(redirectAttribute.toUrl());
         reply->deleteLater();
         m_reply = nullptr;
-        if (m_redirectCount >= 5 || !isAllowedUpdateRedirect(m_initialManifestUrl, targetUrl)) {
+        if (m_redirectCount >= 5 || !isAllowedUpdateRedirect(m_initialManifestUrl, targetUrl,
+                                                              m_preferences.allowInsecureHttp)) {
             m_timeout->stop();
             setStatus(tr("更新源重定向地址不受支持，已跳过检查。"), true);
             skipStartupCheck();
@@ -272,10 +279,16 @@ void UpdateCheckDialog::finishCheck(QNetworkReply *reply) {
 void UpdateCheckDialog::showManifest(const QByteArray &body) {
     QString error;
     const QUrl &manifestUrl = m_initialManifestUrl;
-    if (!parseUpdateManifest(body, manifestUrl,
+    if (!parseUpdateManifest(body, manifestUrl, m_preferences.allowInsecureHttp,
                              QStringLiteral("FOSD-Classic-QWidgets"),
                              QStringLiteral("FOSD-Classic-QWidgets.exe"), &m_manifest, &error)) {
         setStatus(error, true);
+        skipStartupCheck();
+        return;
+    }
+    if (isGitHubReleaseUrl(manifestUrl) &&
+        !isGitHubReleasePair(manifestUrl, m_manifest.packageUrl)) {
+        setStatus(tr("GitHub 更新包必须位于当前仓库的 Release 附件路径。"), true);
         skipStartupCheck();
         return;
     }
@@ -348,6 +361,8 @@ bool UpdateCheckDialog::launchUpdater(QString *error) const {
                           QStringLiteral("-ExpectedVersion"), m_manifest.version,
                           QStringLiteral("-ExpectedSha256"), m_manifest.sha256,
                           QStringLiteral("-StartAfterUpdate")};
+    if (m_preferences.allowInsecureHttp)
+        arguments.append(QStringLiteral("-AllowInsecureHttp"));
     if (!QProcess::startDetached(QStringLiteral("powershell.exe"), arguments, helperRoot)) {
         if (error) *error = tr("无法启动 PowerShell 更新进程。请确认 Windows PowerShell 可用。");
         return false;

@@ -1,5 +1,6 @@
 #include "FOSD-Classic-QWidgets/common/PanelPresenter.h"
 #include "FOSD-Classic-QWidgets/common/CoordinateText.h"
+#include "FOSD-Classic-QWidgets/common/ResultMetricText.h"
 #include <algorithm>
 #include <cmath>
 using namespace fosd;
@@ -15,9 +16,11 @@ namespace ui {
 namespace classic {
 namespace {
 using Calculation::ReconstructionMethod;
-constexpr std::array<ReconstructionMethod, 4> ReconstructionMethods{{
-    ReconstructionMethod::HyyIfe, ReconstructionMethod::Wing3FbgIfe,
-    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface}};
+constexpr std::array<ReconstructionMethod, 8> ReconstructionMethods{{
+    ReconstructionMethod::ModelPreview,
+    ReconstructionMethod::HyyIfe, ReconstructionMethod::Wing3FbgIfe, ReconstructionMethod::YzxFiveIfe,
+    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface,
+    ReconstructionMethod::ImuLagrange1m, ReconstructionMethod::ImuQ81m}};
 constexpr const char *MarkerAxisControls[] = {
     "ckbox_MarkerAxisX", "ckbox_MarkerAxisY", "ckbox_MarkerAxisZ"};
 constexpr const char *MarkerAngleControls[] = {
@@ -33,6 +36,7 @@ bool VisualizationPresenter::localAction(const QString &action, const QVariantMa
     const QMap<QString, PanelId> targets{{"actionModelDock", PanelId::ModelPanel},
                                          {"actionViewDock", PanelId::ScenePanel},
                                          {"actionInforDock", PanelId::InfoPanel},
+                                         {"actionReplayDock", PanelId::ReplayPanel},
                                          {"actionBackData", PanelId::HardwareData}};
     if (targets.contains(action))
         return showPanel(targets[action]);
@@ -59,6 +63,8 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
     const auto &a = action;
     const auto &f = fields;
     auto &view = *m_model;
+    if (m_panel == PanelId::ReplayPanel)
+        return a == "pbtn_YzxReplay" && view.toggleYzxReplay(&message);
     if (m_panel == PanelId::Visualization) {
         if (a == "cbox_ReconstructionMethod") {
             const int selected = index(f, a);
@@ -92,6 +98,10 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
                                                 : application::DisplayState::Stopped;
         success = view.setDisplayState(state, &message);
         if (success) {
+            if (view.state().yzxReplaying) {
+                message = a == "actionStart" ? tr("已继续五梁回放") : tr("已暂停五梁回放");
+                return true;
+            }
             message = a == "actionStart" ? tr("已开始实时重构显示")
                       : a == "actionPause" ? tr("已暂停显示，通信、解算和存储继续运行")
                                           : tr("已停止显示更新");
@@ -186,6 +196,8 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
     return success;
 }
 void VisualizationPresenter::bindModel() {
+    if (m_panel == PanelId::ReplayPanel)
+        return; // State changes drive controls. The shared poll timer updates frame numbers.
     connect(m_model, &application::WorkbenchModel::dataChanged, this,
             &VisualizationPresenter::refresh);
     if (m_panel == PanelId::ScenePanel) {
@@ -221,14 +233,23 @@ void VisualizationPresenter::refresh() {
     auto s = m_model->state();
     if (m_panel == PanelId::Visualization) {
         const bool running = s.display == application::DisplayState::Running;
+        const bool preview = s.reconstructionMethod == ReconstructionMethod::ModelPreview;
         const bool imu = Calculation::isImuMethod(s.reconstructionMethod);
         const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
         const auto method = std::find(ReconstructionMethods.begin(), ReconstructionMethods.end(),
                                       s.reconstructionMethod);
-        const bool imuReady = s.imuConnected && s.imuFrameAvailable && s.imuModelSupported &&
-                              (direct || s.imuReferenceReady);
+        const bool yzx = s.reconstructionMethod == ReconstructionMethod::YzxFiveIfe;
         QString status;
-        if (s.configurationPending)
+        if (yzx)
+            status = !s.yzxProfileLoaded ? tr("请载入 YZX5.stl 和同名 JSON")
+                     : !s.fbgConfigured ? tr("请在无载状态下采集波长并置零")
+                     : s.yzxReplaying && !running ? tr("实测回放已暂停")
+                     : s.yzxReplaying ? tr("实测回放中 · 覆膜插值")
+                     : !s.solving ? tr("请在解调仪采集页开始解算")
+                     : tr("CH0/2/4/6/8 各 6 点 · 覆膜插值");
+        else if (preview)
+            status = s.hasModel ? tr("正在预览原始模型") : tr("请手动导入 STL 模型");
+        else if (s.configurationPending)
             status = tr("正在应用解算配置…");
         else if (imu && !s.imuConnected)
             status = tr("请在 IMU 采集页启动采集");
@@ -239,13 +260,17 @@ void VisualizationPresenter::refresh() {
         else if (imu && s.modelPending)
             status = tr("正在载入模型…");
         else if (imu && !s.imuModelSupported)
-            status = tr("模型超出 IMU 重构域（X 50–850，Y 110–510 mm）");
+            status = Calculation::isImuMembraneMethod(s.reconstructionMethod)
+                         ? tr("模型超出 1m 薄膜重构域（X 0–1000，Y 0–1000 mm）")
+                         : tr("模型超出 IMU 重构域（X 50–850，Y 110–510 mm）");
         else if (direct)
             status = tr("直接曲面已就绪，重构域左下角为零高");
         else if (imu)
             status = s.imuReferenceReady ? tr("IMU 参考帧已设置") : tr("请采集 IMU 参考帧");
         else
-            status = s.fbgConfigured ? tr("FBG 标定已设置") : tr("等待 FBG 标定");
+            status = !s.fbgConfigured ? tr("等待 FBG 标定")
+                     : !s.solving ? tr("请在解调仪采集页开始解算")
+                     : tr("FBG 解算运行中");
         present(
             PanelId::Visualization,
             {{"cbox_ReconstructionMethod",
@@ -255,12 +280,30 @@ void VisualizationPresenter::refresh() {
              {"pbtn_CaptureImuReference.enabled",
               imu && !direct && s.imuConnected && s.imuFrameAvailable && !s.configurationPending},
              {"label_ReconstructionStatus", status},
-             {"actionStart.enabled", s.hasModel && !running &&
-                                         (!imu || (imuReady && !s.modelPending && !s.configurationPending))},
+             {"actionStart.enabled", !running && m_model->canStartDisplay()},
              {"actionPause.enabled", s.hasModel && running},
              {"actionStop.enabled", s.hasModel && s.display != application::DisplayState::Stopped},
-             {"actionReset.enabled", s.hasModel}});
+             {"actionReset.enabled", !preview && s.hasModel}});
         selectionChanged(m_model->selectedPoint());
+    } else if (m_panel == PanelId::ReplayPanel) {
+        const bool yzx = s.reconstructionMethod == ReconstructionMethod::YzxFiveIfe;
+        const bool ready = yzx && s.yzxProfileLoaded && s.hasModel && !s.modelPending;
+        const bool recording = s.recording != application::RecordingState::Stopped;
+        const QString source = ready ? QFileInfo(m_model->loadedModelPath()).completeBaseName() +
+                                           QStringLiteral(".replay.json")
+                                     : tr("请载入五梁 STL 和同名 JSON");
+        const QString status = s.yzxReplaying
+            ? (s.display == application::DisplayState::Paused ? tr("已暂停") : tr("回放中"))
+            : s.modelPending ? tr("载入中") : !ready ? tr("等待模型")
+            : !s.yzxHasFileReference ? tr("回放需要含参考波长的 JSON")
+            : recording ? tr("请先停止录制") : tr("待回放");
+        present(m_panel, {{"label_ReplayHint.visible", !yzx},
+                          {"group_YzxReplay.visible", yzx},
+                          {"label_ReplaySource", source},
+                          {"label_ReplayStatus", status},
+                          {"pbtn_YzxReplay.enabled", s.yzxReplaying || (ready && s.yzxHasFileReference && !recording)},
+                          {"pbtn_YzxReplay", s.yzxReplaying ? tr("停止回放") : tr("实测回放")}});
+        poll();
     } else if (m_panel == PanelId::InfoPanel) {
         const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
         present(PanelId::InfoPanel,
@@ -273,7 +316,23 @@ void VisualizationPresenter::refresh() {
     }
 }
 void VisualizationPresenter::poll() {
-    if (!m_model || m_panel != PanelId::InfoPanel)
+    if (!m_model)
+        return;
+    if (m_panel == PanelId::ReplayPanel) {
+        const int total = m_model->yzxReplayFrameCount();
+        const auto result = m_model->displayedResult();
+        const auto frame = result ? result->sourceFrame : nullptr;
+        const quint64 revision = total && frame && frame->protocolId == QStringLiteral("YZX.Replay")
+                                     ? frame->revision : 0;
+        if (revision != m_presentedResult) {
+            m_presentedResult = revision;
+            const QString progress = revision ? tr("%1 / %2 帧").arg((revision - 1) % total + 1).arg(total)
+                                              : QString();
+            present(m_panel, {{"label_ReplayFrame", progress}});
+        }
+        return;
+    }
+    if (m_panel != PanelId::InfoPanel)
         return;
     const auto result = m_model->displayedResult();
     if (!result) {
@@ -283,32 +342,18 @@ void VisualizationPresenter::poll() {
     }
     if (result->revision == m_presentedResult)
         return;
-    QString metric = QStringLiteral("--");
-    if (result->geometrySource == core::GeometrySource::SurfacePositions) {
-        if (!result->deformedModel.isEmpty()) {
-            const auto heights = std::minmax_element(
-                result->deformedModel.cbegin(), result->deformedModel.cend(),
-                [](const QVector<double> &a, const QVector<double> &b) { return a[2] < b[2]; });
-            metric = tr("%1 至 %2 mm").arg(QString::number((*heights.first)[2], 'g', 8),
-                                          QString::number((*heights.second)[2], 'g', 8));
-        }
-    } else {
-        double maximum = 0.0;
-        for (const auto &d : result->displacementMap)
-            if (d.size() == 3)
-                maximum = qMax(maximum, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
-        metric = QString::number(maximum, 'g', 8) + " mm";
-    }
-    present(PanelId::InfoPanel, {{"lab_MaxDeformation", metric}});
+    present(PanelId::InfoPanel, {{"lab_MaxDeformation", resultMetricText(*result)}});
     m_presentedResult = result->revision;
 }
 void VisualizationPresenter::selectionChanged(const visualization::PickedPointInfo &info) {
-    const bool direct = m_model->state().reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
+    const auto method = m_model->state().reconstructionMethod;
+    const bool direct = method == ReconstructionMethod::ImuBSplineSurface;
     present(PanelId::Visualization,
             {{"statusBar_SelectedPoint",
               selectedPointStatus(info.valid ? QString::number(qlonglong(info.pointId)) : QString(),
                                   info.originalPositionMm, info.displayPositionMm, direct,
-                                  !direct || bool(m_model->displayedResult()))}});
+                                  method != ReconstructionMethod::ModelPreview &&
+                                      (!direct || bool(m_model->displayedResult())))}});
     if (info.valid) {
         present(PanelId::KeyPointEdit,
                 {{"edit_IDKeyPoint", QString::number(qlonglong(info.pointId))},

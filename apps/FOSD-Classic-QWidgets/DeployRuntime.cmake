@@ -24,11 +24,14 @@ set(ENV{PATH} "${QtBin};$ENV{PATH}")
 if(DeployDebug)
     set(_qt_options --debug --no-compiler-runtime)
 else()
-    set(_qt_options --release --compiler-runtime)
+    set(_qt_options --release --no-compiler-runtime)
+    foreach(_runtime IN LISTS RuntimeFiles)
+        file(COPY "${_runtime}" DESTINATION "${LibraryDirectory}")
+    endforeach()
 endif()
 execute_process(
     COMMAND "${QtBin}/windeployqt.exe" ${_qt_options}
-        --network --serialport --sql
+        --network --serialport --sql --svg
         --dir "${LibraryDirectory}" --libdir "${LibraryDirectory}"
         --plugindir "${LibraryDirectory}/plugins" "${AppLibrary}"
     RESULT_VARIABLE _qt_result)

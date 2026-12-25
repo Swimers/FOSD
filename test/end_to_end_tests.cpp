@@ -47,14 +47,16 @@ quint32 sequence(int frame) {
 }
 
 double calibratedStrain(int frame, int source) {
-    return 3.0 + 0.5 * (frame + 1) * (source + 1);
+    const int output = recordCount - 1 - source;
+    const double wavelengthOffset = (output - 5) * 0.25;
+    const double correctedDelta = (frame + 1) * (source + 1) + wavelengthOffset;
+    return 3.0 + 0.5 * correctedDelta;
 }
 
 Strain selectedStrains(int frame) {
     Strain strains;
     for (int index = 0; index < recordCount; ++index)
-        strains.push_back(calibratedStrain(frame, recordCount - 1 - index) * (index + 1) +
-                          (index - 5) * 0.25);
+        strains.push_back(calibratedStrain(frame, recordCount - 1 - index));
     return strains;
 }
 
@@ -82,7 +84,7 @@ CalculationConfiguration calibration() {
     for (int index = 0; index < recordCount; ++index) {
         config.strainCalibration.originalWavelength.push_back(reference(index));
         config.channelCalibration.channelIndices.push_back(recordCount - 1 - index);
-        config.channelCalibration.calibrationFactors.push_back(index + 1);
+        config.channelCalibration.calibrationFactors.push_back(1.0);
         config.channelCalibration.calibrationOffsets.push_back((index - 5) * 0.25);
     }
     return config;

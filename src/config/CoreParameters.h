@@ -60,8 +60,11 @@ struct CalibrationStrainData {
 
 struct CalibrationChannelData {
     std::vector<int> channelIndices;        // 校准通道索引数组
-    std::vector<double> calibrationFactors; // 校准因子数组
-    std::vector<double> calibrationOffsets; // 按输出通道顺序，在比例运算后相加；单位与应变相同。空数组表示全零偏置。
+    // Each vector follows the algorithm input order. channelIndices maps that
+    // position to a raw wavelength record. Factors and offsets are applied to
+    // wavelength before the global strain equation.
+    std::vector<double> calibrationFactors; // wavelength scale, positive
+    std::vector<double> calibrationOffsets; // wavelength offset in nm
 };
 
 enum class CalculationAlgorithm { HYY };
@@ -72,19 +75,33 @@ struct CalculationConfiguration {
     CalibrationChannelData channelCalibration; // 校准通道数据
 };
 
+enum class ImuMountingScheme { BSpline800x400 = 0, Membrane1000x1000 = 1 };
+
 struct ImuMountingOrder {
-    // Bus addresses by mounting position. First the low-Y row, then the high-Y row,
-    // from low to high X within each row.
+    // 800x400 mm B-spline scheme: low-Y row (210 mm), then high-Y row (410 mm),
+    // from low to high X (150..750 mm) within each row.
     std::array<int, core::ImuCount> sensorAddresses{{0x50, 0x51, 0x52, 0x53,
                                                      0x54, 0x55, 0x56, 0x57}};
+    // 1000x1000 mm Lagrange/Q8 membrane scheme: high-Y row (750 mm), then low-Y row (250 mm),
+    // from low to high X (125..875 mm) within each row.
+    std::array<int, core::ImuCount> membraneSensorAddresses{{0x50, 0x51, 0x52, 0x53,
+                                                             0x54, 0x55, 0x56, 0x57}};
+    const std::array<int, core::ImuCount> &addressesForScheme(ImuMountingScheme scheme) const {
+        return scheme == ImuMountingScheme::Membrane1000x1000 ? membraneSensorAddresses
+                                                              : sensorAddresses;
+    }
+    bool isSchemeValid(ImuMountingScheme scheme) const;
     bool isValid() const;
 };
 
 struct ReconstructionModelSettings {
     QString hyyIfe = QStringLiteral("data/Model/LeftWing2_new.stl");
     QString wing3FbgIfe = QStringLiteral("data/Model/LeftWing2_new.stl");
+    QString yzxFiveIfe = QStringLiteral("data/Model/YZX5.stl");
     QString imuBSpline = QStringLiteral("data/Model/imu_flat_reference_800x400mm.stl");
     QString imuBSplineSurface = QStringLiteral("data/Model/imu_flat_reference_800x400mm.stl");
+    QString imuLagrange1m = QStringLiteral("data/Model/imu_membrane_1000x1000mm.stl");
+    QString imuQ81m = QStringLiteral("data/Model/imu_membrane_1000x1000mm.stl");
 };
 } // namespace Calculation
 namespace protocol {

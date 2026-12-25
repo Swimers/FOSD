@@ -1,6 +1,6 @@
 # 可视化模块骨架
 
-目录和接口依据 `doc/writing-block.md`，命名空间为 `fosd::visualization`。
+目录和接口依据 [可视化架构设计稿](../../doc/architecture/writing-block.md)，命名空间为 `fosd::visualization`。
 
 当前只实现类的构造/析构、Qt 元对象以及 VTK 交互类所需的标准 New/类型声明；所有业务 API 仅声明，尚无定义，不能调用。没有加载模型、分配渲染对象、绑定窗口、启动定时器或连接业务信号。Control 内的组件指针也保持为空。后续按组件逐步补齐实现，不以空函数或假成功返回值替代业务。
 

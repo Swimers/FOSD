@@ -9,20 +9,17 @@
       <rect>
         <x>0</x>
         <y>0</y>
-        <width>580</width>
+        <width>680</width>
         <height>560</height>
       </rect>
     </property>
     <property name="minimumSize">
       <size>
-        <width>500</width>
-        <height>0</height>
+        <width>660</width>
+        <height>360</height>
       </size>
     </property>
     <layout class="QVBoxLayout" name="layout_ChannelCalibration">
-      <property name="sizeConstraint">
-        <enum>QLayout::SetFixedSize</enum>
-      </property>
       <item>
         <widget class="QLabel" name="label_CalibrationHelp">
           <property name="sizePolicy">
@@ -35,7 +32,7 @@
             <bool>true</bool>
           </property>
           <property name="text">
-            <string>配置 HYY 的12路应变输入，源序号从1开始。输出应变 = 源应变 × 校准倍率 + 偏置；倍率为正数，偏置允许正负数，默认0，单位与应变一致。应用前需完成置零或读取有效标定配置。</string>
+            <string>根据当前 FBG 算法配置传感器顺序。每路先进行波长校正：校准波长 = 原始波长 × 波长倍率 + 波长偏置（nm），再按应变计算系数生成应变，最后按算法输入顺序解算。应用前需完成置零或读取有效标定配置。</string>
           </property>
           <property name="minimumSize">
             <size>
@@ -46,7 +43,32 @@
         </widget>
       </item>
       <item>
-        <layout class="QGridLayout" name="layout_ChannelFactors" columnstretch="0,1,1,1" rowstretch="1,1,1,1,1,1,1,1,1,1,1,1,1">
+        <widget class="QScrollArea" name="scrollArea_Channels">
+          <property name="frameShape">
+            <enum>QFrame::NoFrame</enum>
+          </property>
+          <property name="horizontalScrollBarPolicy">
+            <enum>Qt::ScrollBarAlwaysOff</enum>
+          </property>
+          <property name="widgetResizable">
+            <bool>true</bool>
+          </property>
+          <widget class="QWidget" name="scrollAreaWidgetContents_Channels">
+            <layout class="QVBoxLayout" name="layout_ChannelsScrollContent">
+              <property name="leftMargin">
+                <number>0</number>
+              </property>
+              <property name="topMargin">
+                <number>0</number>
+              </property>
+              <property name="rightMargin">
+                <number>8</number>
+              </property>
+              <property name="bottomMargin">
+                <number>0</number>
+              </property>
+              <item>
+                <layout class="QGridLayout" name="layout_ChannelFactors" columnstretch="0,1,1,1">
           <item row="0" column="0">
             <widget class="QLabel" name="label_InputHeader">
               <property name="text">
@@ -64,7 +86,7 @@
           <item row="0" column="2">
             <widget class="QLabel" name="label_FactorHeader">
               <property name="text">
-                <string>校准倍率</string>
+                <string>波长倍率</string>
               </property>
             </widget>
           </item>
@@ -323,7 +345,7 @@
           <item row="0" column="3">
             <widget class="QLabel" name="label_OffsetHeader">
               <property name="text">
-                <string>偏置（应变）</string>
+                <string>波长偏置（nm）</string>
               </property>
             </widget>
           </item>
@@ -333,7 +355,7 @@
                 <string>0</string>
               </property>
               <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
+                <string>按此解算输入顺序，在原始波长校正后相加；单位为 nm，允许有限正负数，默认 0</string>
               </property>
             </widget>
           </item>
@@ -437,17 +459,34 @@
               </property>
             </widget>
           </item>
-          <item row="12" column="3">
-            <widget class="QLineEdit" name="edit_Sensor12Offset">
-              <property name="text">
-                <string>0</string>
-              </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
-              </property>
-            </widget>
-          </item>
-        </layout>
+                  <item row="12" column="3">
+                    <widget class="QLineEdit" name="edit_Sensor12Offset">
+                      <property name="text">
+                        <string>0</string>
+                      </property>
+                      <property name="toolTip">
+                        <string>按此解算输入顺序，在原始波长校正后相加；单位为 nm，允许有限正负数，默认 0</string>
+                      </property>
+                    </widget>
+                  </item>
+                </layout>
+              </item>
+              <item>
+                <spacer name="spacer_ChannelsBottom">
+                  <property name="orientation">
+                    <enum>Qt::Vertical</enum>
+                  </property>
+                  <property name="sizeHint" stdset="0">
+                    <size>
+                      <width>20</width>
+                      <height>0</height>
+                    </size>
+                  </property>
+                </spacer>
+              </item>
+            </layout>
+          </widget>
+        </widget>
       </item>
       <item>
         <layout class="QHBoxLayout" name="layout_CalibrationActions">

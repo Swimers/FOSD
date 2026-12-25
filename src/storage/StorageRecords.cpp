@@ -132,7 +132,9 @@ bool calibratedRecords(const QString &session, const core::CalibratedDataPtr &da
         return fail(error, QStringLiteral("Calibrated data requires a wavelength source frame"));
     const auto frame =
         std::static_pointer_cast<const core::WavelengthFrame>(data->sourceFrame->data);
-    if (data->calibratedStrains.size() != frame->records.size() ||
+    if ((!data->calibratedWavelengths.isEmpty() &&
+         data->calibratedWavelengths.size() != frame->records.size()) ||
+        data->calibratedStrains.size() != frame->records.size() ||
         data->selectedStrains.isEmpty() ||
         data->selectedStrains.size() != data->sourceIndices.size())
         return fail(error, QStringLiteral("Inconsistent calibrated data and source indices"));

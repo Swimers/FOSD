@@ -57,6 +57,14 @@ void ImuAcquisitionTests::wireFormatAndFraming() {
     QCOMPARE(readHoldingRegisters(0x57, 0x0051, 4), QByteArray::fromHex("57030051000419ee"));
     QVERIFY(readHoldingRegisters(0, 0x0051, 4).isEmpty());
     QVERIFY(readHoldingRegisters(0x50, 0xffff, 4).isEmpty());
+    QCOMPARE(writeSingleRegister(0x50, 0x001a, 0x0051), QByteArray::fromHex("5006001a00516470"));
+    QCOMPARE(writeSingleRegister(0x51, 0x0000, 0x0000), QByteArray::fromHex("510600000000859a"));
+    QByteArray writeReply = writeSingleRegister(0x50, 0x001a, 0x0051);
+    bool writeException = false;
+    quint8 writeExceptionCode = 0;
+    QVERIFY(takeWriteRegisterReply(writeReply, 0x50, 0x001a, 0x0051,
+                                   writeException, writeExceptionCode));
+    QVERIFY(!writeException);
 
     const QByteArray good = QByteArray::fromHex("5003084000e00020008000e87a");
     QByteArray badCrc = good;

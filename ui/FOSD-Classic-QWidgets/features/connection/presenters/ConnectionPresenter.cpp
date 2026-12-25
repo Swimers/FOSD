@@ -1,6 +1,8 @@
 #include "FOSD-Classic-QWidgets/common/PanelPresenter.h"
 #include <QDir>
 #include <QFileInfo>
+#include <QLocale>
+#include "FOSD-Classic-QWidgets/common/ResultMetricText.h"
 #include <QSerialPortInfo>
 #include <QNetworkInterface>
 #include <cmath>
@@ -160,12 +162,6 @@ void ConnectionPresenter::bindModel() {
     if (m_panel != PanelId::Connection)
         return;
     m_historyClock.start();
-    m_receiveLogCleanupTimer.setParent(this);
-    m_receiveLogCleanupTimer.setObjectName("receiveLogCleanupTimer");
-    m_receiveLogCleanupTimer.setInterval(60000);
-    connect(&m_receiveLogCleanupTimer, &QTimer::timeout, this,
-            &ConnectionPresenter::clearReceiveLogs);
-    m_receiveLogCleanupTimer.start();
     QString error;
     m_parameters.read(&m_logSerial, false, &error);
     m_parameters.read(&m_logUdp, false, &error);
@@ -258,7 +254,8 @@ void ConnectionPresenter::refresh() {
     if (!m_model)
         return;
     const auto s = m_model->state();
-    const bool fbg = !Calculation::isImuMethod(s.reconstructionMethod);
+    const bool fbg = Calculation::isFbgMethod(s.reconstructionMethod);
+    const bool yzx = s.reconstructionMethod == Calculation::ReconstructionMethod::YzxFiveIfe;
     if (m_panel == PanelId::ChannelCalibration) {
         presentOwn(m_panel, {{"pbtn_SenerSet.enabled", fbg && !s.configurationPending}});
         return;
@@ -290,17 +287,90 @@ void ConnectionPresenter::refresh() {
                              : tr("关闭")},
         {"pbtn_SaveDynamic", recording},
         {"pbtn_SaveDynamic.enabled", !pending && (recording || int(prefs.dataTypes) != 0)},
-        {"pbtn_CalculationStart.enabled", fbg && !s.solving},
+        {"pbtn_CalculationStart.enabled", fbg && !s.solving && s.fbgConfigured && !s.configurationPending},
         {"pbtn_CalculationStop.enabled", fbg && s.solving},
-        {"pbtn_WaveLengthReset.enabled", fbg && !s.configurationPending},
-        {"pbtn_ConfigRead.enabled", fbg && !s.configurationPending},
-        {"pbtn_ParaSet.enabled", fbg && !s.configurationPending},
-        {"pbtn_ParaRest.enabled", fbg && !s.configurationPending},
+        {"pbtn_WaveLengthReset.enabled", fbg && !s.yzxReplaying && !s.configurationPending},
+        {"pbtn_ConfigRead.enabled", fbg && !yzx && !s.configurationPending},
+        {"pbtn_ParaSet.enabled", fbg && !yzx && !s.configurationPending},
+        {"pbtn_ParaRest.enabled", fbg && !yzx && !s.configurationPending},
         {"switch_DataSource", s.wavelengthSource == protocol::WavelengthSource::Serial}};
     const QVariantMap storageFields = storageConfigFields(prefs, !recording);
     for (auto it = storageFields.constBegin(); it != storageFields.constEnd(); ++it)
         fields.insert(it.key(), it.value());
     present(PanelId::Connection, fields);
+    publishRuntimeStatus(s);
+}
+
+void ConnectionPresenter::publishRuntimeStatus(const application::WorkbenchState &state) {
+    using application::RecordingState;
+    using Calculation::ReconstructionMethod;
+    const QString empty = QStringLiteral("--");
+    QLocale locale;
+    const bool direct = state.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
+    const auto result = state.solving && !state.configurationPending && !state.modelPending
+                            ? m_model->result() : nullptr;
+
+    QString solveStatus;
+    if (state.reconstructionMethod == ReconstructionMethod::ModelPreview)
+        solveStatus = tr("模型预览");
+    else if (state.configurationPending)
+        solveStatus = tr("正在应用配置");
+    else if (!state.solving)
+        solveStatus = tr("未启动");
+    else if (!state.hasModel || state.modelPending)
+        solveStatus = tr("等待模型就绪");
+    else if (state.yzxReplaying)
+        solveStatus = state.display == application::DisplayState::Paused ? tr("回放暂停") : tr("正在回放");
+    else
+        solveStatus = result ? tr("解算运行中") : tr("等待首个结果");
+
+    QString inputs = empty;
+    if (result) {
+        if (result->revision != m_metricRevision) {
+            m_metricText = resultMetricText(*result, 4);
+            m_metricRevision = result->revision;
+        }
+        if (!result->strains.isEmpty()) {
+            inputs = tr("%1 点").arg(locale.toString(result->strains.size()));
+        } else if (result->sourceFrame) {
+            const auto imu = std::dynamic_pointer_cast<const core::ImuFrame>(result->sourceFrame->data);
+            if (imu)
+                inputs = tr("%1 路").arg(locale.toString(qulonglong(imu->samples.size())));
+        }
+    } else {
+        m_metricRevision = 0;
+    }
+
+    QString recordingStatus;
+    if (state.recording == RecordingState::Starting)
+        recordingStatus = tr("正在打开文件");
+    else if (state.recording == RecordingState::Stopping)
+        recordingStatus = tr("正在完成写入");
+    else if (state.recording == RecordingState::Recording)
+        recordingStatus = state.recordingRows ? tr("正在记录") : tr("等待首批数据");
+    else if (!state.recordingError.isEmpty())
+        recordingStatus = tr("记录失败");
+    else
+        recordingStatus = state.recordingPath.isEmpty() ? tr("未开始") : tr("记录已结束");
+
+    const QString bytes = state.recordingBytes < 0
+                              ? empty : locale.formattedDataSize(state.recordingBytes, 1);
+    const QVariantMap fields{
+        {"label_SolveRuntimeState", solveStatus},
+        {"label_SolveInputCount", inputs},
+        {"label_SolveMetricName", direct ? tr("高度范围") : tr("最大位移")},
+        {"label_SolveMetricValue", result ? m_metricText : empty},
+        {"label_RecordingRuntimeState", recordingStatus},
+        {"label_RecordingFileSize", bytes},
+        {"label_RecordingRows", state.recordingPath.isEmpty()
+                                    ? empty : tr("%1 行").arg(locale.toString(state.recordingRows))},
+        {"_recordingFilePath", state.recordingPath},
+        {"_recordingRuntimeError", state.recordingError}
+    };
+    if (fields != m_presentedRuntimeStatus) {
+        present(PanelId::Connection, fields);
+        m_presentedRuntimeStatus = fields;
+    }
 }
 
 bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap &fields,
@@ -314,7 +384,8 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         configuration.channelCalibration.channelIndices.clear();
         configuration.channelCalibration.calibrationFactors.clear();
         configuration.channelCalibration.calibrationOffsets.clear();
-        for (int i = 1; i <= 12; ++i) {
+        const int sensorCount = m_model->calibrationSensorCount();
+        for (int i = 1; i <= sensorCount; ++i) {
             bool indexOk = false, factorOk = false, offsetOk = false;
             const int source =
                 text(f, QStringLiteral("edit_Sensor%1Order").arg(i)).toInt(&indexOk) - 1;
@@ -322,9 +393,10 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
                 text(f, QStringLiteral("edit_Sensor%1Para").arg(i)).toDouble(&factorOk);
             const double offset =
                 text(f, QStringLiteral("edit_Sensor%1Offset").arg(i)).toDouble(&offsetOk);
-            if (!indexOk || !factorOk || !offsetOk || !std::isfinite(offset)) {
+            if (!indexOk || !factorOk || !offsetOk || source < 0 ||
+                !std::isfinite(factor) || factor <= 0.0 || !std::isfinite(offset)) {
                 success = false;
-                message = tr("输入 %1：源序号、倍率和偏置必须为有效数值，偏置须为有限数值").arg(i);
+                message = tr("输入 %1：源序号、波长倍率和波长偏置必须为有效数值，倍率须大于0").arg(i);
                 return success;
             }
             configuration.channelCalibration.channelIndices.push_back(source);
@@ -347,10 +419,8 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         success = m_model->setCalculationRunning(start, &message);
         if (!success)
             return false;
-        const bool m_solving = m_model->state().solving;
-        message = m_solving ? tr("解算已启动，等待有效数据") : tr("解算已停止，通信继续");
-        updates["pbtn_CalculationStart.enabled"] = !m_solving;
-        updates["pbtn_CalculationStop.enabled"] = m_solving;
+        message = start ? tr("解算已启动，可在三维变形场启动显示")
+                        : tr("解算和三维显示已停止，通信继续");
         m_model->notice(message);
     } else if (action == "pbtn_ConfigRead") {
         success = m_model->loadCalibration(&message);
@@ -546,6 +616,36 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         m_showRawHex[channel] = fields.value(action).toBool();
         m_resetTraffic[channel] = true;
         message = tr("已切换原始 Hex 附加行显示");
+    } else if (action == "ckbox_SerialAutoTrim" || action == "ckbox_UdpAutoTrim" || action == "ckbox_TcpAutoTrim") {
+        const int channel =
+            action == "ckbox_SerialAutoTrim" ? 0 : action == "ckbox_UdpAutoTrim" ? 1 : 2;
+        const bool enabled = fields.value(action).toBool();
+        m_autoTrim[channel] = enabled;
+        const char *spinNames[] = {"spin_SerialMaxLines", "spin_UdpMaxLines", "spin_TcpMaxLines"};
+        updates[QStringLiteral("%1.enabled").arg(spinNames[channel])] = enabled;
+        if (enabled) {
+            auto &entries = m_traffic[channel];
+            while (entries.size() > m_maxLogLines[channel]) {
+                m_trafficBytes[channel] -= entries.first().rawBytes.size();
+                entries.removeFirst();
+            }
+        }
+        m_resetTraffic[channel] = true;
+        message = enabled ? tr("已启用行数上限（保留最新 %1 条）").arg(m_maxLogLines[channel])
+                          : tr("已关闭行数上限（仅手动清空）");
+    } else if (action == "spin_SerialMaxLines" || action == "spin_UdpMaxLines" || action == "spin_TcpMaxLines") {
+        const int channel =
+            action == "spin_SerialMaxLines" ? 0 : action == "spin_UdpMaxLines" ? 1 : 2;
+        m_maxLogLines[channel] = qBound(10, fields.value(action).toInt(), 10000);
+        if (m_autoTrim[channel]) {
+            auto &entries = m_traffic[channel];
+            while (entries.size() > m_maxLogLines[channel]) {
+                m_trafficBytes[channel] -= entries.first().rawBytes.size();
+                entries.removeFirst();
+            }
+        }
+        m_resetTraffic[channel] = true;
+        message = tr("已设置日志保留上限为 %1 条").arg(m_maxLogLines[channel]);
     } else if (action == "cbox_SerialDisplayMode" || action == "cbox_UdpDisplayMode" || action == "cbox_TcpDisplayMode") {
         const int channel =
             action == "cbox_SerialDisplayMode" ? 0 : action == "cbox_UdpDisplayMode" ? 1 : 2;
@@ -736,6 +836,10 @@ void ConnectionPresenter::poll() {
     //  守卫
     if (!m_model || m_panel != PanelId::Connection)
         return;
+    if (!m_runtimePollClock.isValid() || m_runtimePollClock.hasExpired(400)) {
+        m_runtimePollClock.start();
+        publishRuntimeStatus(m_model->state());
+    }
     const auto m_frame = m_model->frame();
     QVariantMap raw;
     flushUdpTraffic();
@@ -743,12 +847,18 @@ void ConnectionPresenter::poll() {
     for (int i = 0; i < 3; ++i) {
         QVariantList entries;
         for (const auto &entry : m_traffic[i]) {
-            if (m_resetTraffic[i] || entry.id > m_publishedTrafficId[i])
-                entries.append(
-                    QVariantMap{{"text", formatTraffic(i, entry)}, {"outgoing", entry.outgoing}});
+            if (m_resetTraffic[i] || entry.id > m_publishedTrafficId[i]) {
+                const auto parts = formatTrafficParts(i, entry);
+                entries.append(QVariantMap{{"header", parts.first},
+                                           {"data", parts.second},
+                                           {"text", parts.first + '\n' + parts.second},
+                                           {"outgoing", entry.outgoing}});
+            }
         }
         if (!entries.isEmpty() || m_resetTraffic[i])
-            raw[names[i]] = QVariantMap{{"entries", entries}, {"clear", m_resetTraffic[i]}};
+            raw[names[i]] = QVariantMap{{"entries", entries},
+                                        {"clear", m_resetTraffic[i]},
+                                        {"maxBlocks", m_autoTrim[i] ? m_maxLogLines[i] : 0}};
         if (!m_traffic[i].isEmpty())
             m_publishedTrafficId[i] = m_traffic[i].last().id;
         m_resetTraffic[i] = false;
@@ -761,14 +871,22 @@ void ConnectionPresenter::poll() {
         const auto frame = std::dynamic_pointer_cast<const core::WavelengthFrame>(m_frame->data);
         if (frame) {
             QVariantList rows;
+            QSet<QString> currentKeys;
+            const double now = m_historyClock.elapsed() / 1000.0;
             for (const auto &record : frame->records) {
                 const auto key = QString("CH%1_%2").arg(record.channel).arg(record.sensor);
+                currentKeys.insert(key);
                 auto &samples = m_history[key];
                 // 保留 300 个点数据
-                samples.append(
-                    QVariant(QVariantList{m_historyClock.elapsed() / 1000.0, record.wavelength}));
+                samples.append(QVariant(QVariantList{now, record.wavelength}));
                 while (samples.size() > 300)
                     samples.removeFirst();
+            }
+            for (auto it = m_history.begin(); it != m_history.end();) {
+                if (!currentKeys.contains(it.key()))
+                    it = m_history.erase(it);
+                else
+                    ++it;
             }
             QVariantList series;
             for (auto it = m_history.constBegin(); it != m_history.constEnd(); ++it) {
@@ -865,22 +983,26 @@ void ConnectionPresenter::appendTraffic(Channel channel, const QByteArray &bytes
     auto &entries = m_traffic[i];
     entries.append(entry);
     m_trafficBytes[i] += entry.rawBytes.size();
-    if (m_trafficBytes[i] > 128 * 1024)
-        m_resetTraffic[i] = true; // Prune the document as well as the byte cache.
-    // Keep complete normal datagrams while bounding serial/TCP bursts and
-    // retained debug history. This limit also applies while Hex is hidden.
-    while (entries.size() > 200 || m_trafficBytes[i] > 128 * 1024) {
-        m_trafficBytes[i] -= entries.first().rawBytes.size();
-        entries.removeFirst();
+    if (m_autoTrim[i]) {
+        if (m_trafficBytes[i] > 128 * 1024)
+            m_resetTraffic[i] = true; // Prune the document as well as the byte cache.
+        // Keep complete normal datagrams while bounding serial/TCP bursts and
+        // retained debug history. This limit also applies while Hex is hidden.
+        while (entries.size() > m_maxLogLines[i] || m_trafficBytes[i] > 128 * 1024) {
+            m_trafficBytes[i] -= entries.first().rawBytes.size();
+            entries.removeFirst();
+        }
     }
 }
 
-QString ConnectionPresenter::formatTraffic(int channel, const TrafficEntry &entry) const {
+QPair<QString, QString> ConnectionPresenter::formatTrafficParts(int channel,
+                                                                  const TrafficEntry &entry) const {
     const char *names[] = {"SERIAL", "UDP", "TCP"};
-    QString line = QStringLiteral("[%1] %2 %3 | %4 | %5 B")
-                       .arg(entry.at.toString("yyyy-MM-dd HH:mm:ss.zzz"), names[channel],
-                            entry.outgoing ? tr("TX 发送请求") : tr("RX 接收"), entry.endpoint)
-                       .arg(entry.byteCount);
+    const QString header = QStringLiteral("[%1] %2 %3 | %4 | %5 B")
+                               .arg(entry.at.toString("yyyy-MM-dd HH:mm:ss.zzz"), names[channel],
+                                    entry.outgoing ? tr("TX 发送请求") : tr("RX 接收"),
+                                    entry.endpoint)
+                               .arg(entry.byteCount);
     QString dataLine = entry.summary;
     if (entry.showPayload) {
         const QString payload = m_rawHex[channel]
@@ -896,21 +1018,25 @@ QString ConnectionPresenter::formatTraffic(int channel, const TrafficEntry &entr
         if (entry.byteCount > entry.preview.size())
             dataLine += tr(" …（预览已截断）");
     }
-    QString result = line + '\n' + dataLine;
     if (m_showRawHex[channel]) {
         // Very long unbroken lines make QTextLayout expensive. Normal packets
         // stay on one line; large batches use bounded-width 32-byte rows.
         if (entry.rawBytes.size() <= 256)
-            result += '\n' + QString::fromLatin1(entry.rawBytes.toHex(' ').toUpper());
+            dataLine += '\n' + QString::fromLatin1(entry.rawBytes.toHex(' ').toUpper());
         else {
             for (int offset = 0; offset < entry.rawBytes.size(); offset += 32)
-                result += '\n' + QString::fromLatin1(entry.rawBytes.mid(offset, 32).toHex(' ').toUpper());
+                dataLine += '\n' + QString::fromLatin1(entry.rawBytes.mid(offset, 32).toHex(' ').toUpper());
         }
         if (entry.byteCount > entry.rawBytes.size())
-            result += tr(" …（原始 Hex 已截断，显示 %1/%2 B）")
+            dataLine += tr(" …（原始 Hex 已截断，显示 %1/%2 B）")
                           .arg(entry.rawBytes.size()).arg(entry.byteCount);
     }
-    return result;
+    return qMakePair(header, dataLine);
+}
+
+QString ConnectionPresenter::formatTraffic(int channel, const TrafficEntry &entry) const {
+    const auto parts = formatTrafficParts(channel, entry);
+    return parts.first + '\n' + parts.second;
 }
 
 QString ConnectionPresenter::udpLogEntry() const {
@@ -1043,8 +1169,17 @@ void ConnectionPresenter::publishCalibration() {
          {"textEdit_BPara",
           QString::number(m_model->configuration().strainCalibration.B, 'g', 12)}});
     QVariantMap fields;
-    for (int i = 0; i < 12; ++i) {
-        const auto &channels = m_model->configuration().channelCalibration;
+    fields["label_CalibrationHelp"] =
+        tr("当前算法需要 %1 路输入。先按源波长序号重排，再进行波长倍率和 nm 偏置校正，之后计算应变并送入 IFE。")
+            .arg(m_model->calibrationSensorCount());
+    const auto &channels = m_model->configuration().channelCalibration;
+    const int sensorCount = m_model->calibrationSensorCount();
+    for (int i = 0; i < 30; ++i) {
+        const bool visible = i < sensorCount;
+        fields[QStringLiteral("label_Channel%1.visible").arg(i + 1)] = visible;
+        fields[QStringLiteral("edit_Sensor%1Order.visible").arg(i + 1)] = visible;
+        fields[QStringLiteral("edit_Sensor%1Para.visible").arg(i + 1)] = visible;
+        fields[QStringLiteral("edit_Sensor%1Offset.visible").arg(i + 1)] = visible;
         fields[QStringLiteral("edit_Sensor%1Order").arg(i + 1)] = QString::number(
             i < int(channels.channelIndices.size()) ? channels.channelIndices[size_t(i)] + 1
                                                     : i + 1);

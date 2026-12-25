@@ -8,11 +8,6 @@ import re
 import subprocess
 from pathlib import Path
 
-DEFAULT_MODELS = {
-    "data/model/leftwing2_new.stl",
-    "data/model/imu_flat_reference_800x400mm.stl",
-}
-
 
 def forbidden(path):
     normalized = path.replace("\\", "/").lower()
@@ -20,7 +15,6 @@ def forbidden(path):
     # legitimately be named "data" (for example ui/.../features/data).
     if normalized.startswith("data/") and not (
         normalized == "data/qss" or normalized.startswith("data/qss/")
-        or normalized == "data/model" or normalized in DEFAULT_MODELS
     ):
         return True
     return normalized.startswith(("build/", "bulid/")) or bool(

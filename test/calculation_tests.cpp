@@ -6,6 +6,8 @@
 #include "protocol/parsers/MPWavelengthParser.h"
 #include "communication/PacketDecoders.h"
 #include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonArray>
 #include <QSignalSpy>
 #include <QUdpSocket>
 #include <QtEndian>
@@ -204,6 +206,126 @@ class CalculationTests : public QObject {
     Q_OBJECT
     ParameterTestIsolation m_parameterIsolation;
 private slots:
+    void yzxWavelengthOrdering() {
+        core::WavelengthFrame frame;
+        for (int i = 29; i >= 0; --i) {
+            core::WavelengthRecord record;
+            record.channel = quint8(i / 6 * 2 + 1);
+            record.sensor = quint8(i % 6 + 1);
+            record.wavelength = 1550.f + i;
+            frame.records.append(record);
+        }
+        frame.recordCount = 30;
+        auto v = YzxFiveIFE::wavelengths(frame);
+        QCOMPARE(v.size(), size_t(30));
+        QCOMPARE(v.front(), 1550.);
+        QCOMPARE(v.back(), 1579.);
+        QVERIFY(YzxFiveIFE::directional(v, v) == Strain(30, 0.));
+        frame.records[0] = frame.records[1];
+        QVERIFY(YzxFiveIFE::wavelengths(frame).empty());
+        QVERIFY(YzxFiveIFE::directional(v, Strain(30, 0.)).empty());
+        QVERIFY(!YzxFiveIFE(QJsonObject()).isValid());
+    }
+    void yzxMeasuredScans() {
+        if (!qEnvironmentVariableIsSet("YZX_MODEL_ROOT"))
+            QSKIP("Run tools/yzx/prepare.py and set YZX_MODEL_ROOT");
+        const QString base = qEnvironmentVariable("YZX_MODEL_ROOT") + "/data/Model/YZX5";
+        QFile settings(base + ".json"), scans(base + ".replay.json");
+        QVERIFY(settings.open(QIODevice::ReadOnly) && scans.open(QIODevice::ReadOnly));
+        auto profile = QJsonDocument::fromJson(settings.readAll()).object();
+        YzxFiveIFE solver(profile);
+        QVERIFY(solver.isValid());
+        Strain reference;
+        for (auto v : profile["referenceNm"].toArray())
+            reference.push_back(v.toDouble());
+        auto frames = QJsonDocument::fromJson(scans.readAll()).array();
+        QCOMPARE(frames.size(), 417);
+        double minimum = 1e9, maximum = -1e9;
+        for (auto scan : frames) {
+            Strain wavelengths;
+            for (auto v : scan.toArray())
+                wavelengths.push_back(float(v.toDouble()));
+            auto dofs = solver.calculateDofs(YzxFiveIFE::directional(wavelengths, reference));
+            QCOMPARE(dofs.size(), size_t(46));
+            for (int j = 0; j < 6; ++j) {
+                QCOMPARE(dofs[j], 0.);
+                QCOMPARE(dofs[30 + j], 0.);
+            }
+            minimum = std::min(minimum, dofs[13]);
+            maximum = std::max(maximum, dofs[13]);
+            for (auto marker : profile["markers"].toArray()) {
+                auto p = marker.toArray();
+                Point3D pos;
+                pos.x = p[0].toDouble();
+                pos.y = p[1].toDouble();
+                pos.z = p[2].toDouble();
+                for (double delta : solver.calculateDisplacement(pos, dofs))
+                    QVERIFY(std::isfinite(delta));
+            }
+        }
+        QVERIFY(maximum - minimum > 1);
+        qInfo() << "YZX measured frames and node 3 UY range (mm)" << frames.size() << minimum
+                << maximum;
+    }
+    void yzxMatlab() {
+        if (!qEnvironmentVariableIsSet("YZX_REFERENCE"))
+            QSKIP("Set YZX_REFERENCE to the private MATLAB export");
+        QFile input(qEnvironmentVariable("YZX_REFERENCE"));
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        const auto cases = QJsonDocument::fromJson(input.readAll()).object()["cases"].toObject();
+        for (const QString &name : {QStringLiteral("exp1"), QStringLiteral("five")}) {
+            const auto g = cases[name].toObject();
+            YzxFiveIFE solver(g);
+            QVERIFY(solver.isValid());
+            Strain eps;
+            auto flatten = [](QJsonArray rows) {
+                Strain out;
+                for (auto row : rows)
+                    for (auto entry : row.toArray())
+                        out.push_back(entry.toDouble());
+                return out;
+            };
+            eps = flatten(g["measurements"].toArray());
+            auto expected = flatten(g["nodes"].toArray());
+            const auto mid = flatten(g["mid"].toArray());
+            expected.insert(expected.end(), mid.begin(), mid.end());
+            auto d = solver.calculateDofs(eps);
+            QCOMPARE(d.size(), size_t(46));
+            QCOMPARE(expected.size(), d.size());
+            double maxD = 0., maxLocal = 0.;
+            for (size_t j = 0; j < d.size(); ++j)
+                maxD = std::max(maxD, std::abs(d[j] - expected[j]));
+            for (int i = 0; i < 5; ++i) {
+                auto checks = flatten(g["check"].toArray().at(i).toArray());
+                QCOMPARE(checks.size(), size_t(30));
+                for (int j = 0; j < 5; ++j) {
+                    auto v = solver.sampleLocal(i, 225. * j, d);
+                    for (int k = 0; k < 6; ++k)
+                        maxLocal = std::max(maxLocal, std::abs(v[k] - checks[6 * j + k]));
+                }
+            }
+            qInfo() << name << "max DOF / local sample absolute differences (mm,rad)" << maxD
+                    << maxLocal;
+            QVERIFY(maxD < 1e-7 && maxLocal < 1e-7);
+            // Mirror across the A-B symmetry plane in XZ to match calculateDisplacement.
+            constexpr double root = 0.86602540378443864676;
+            const double px = 449.445, pz = -897.927;
+            Point3D p;
+            p.x = 0.5 * px + root * pz;
+            p.z = root * px - 0.5 * pz;
+            const auto u = solver.calculateDisplacement(p, d);
+            const double ux = (0.5 * u[0] + root * u[2]) * 1000.;
+            const double uy = u[1] * 1000.;
+            const double uz = (root * u[0] - 0.5 * u[2]) * 1000.;
+            QVERIFY(std::abs(ux - expected[6]) < 1e-7);
+            QVERIFY(std::abs(uy - expected[7]) < 1e-7);
+            QVERIFY(std::abs(uz - expected[8]) < 1e-7);
+            QVERIFY(solver.calculateDofs(Strain(30)) == NodeDofs(46));
+            eps[4] = std::numeric_limits<double>::quiet_NaN();
+            QVERIFY(solver.calculateDofs(eps).empty());
+            QVERIFY(solver.calculateDofs(Strain(29)).empty());
+        }
+    }
     void init() {
         m_parameterIsolation.reset();
     }
@@ -695,16 +817,18 @@ void CalculationTests::calibrationFormulaAndSelection() {
     calibration->setCalibrationChannelData(channels);
     QVERIFY(calibration->checkPara());
     const auto strains = calibration->applyCalibration({1002, 2004, 3006});
-    QVERIFY(strains == Strain({4, 5, 6}));
-    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({12, 12}));
+    QVERIFY(strains == Strain({1006, 5, 1509}));
+    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({1509, 1006}));
     channels.calibrationOffsets = {1.5, -0.25};
     calibration->setCalibrationChannelData(channels);
     QVERIFY(calibration->checkPara());
     QVERIFY(calibration->getCalibrationChannelData().calibrationOffsets == Strain({1.5, -0.25}));
-    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({13.5, 11.75}));
+    const auto offsetStrains = calibration->applyCalibration({1002, 2004, 3006});
+    QVERIFY(offsetStrains == Strain({1005.875, 5, 1509.75}));
+    QVERIFY(calibration->rearrangeCalibration(offsetStrains) == Strain({1509.75, 1005.875}));
     channels.calibrationOffsets = {0, 0};
     calibration->setCalibrationChannelData(channels);
-    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({12, 12}));
+    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({1509, 1006}));
     calibration->initializeCalibration();
     QVERIFY(!calibration->checkPara());
     QCOMPARE(calibration->getCalibrationStrainData().calibrationFactor, 0.00075);
@@ -751,10 +875,10 @@ void CalculationTests::calibrationRejectsInvalidInputs() {
     overflow.calibrationOffsets[0] = std::numeric_limits<double>::max();
     calibration.setCalibrationChannelData(overflow);
     QVERIFY(calibration.checkPara());
-    Strain large(12, 0.0);
+    Wavelength large(12, 1000.0);
     large[0] = std::numeric_limits<double>::max();
-    QVERIFY(calibration.rearrangeCalibration(large).empty());
-    QVERIFY(calibration.lastError().contains("overflowed"));
+    QVERIFY(calibration.applyCalibration(large).empty());
+    QVERIFY(calibration.lastError().contains("invalid wavelength"));
     calibration.setCalibrationChannelData(config.channelCalibration);
     for (double value :
          {0.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
@@ -780,7 +904,7 @@ void CalculationTests::channelOffsetsReachWorkerAndRejectInvalidUpdates() {
     QSignalSpy errors(&control, &CalculationControl::errorOccurred);
     auto configuration = settings();
     configuration.channelCalibration.channelIndices = {0, 2, 1};
-    configuration.channelCalibration.calibrationFactors = {2, 3, 4};
+    configuration.channelCalibration.calibrationFactors = {1, 1, 1};
     configuration.channelCalibration.calibrationOffsets = {-0.5, 0.25, 0.0};
     control.setConfiguration(configuration);
     control.setModel(model());
@@ -790,11 +914,12 @@ void CalculationTests::channelOffsetsReachWorkerAndRejectInvalidUpdates() {
     QCOMPARE(hardware.count(), 1);
     const auto calibrated = qvariant_cast<core::CalibratedDataPtr>(hardware[0][0]);
     QVERIFY(calibrated);
-    QCOMPARE(calibrated->calibratedStrains[0], 1.0); // Wavelength stage has no channel offset.
-    QVERIFY(calibrated->selectedStrains == QVector<double>({1.5, 0.25, 0.0}));
+    QCOMPARE(calibrated->calibratedWavelengths[0], 1000.5);
+    QCOMPARE(calibrated->calibratedStrains[0], 0.5);
+    QVERIFY(calibrated->selectedStrains == QVector<double>({0.5, 0.25, 0.0}));
     QVERIFY(control.dataModel()->latest()->strains == calibrated->selectedStrains);
-    QCOMPARE(control.dataModel()->latest()->nodeDofs[0], 1.5);
-    QCOMPARE(control.dataModel()->latest()->displacementMap.value(0)[0], 1.5);
+    QCOMPARE(control.dataModel()->latest()->nodeDofs[0], 0.5);
+    QCOMPARE(control.dataModel()->latest()->displacementMap.value(0)[0], 0.5);
 
     configuration.channelCalibration.calibrationOffsets = {0.0};
     control.setConfiguration(configuration);
@@ -806,7 +931,7 @@ void CalculationTests::channelOffsetsReachWorkerAndRejectInvalidUpdates() {
     control.submitFrame(frame(1001.0f, 2));
     QTRY_COMPARE(results.count(), 2);
     QCOMPARE(control.dataModel()->latest()->configurationRevision, quint64(1));
-    QCOMPARE(control.dataModel()->latest()->nodeDofs[0], 1.5);
+    QCOMPARE(control.dataModel()->latest()->nodeDofs[0], 0.5);
 }
 
 void CalculationTests::opaqueAlgorithmData() {

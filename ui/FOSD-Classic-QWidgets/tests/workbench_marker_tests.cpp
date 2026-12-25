@@ -170,9 +170,9 @@ private slots:
         file.write("solid t\nfacet normal 0 0 1\nouter loop\nvertex 250 310 0\n"
                    "vertex 450 310 0\nvertex 250 410 0\nendloop\nendfacet\nendsolid t\n");
         file.close();
+        QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSpline));
         QVERIFY(runtime.loadModel(file.fileName()));
         QTRY_VERIFY(!runtime.state().configurationPending && !runtime.state().modelPending);
-        QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSpline));
         QCOMPARE(runtime.keyPointShape(), KeyPointShape::Cube);
         QCOMPARE(shape->currentIndex(), 1);
         QVERIFY(xAxis->isEnabled() && imu->isEnabled());
@@ -277,9 +277,9 @@ private slots:
         KeyPointSelectView display;
         ModelPanelPresenter displayPresenter(PanelId::KeyPointSelect, &display);
         displayPresenter.setModel(&runtime);
+        QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSplineSurface));
         QVERIFY(runtime.loadModel(file.fileName()));
         QTRY_VERIFY(!runtime.state().modelPending);
-        QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSplineSurface));
 
         // Add external point ID 5000 at (150, 210, 0) through the UI presenter.
         auto *source = display.findChild<QComboBox *>("cbox_PointSource");

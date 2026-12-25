@@ -10,18 +10,17 @@ $testRoot = [IO.Path]::GetFullPath($ResultsDir)
 if (Test-Path -LiteralPath $testRoot) { throw 'Use a new, empty test result directory.' }
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 $results = [Collections.Generic.List[object]]::new()
+$server = $null
 $held = $null
 $child = $null
 $outside = $null
 $executable = 'UpdaterFixture.exe'
 $product = 'Updater-Fixture'
 $clientScript = Join-Path $updater 'UpdateClient.ps1'
-$publishScript = Join-Path $updater 'Publish-GitHubRelease.ps1'
+$publishScript = Join-Path $updater 'Publish-Update.ps1'
 $packScript = Join-Path $updater 'Pack-Release.ps1'
 $repository = Join-Path $testRoot 'repository'
 $install = Join-Path $testRoot 'install'
-$manifestUrl = [uri]'https://github.com/FOSD-Test/Fixture/releases/latest/download/manifest.json'
-$packageUrl = 'https://github.com/FOSD-Test/Fixture/releases/download/V3.0.1/package.zip'
 
 function Assert-True([bool]$Value, [string]$Message) { if (-not $Value) { throw $Message } }
 function Put([string]$Path, [string]$Text) {
@@ -50,8 +49,11 @@ function Case([string]$Name, [scriptblock]$Action) {
     }
 }
 function Client([switch]$Check, [switch]$Force, [switch]$Launch) {
-    & $fixtureClient -ManifestUrl $manifestUrl -InstallDir $install -Product $product -Executable $executable `
-        -CheckOnly:$Check -ForceStop:$Force -StartAfterUpdate:$Launch -GracefulCloseSeconds 1
+    & $clientScript -ManifestUrl $manifestUrl -InstallDir $install -Product $product -Executable $executable `
+        -AllowInsecureHttp -CheckOnly:$Check -ForceStop:$Force -StartAfterUpdate:$Launch -GracefulCloseSeconds 1
+}
+function Publish([string]$Archive) {
+    & $publishScript -PackagePath $Archive -Version '3.0.1' -Repository $repository -Product $product -Executable $executable | Out-Null
 }
 function New-Zip([string]$Path, [hashtable]$Files) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -89,70 +91,57 @@ try {
         Assert-True (-not (Test-GitHubRedirectTarget $githubManifest ([uri]'https://downloads.example.com/package.zip'))) 'Unknown redirect host was accepted.'
         Assert-True (-not (Test-GitHubRedirectTarget $githubManifest ([uri]'http://release-assets.githubusercontent.com/package.zip'))) 'HTTPS downgrade was accepted.'
         Assert-True (-not (Test-GitHubRedirectTarget $githubManifest ([uri]'https://release-assets.githubusercontent.com:444/package.zip'))) 'Nonstandard redirect port was accepted.'
-        Assert-True (-not (Test-GitHubRedirectTarget ([uri]'https://updates.example.com/manifest.json') $assetHost)) 'Non-GitHub source was allowed to redirect off-host.'
-        foreach ($invalid in @('http://github.com/Swimers/FOSD/releases/latest/download/manifest.json',
-            'https://updates.example.com/manifest.json', $githubPackage)) {
-            Expect-Failure { Assert-UpdateManifestUrl ([uri]$invalid) } 'GitHub Release HTTPS'
-        }
+        Assert-True (-not (Test-GitHubRedirectTarget ([uri]'https://updates.example.com/manifest.json') $assetHost)) 'LAN source was allowed to redirect off-host.'
     }
     Case 'Package a clean release ZIP and feed it to publisher' {
         $deploy = Join-Path $testRoot 'pack-source'
         $packOutput = Join-Path $testRoot 'pack-output'
-        $models = Join-Path $testRoot 'pack-models'
-        foreach ($modelPath in Get-BundledModelPaths) { Put (Join-Path $models (Split-Path -Leaf $modelPath)) 'default model' }
         [IO.File]::WriteAllBytes((Join-Path $testRoot 'fixture-copy.exe'), [byte[]]@(1, 2, 3, 4))
         foreach ($runtime in @(
+            'lib/FOSD-Classic-Application.dll', 'extra/msvcp140.dll', 'vcruntime140.dll',
             'Qt5Core.dll', 'Qt5Gui.dll', 'Qt5Widgets.dll', 'Qt5Network.dll', 'Qt5SerialPort.dll',
-            'lib/Qt5Sql.dll', 'platforms/qwindows.dll', 'lib/plugins/sqldrivers/qsqlite.dll', 'vtkCommonCore-8.2.dll',
-            'lib/FOSD-Classic-Application.dll', 'CustomRuntime.dll', 'vendor/extra.dll',
+            'Qt5Sql.dll', 'platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'vtkCommonCore-8.2.dll',
             'config/core-defaults.ini', 'config/parameters.ini', 'config/private.ini', 'data/QSS/theme.qss',
-            'data/QSS/LICENSE', 'data/model/private.stl', 'data/model/imu_flat_plate_900x600mm.stl', 'data/capture.csv', 'logs/runtime.log',
+            'data/QSS/LICENSE', 'data/model/private.stl', 'data/capture.csv', 'logs/runtime.log',
             'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe', 'qt.conf', 'LICENSE'
         )) { Put (Join-Path $deploy $runtime) ("fixture: $runtime") }
-        Copy-Item -LiteralPath (Join-Path $updater '../apps/FOSD-Classic-QWidgets/qt.conf') -Destination $deploy
         Copy-Item -LiteralPath (Join-Path $testRoot 'fixture-copy.exe') -Destination (Join-Path $deploy $executable)
-        $result = & $packScript -SourceDir $deploy -Version '3.0.1' -OutputDirectory $packOutput `
-            -Product $product -Executable $executable -Label 'fixture' -ModelSourceDir $models
+        $models = Join-Path $testRoot 'models'
+        foreach ($path in Get-BundledModelPaths) { Put (Join-Path $models (Split-Path -Leaf $path)) 'fixture' }
+        Put (Join-Path $models 'YZX5.json') '{"version":1,"sensorPos":[1,2,3,4,5],"sectionX":[],"beta":[],"bounds":[[],[]],"referenceNm":[1550],"private":"secret"}'
+        Put (Join-Path $models 'YZX5.replay.json') 'private'
+        $result = & $packScript -ModelSourceDir $models -SourceDir $deploy -Version '3.0.1' -OutputDirectory $packOutput `
+            -Product $product -Executable $executable -Label 'fixture'
         Assert-True (Test-Path -LiteralPath $result.Archive) 'ZIP was not created.'
         Assert-True (Test-Path -LiteralPath ($result.Archive + '.sha256')) 'ZIP checksum sidecar was not created.'
         Assert-True ((Get-FileHash -LiteralPath $result.Archive -Algorithm SHA256).Hash -eq $result.SHA256) 'Returned ZIP hash is wrong.'
         $zip = [IO.Compression.ZipFile]::OpenRead($result.Archive)
         try {
             $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-            foreach ($required in @("$product-3.0.1-win64-fixture-", "/$executable", '/config/core-defaults.ini', '/data/QSS/theme.qss', '/data/QSS/LICENSE', '/BUILD-INFO.json', '/SHA256SUMS.txt', '/Updater/UpdateClient.ps1', '/Updater/Updater.Core.psm1')) {
+            foreach ($required in @("$product-3.0.1-win64-fixture-", "/$executable", '/config/core-defaults.ini', '/data/QSS/theme.qss', '/data/QSS/LICENSE', '/config/BUILD-INFO.json', '/config/SHA256SUMS.txt',
+                    '/lib/msvcp140.dll', '/lib/Qt5Core.dll', '/lib/plugins/platforms/qwindows.dll', '/docs/LICENSE', '/Updater/UpdateClient.ps1', '/Updater/Updater.Core.psm1')) {
                 Assert-True ([bool]($names | Where-Object { $_.Contains($required) })) "Expected packaged path missing: $required"
             }
-            foreach ($modelPath in Get-BundledModelPaths) {
-                Assert-True ([bool]($names | Where-Object { $_.EndsWith("/$modelPath") })) "Bundled model missing from ZIP: $modelPath"
+            $files = @($names | ForEach-Object { $_.Substring($_.IndexOf('/') + 1) })
+            Assert-True ((@($files -notmatch '/') -join ',') -eq $executable) 'Only the launcher belongs at the root.'
+            Assert-True (-not ($files -match '\.dll$' -notmatch '^lib/')) 'DLL outside lib.'
+            foreach ($path in Get-BundledModelPaths) {
+                Assert-True ($path -in $files) "Missing bundled model: $path"
             }
-            $dlls = @($names | Where-Object { $_ -match '\.dll$' })
-            Assert-True (-not [bool]($dlls | Where-Object { $_ -notmatch '^[^/]+/lib/' })) 'DLL found outside lib/.'
-            foreach ($relative in @('lib/Qt5Core.dll', 'lib/vtkCommonCore-8.2.dll', 'lib/CustomRuntime.dll',
-                'lib/extra.dll', 'lib/plugins/platforms/qwindows.dll', 'lib/plugins/sqldrivers/qsqlite.dll')) {
-                Assert-True ([bool]($names | Where-Object { $_.EndsWith("/$relative") })) "DLL missing: $relative"
-            }
-            foreach ($forbidden in @('parameters.ini', 'private.ini', 'private.stl', 'imu_flat_plate_900x600mm.stl', 'capture.csv', 'runtime.log', 'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe')) {
+            $jsonEntry = $zip.Entries | Where-Object { $_.FullName -like '*/data/Model/YZX5.json' }
+            $reader = [IO.StreamReader]::new($jsonEntry.Open())
+            try { Assert-True ($reader.ReadToEnd() -notmatch 'referenceNm|secret') 'Private YZX fields leaked.' }
+            finally { $reader.Dispose() }
+            foreach ($forbidden in @('YZX5.replay.json', 'parameters.ini', 'private.ini', 'private.stl', 'capture.csv', 'runtime.log', 'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe')) {
                 Assert-True (-not [bool]($names | Where-Object { $_.EndsWith($forbidden, [StringComparison]::OrdinalIgnoreCase) })) "Private/build file leaked into package: $forbidden"
             }
         }
         finally { $zip.Dispose() }
         $packageRepo = Join-Path $testRoot 'pack-repository'
-        $prepared = & $publishScript -PackagePath $result.Archive -Version '3.0.1' -PrepareDirectory $packageRepo `
-            -Tag 'V3.0.1' -Product $product -Executable $executable -ReleaseNotes 'Fixture update notes'
-        $manifest = Read (Join-Path $packageRepo 'manifest.json') | ConvertFrom-Json
-        Assert-True ($manifest.releaseNotes -eq 'Fixture update notes') 'Publisher did not persist update notes.'
-        Assert-True ($manifest.packageUrl.EndsWith("/V3.0.1/$product-3.0.1-win64.zip")) 'Explicit tag was not used in the package URL.'
-        Assert-True ($prepared.SHA256 -eq $manifest.sha256 -and $manifest.sha256 -eq $result.SHA256) 'Prepared package hash is wrong.'
-        Assert-True ($prepared.Assets.Count -eq 3) 'Unexpected number of prepared release assets.'
-        Expect-Failure {
-            & $publishScript -PackagePath $result.Archive -Version '3.0.2' -Product $product -Executable $executable `
-                -PrepareDirectory (Join-Path $testRoot 'wrong-version-assets')
-        } 'package metadata does not match'
-        Expect-Failure { & $packScript -SourceDir $deploy -Version '3.0.1' -OutputDirectory $packOutput `
-            -Product $product -Executable $executable -Label 'missing-model' -ModelSourceDir (Join-Path $testRoot 'missing-models') } 'Required default model is missing'
-        Put (Join-Path $deploy 'lib/CustomRuntime.dll') 'conflicting DLL'
-        Expect-Failure { & $packScript -SourceDir $deploy -Version '3.0.1' -OutputDirectory $packOutput `
-            -Product $product -Executable $executable -Label 'duplicate' -ModelSourceDir $models } 'Multiple deployment files map'
+        & $publishScript -PackagePath $result.Archive -Version '3.0.1' -Repository $packageRepo `
+            -Product $product -Executable $executable -ReleaseNotes 'Fixture update notes' | Out-Null
+        Assert-True (Test-Path -LiteralPath (Join-Path $packageRepo 'manifest.json')) 'Publisher rejected packed archive.'
+        Assert-True ((Read (Join-Path $packageRepo 'manifest.json') | ConvertFrom-Json).releaseNotes -eq 'Fixture update notes') 'Publisher did not persist update notes.'
     }
     Case 'Incomplete deployment is rejected without output' {
         $incomplete = Join-Path $testRoot 'pack-incomplete'
@@ -171,52 +160,52 @@ try {
     $payload = Join-Path $testRoot 'payload\version-wrapper'
     Put (Join-Path $payload 'config/parameters.ini') 'PUBLISHER PRIVATE CONFIG'
     Put (Join-Path $payload 'config/core-defaults.ini') 'new-defaults'
+    Put (Join-Path $payload 'data/Model/LeftWing2_new.stl') 'new-wing'
+    Put (Join-Path $payload 'data/Model/YZX5.json') 'default-geometry'
     Put (Join-Path $payload 'data/model.stl') 'PUBLISHER PRIVATE MODEL'
-    Put (Join-Path $payload 'data/Model/LeftWing2_new.stl') 'bundled-wing'
-    Put (Join-Path $payload 'data/Model/imu_flat_reference_800x400mm.stl') 'bundled-imu'
     Put (Join-Path $payload 'Qt5Core.dll') 'new-dll'
     Put (Join-Path $payload 'plugins/plugin.dll') 'new-plugin'
     Put (Join-Path $payload 'z-locked.dll') 'new-locked'
     [IO.File]::WriteAllBytes((Join-Path $payload $executable), $exeBytes)
     Put (Join-Path $install 'config/parameters.ini') 'local-config'
     Put (Join-Path $install 'config/core-defaults.ini') 'old-defaults'
+    Put (Join-Path $install 'data/Model/YZX5.json') 'local-profile'
     Put (Join-Path $install 'data/model.stl') 'local-model'
-    Put (Join-Path $install 'data/Model/LeftWing2_new.stl') 'local-wing'
     Put (Join-Path $install 'Qt5Core.dll') 'old-dll'
     Put (Join-Path $install 'obsolete.dll') 'keep-old-unmanaged'
     Put (Join-Path $install 'z-locked.dll') 'old-locked'
-    New-Item -ItemType Directory -Path $repository | Out-Null
-    $package = Join-Path $repository 'package.zip'
+    $package = Join-Path $testRoot 'valid.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory((Split-Path -Parent $payload), $package)
-    $manifestPath = Join-Path $repository 'manifest.json'
-    Write-UpdateJson $manifestPath @{
-        schemaVersion = 1; version = '3.0.1'; product = $product; executable = $executable
-        packageUrl = $packageUrl; sha256 = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
+    Case 'Publish immutable package and manifest' { Publish $package }
+    $savedManifest = Read (Join-Path $repository 'manifest.json')
+    $portProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $portProbe.Start()
+    $port = $portProbe.LocalEndpoint.Port
+    $portProbe.Stop()
+    $manifestUrl = [uri]"http://localhost:$port/manifest.json"
+    $hostExecutable = (Get-Process -Id $PID).Path
+    $command = "& '" + (Join-Path $updater 'Serve-Updates.ps1').Replace("'", "''") + "' -Root '" + $repository.Replace("'", "''") + "' -Prefix 'http://localhost:$port/'"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $server = Start-Process -FilePath $hostExecutable -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded) `
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $testRoot 'server.log') -RedirectStandardError (Join-Path $testRoot 'server-error.log')
+    $ready = $false
+    for ($i = 0; $i -lt 40; $i++) {
+        if ($server.HasExited) { throw (Read (Join-Path $testRoot 'server-error.log')) }
+        try {
+            $null = Invoke-WebRequest -Uri $manifestUrl -UseBasicParsing -TimeoutSec 1
+            $ready = $true; break
+        }
+        catch { Start-Sleep -Milliseconds 100 }
     }
-    $savedManifest = Read $manifestPath
-    # Replace only HTTP transport in a disposable copy. Production URL validation
-    # and download/install logic still run; no local server or external service is needed.
-    $fixtureDir = Join-Path $testRoot 'fixture-updater'
-    New-Item -ItemType Directory -Path $fixtureDir | Out-Null
-    Copy-Item -LiteralPath $clientScript -Destination $fixtureDir
-    $fixtureClient = Join-Path $fixtureDir 'UpdateClient.ps1'
-    $core = Read (Join-Path $updater 'Updater.Core.psm1')
-    $transport = @'
-function Receive-UpdateFile([uri]$Url, [string]$Destination, [long]$MaxBytes, [int]$TimeoutSeconds) {
-    $fixture = switch ($Url.AbsoluteUri) {
-        'https://github.com/FOSD-Test/Fixture/releases/latest/download/manifest.json' { 'manifest.json' }
-        'https://github.com/FOSD-Test/Fixture/releases/download/V3.0.1/package.zip' { 'package.zip' }
-        default { throw "Unexpected test download URL: $Url" }
+    Assert-True $ready 'Server did not become ready.'
+    Case 'Server GET/HEAD and private file rejection' {
+        $response = Invoke-WebRequest -Uri $manifestUrl -Method HEAD -UseBasicParsing
+        Assert-True ($response.StatusCode -eq 200) 'HEAD failed.'
+        Expect-Failure { Invoke-WebRequest -Uri "http://localhost:$port/publish.lock" -UseBasicParsing } '404'
+        Expect-Failure { Invoke-WebRequest -Uri "http://localhost:$port/manifest.json" -Method POST -UseBasicParsing } '405'
     }
-    $source = Join-Path (Split-Path -Parent $PSScriptRoot) ('repository/' + $fixture)
-    Copy-Item -LiteralPath $source -Destination $Destination
-}
-Export-ModuleMember -Function Receive-UpdateFile
-'@
-    Put (Join-Path $fixtureDir 'Updater.Core.psm1') ($core + "`r`n" + $transport)
-    Case 'Reject local sources before downloading' {
-        Expect-Failure { & $clientScript -ReadManifest -ManifestUrl 'http://127.0.0.1/manifest.json' } 'GitHub Release HTTPS'
-        Expect-Failure { & $clientScript -ManifestUrl 'https://host.example/manifest.json' -InstallDir $install -Executable $executable -Product $product } 'GitHub Release HTTPS'
+    Case 'HTTP requires explicit opt-in' {
+        Expect-Failure { & $clientScript -ManifestUrl $manifestUrl -InstallDir $install -Executable $executable -Product $product } 'HTTPS'
     }
     Case 'Download and check without changing installation' {
         $result = Client -Check
@@ -226,8 +215,8 @@ Export-ModuleMember -Function Receive-UpdateFile
     Case 'Expected release details reject a changed manifest' {
         $expectedHash = ($savedManifest | ConvertFrom-Json).sha256
         Expect-Failure {
-            & $fixtureClient -ManifestUrl $manifestUrl -InstallDir $install -Product $product -Executable $executable `
-                -CheckOnly -ExpectedVersion '3.0.0' -ExpectedSha256 $expectedHash
+            & $clientScript -ManifestUrl $manifestUrl -InstallDir $install -Product $product -Executable $executable `
+                -AllowInsecureHttp -CheckOnly -ExpectedVersion '3.0.0' -ExpectedSha256 $expectedHash
         } 'release changed after the update check'
     }
     Case 'Hash mismatch rejected before application changes' {
@@ -238,9 +227,9 @@ Export-ModuleMember -Function Receive-UpdateFile
         Put (Join-Path $repository 'manifest.json') $savedManifest
     }
     Case 'Cross-origin package and executable mismatch rejected' {
-        $bad = $savedManifest | ConvertFrom-Json; $bad.packageUrl = 'https://github.com/Other/Fixture/releases/download/V3.0.1/package.zip'
+        $bad = $savedManifest | ConvertFrom-Json; $bad.packageUrl = 'http://example.invalid/package.zip'
         Write-UpdateJson (Join-Path $repository 'manifest.json') $bad
-        Expect-Failure { Client } 'same repository'
+        Expect-Failure { Client } 'same origin'
         $bad = $savedManifest | ConvertFrom-Json; $bad.executable = 'other.exe'
         Write-UpdateJson (Join-Path $repository 'manifest.json') $bad
         Expect-Failure { Client } 'mismatch'
@@ -321,9 +310,9 @@ Export-ModuleMember -Function Receive-UpdateFile
         Assert-True ((Read (Join-Path $install 'Qt5Core.dll')) -eq 'new-dll') 'DLL not updated.'
         Assert-True ((Read (Join-Path $install 'plugins/plugin.dll')) -eq 'new-plugin') 'New plugin missing.'
         Assert-True ((Read (Join-Path $install 'config/parameters.ini')) -eq 'local-config') 'Local parameters overwritten.'
+        Assert-True ((Read (Join-Path $install 'data/Model/LeftWing2_new.stl')) -eq 'new-wing') 'Default wing missing.'
+        Assert-True ((Read (Join-Path $install 'data/Model/YZX5.json')) -eq 'local-profile') 'Local profile overwritten.'
         Assert-True ((Read (Join-Path $install 'data/model.stl')) -eq 'local-model') 'Local model overwritten.'
-        Assert-True ((Read (Join-Path $install 'data/Model/LeftWing2_new.stl')) -eq 'local-wing') 'Existing default model overwritten.'
-        Assert-True ((Read (Join-Path $install 'data/Model/imu_flat_reference_800x400mm.stl')) -eq 'bundled-imu') 'Missing default model not installed.'
         Assert-True ((Read (Join-Path $install 'config/core-defaults.ini')) -eq 'new-defaults') 'Defaults did not update.'
         Assert-True ((Read (Join-Path $install 'obsolete.dll')) -eq 'keep-old-unmanaged') 'Unmanaged file deleted.'
         Assert-True ((Read (Join-Path $result.BackupDir 'Qt5Core.dll')) -eq 'old-dll') 'Backup missing.'
@@ -334,11 +323,11 @@ Export-ModuleMember -Function Receive-UpdateFile
         for ($i = 0; $i -lt 30 -and -not (Test-Path -LiteralPath (Join-Path $install 'started.txt')); $i++) { Start-Sleep -Milliseconds 100 }
         Assert-True (Test-Path -LiteralPath (Join-Path $install 'started.txt')) 'Application did not launch in install directory.'
     }
-    Case 'Reapply the same release' { Assert-True ((Client).Status -eq 'Installed') 'Reapply failed.' }
+    Case 'Republish atomically and apply same release again' { Publish $package; Assert-True ((Client).Status -eq 'Installed') 'Reapply failed.' }
 }
 finally {
     if ($held) { $held.Dispose() }
-    foreach ($process in @($script:child, $script:outside)) {
+    foreach ($process in @($server, $script:child, $script:outside)) {
         if ($process -and -not $process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) }
     }
     $report = @{ PowerShell = $PSVersionTable.PSVersion.ToString(); results = @($results.ToArray()); recordedAt = [DateTime]::UtcNow.ToString('o') }

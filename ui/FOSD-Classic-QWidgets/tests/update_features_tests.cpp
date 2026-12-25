@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QColor>
 #include <QDir>
+#include <QHostAddress>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -15,10 +16,12 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QTcpSocket>
 #include <QStyle>
 #include <QStyleOptionSpinBox>
+#include <QTcpServer>
 #include <QTemporaryDir>
-#include <QTimer>
+#include <QTextCodec>
 #include <QtTest>
 
 using namespace fosd::ui::classic;
@@ -39,15 +42,15 @@ private slots:
         QString error;
         const QByteArray json = R"({
             "schemaVersion":1,"product":"FOSD-Classic-QWidgets","version":"3.1.0",
-            "packageUrl":"../../download/V3.1.0/release.zip","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "packageUrl":"packages/release.zip","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             "executable":"FOSD-Classic-QWidgets.exe","releaseNotes":"\u4fee\u590d\u91c7\u96c6\u7a33\u5b9a\u6027"
         })";
-        QVERIFY2(parseUpdateManifest(json, QUrl(defaultUpdateManifestUrl()),
-                                     QStringLiteral("FOSD-Classic-QWidgets"),
+        QVERIFY2(parseUpdateManifest(json, QUrl(QStringLiteral("https://updates.example.com/manifest.json")),
+                                     false, QStringLiteral("FOSD-Classic-QWidgets"),
                                      QStringLiteral("FOSD-Classic-QWidgets.exe"), &manifest, &error),
                  qPrintable(error));
         QCOMPARE(manifest.version, QStringLiteral("3.1.0"));
-        QCOMPARE(manifest.packageUrl.host(), QStringLiteral("github.com"));
+        QCOMPARE(manifest.packageUrl.host(), QStringLiteral("updates.example.com"));
         QCOMPARE(manifest.releaseNotes,
                  QString::fromUtf8(QByteArray::fromHex("e4bfaee5a48de98787e99b86e7a8b3e5ae9ae680a7")));
         QCOMPARE(manifest.sha256, QStringLiteral("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
@@ -57,47 +60,47 @@ private slots:
         const QByteArray httpsJson = R"({"schemaVersion":1,"product":"FOSD-Classic-QWidgets","version":"3.1.0","packageUrl":"http://updates.example.com/packages/a.zip","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","executable":"FOSD-Classic-QWidgets.exe"})";
         UpdateManifest manifest;
         QString error;
-        QVERIFY(!parseUpdateManifest(httpsJson, QUrl(defaultUpdateManifestUrl()),
-                                     QStringLiteral("FOSD-Classic-QWidgets"),
+        QVERIFY(!parseUpdateManifest(httpsJson, QUrl(QStringLiteral("https://updates.example.com/manifest.json")),
+                                     true, QStringLiteral("FOSD-Classic-QWidgets"),
                                      QStringLiteral("FOSD-Classic-QWidgets.exe"), &manifest, &error));
         QVERIFY(!error.isEmpty());
         const QByteArray crossOrigin = R"({"schemaVersion":1,"product":"FOSD-Classic-QWidgets","version":"3.1.0","packageUrl":"https://other.example.com/a.zip","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","executable":"FOSD-Classic-QWidgets.exe"})";
-        QVERIFY(!parseUpdateManifest(crossOrigin, QUrl(defaultUpdateManifestUrl()),
-                                     QStringLiteral("FOSD-Classic-QWidgets"),
+        QVERIFY(!parseUpdateManifest(crossOrigin, QUrl(QStringLiteral("https://updates.example.com/manifest.json")),
+                                     false, QStringLiteral("FOSD-Classic-QWidgets"),
                                      QStringLiteral("FOSD-Classic-QWidgets.exe"), &manifest, &error));
         const QByteArray insecure = R"({"schemaVersion":1,"product":"FOSD-Classic-QWidgets","version":"3.1.0","packageUrl":"packages/a.zip","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","executable":"FOSD-Classic-QWidgets.exe"})";
         QVERIFY(!parseUpdateManifest(insecure, QUrl(QStringLiteral("http://updates.example.com/manifest.json")),
-                                     QStringLiteral("FOSD-Classic-QWidgets"),
+                                     false, QStringLiteral("FOSD-Classic-QWidgets"),
                                      QStringLiteral("FOSD-Classic-QWidgets.exe"), &manifest, &error));
     }
 
     void githubReleaseManifestAndPackageMustShareRepository() {
-        const QByteArray githubManifest = R"({"schemaVersion":1,"product":"FOSD-Classic-QWidgets","version":"3.1.0","packageUrl":"https://github.com/Swimers/FOSD/releases/download/v3.1.0/FOSD-Classic-QWidgets-3.1.0-win64.zip","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","executable":"FOSD-Classic-QWidgets.exe"})";
+        const QByteArray githubManifest = R"({"schemaVersion":1,"product":"FOSD-Classic-QWidgets","version":"3.1.0","packageUrl":"https://github.com/Swimers/FOSD/releases/download/V3.1.0/FOSD-Classic-QWidgets-3.1.0-win64.zip","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","executable":"FOSD-Classic-QWidgets.exe"})";
         const QUrl manifestUrl(QStringLiteral("https://github.com/Swimers/FOSD/releases/latest/download/manifest.json"));
         UpdateManifest manifest;
         QString error;
         QVERIFY(isGitHubReleaseUrl(manifestUrl));
-        QVERIFY2(parseUpdateManifest(githubManifest, manifestUrl,
+        QVERIFY2(parseUpdateManifest(githubManifest, manifestUrl, false,
                                      QStringLiteral("FOSD-Classic-QWidgets"),
                                      QStringLiteral("FOSD-Classic-QWidgets.exe"), &manifest, &error),
                  qPrintable(error));
         QVERIFY(isGitHubReleasePair(manifestUrl, manifest.packageUrl));
 
-        const QUrl otherRepository(QStringLiteral("https://github.com/Other/FOSD/releases/download/v3.1.0/package.zip"));
+        const QUrl otherRepository(QStringLiteral("https://github.com/Other/FOSD/releases/download/V3.1.0/package.zip"));
         const QUrl assetHost(QStringLiteral("https://release-assets.githubusercontent.com/signed/path?token=abc"));
         const QUrl unknownHost(QStringLiteral("https://downloads.example.com/package.zip"));
         const QUrl insecure(QStringLiteral("http://release-assets.githubusercontent.com/package.zip"));
         const QUrl wrongRelease(QStringLiteral("https://github.com/Swimers/FOSD/releases/download/v3.1.1/other.zip"));
         const QUrl unusualPort(QStringLiteral("https://release-assets.githubusercontent.com:444/package.zip"));
         QVERIFY(!isGitHubReleasePair(manifestUrl, otherRepository));
-        QVERIFY(isAllowedUpdateRedirect(manifestUrl, assetHost));
-        QVERIFY(isAllowedUpdateRedirect(manifestUrl, QUrl(QStringLiteral("https://github.com/Swimers/FOSD/releases/download/v3.1.0/manifest.json"))));
-        QVERIFY(!isAllowedUpdateRedirect(manifest.packageUrl, wrongRelease));
-        QVERIFY(!isAllowedUpdateRedirect(manifestUrl, unknownHost));
-        QVERIFY(!isAllowedUpdateRedirect(manifestUrl, insecure));
-        QVERIFY(!isAllowedUpdateRedirect(manifestUrl, unusualPort));
+        QVERIFY(isAllowedUpdateRedirect(manifestUrl, assetHost, false));
+        QVERIFY(isAllowedUpdateRedirect(manifestUrl, QUrl(QStringLiteral("https://github.com/Swimers/FOSD/releases/download/V3.1.0/manifest.json")), false));
+        QVERIFY(!isAllowedUpdateRedirect(manifest.packageUrl, wrongRelease, false));
+        QVERIFY(!isAllowedUpdateRedirect(manifestUrl, unknownHost, false));
+        QVERIFY(!isAllowedUpdateRedirect(manifestUrl, insecure, true));
+        QVERIFY(!isAllowedUpdateRedirect(manifestUrl, unusualPort, false));
         QVERIFY(!isAllowedUpdateRedirect(QUrl(QStringLiteral("https://updates.example.com/manifest.json")),
-                                         assetHost));
+                                         assetHost, false));
     }
 
     void updatePreferencesDefaultToConfiguredHost() {
@@ -110,6 +113,11 @@ private slots:
         QCOMPARE(preferences.manifestUrl,
                  QStringLiteral("https://github.com/Swimers/FOSD/releases/latest/download/manifest.json"));
         QVERIFY(preferences.checkOnStartup);
+        QVERIFY(!preferences.allowInsecureHttp);
+        settings.setValue("updater/manifestUrl",
+                          "https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json");
+        QCOMPARE(loadUpdatePreferences().manifestUrl, defaultUpdateManifestUrl());
+        settings.remove("updater/manifestUrl");
     }
 
     void versionsAndSettingsRoundTrip() {
@@ -117,31 +125,40 @@ private slots:
         QVERIFY(!isUpdateVersionNewer(QStringLiteral("3.0.0"), QStringLiteral("3.0.0")));
         QVERIFY(!isUpdateVersionNewer(QStringLiteral("3.0.0"), QStringLiteral("3.1.0")));
         UpdatePreferences expected;
-        expected.manifestUrl = QStringLiteral("https://github.com/Swimers/FOSD/releases/download/V3.5.2/manifest.json");
+        expected.manifestUrl = QStringLiteral("https://updates.example.com/manifest.json");
         expected.timeoutSeconds = 9;
         expected.checkOnStartup = false;
+        expected.allowInsecureHttp = true;
         saveUpdatePreferences(expected);
         const UpdatePreferences actual = loadUpdatePreferences();
         QCOMPARE(actual.manifestUrl, expected.manifestUrl);
         QCOMPARE(actual.timeoutSeconds, expected.timeoutSeconds);
         QCOMPARE(actual.checkOnStartup, expected.checkOnStartup);
+        QCOMPARE(actual.allowInsecureHttp, expected.allowInsecureHttp);
     }
 
-    void legacySourcesAreMigratedWithoutChangingGitHubReleaseUrls() {
+    void legacyDefaultAddressIsRepairedWithoutChangingCustomHosts() {
         QSettings settings;
-        for (const QString &oldAddress : {
-                 QStringLiteral("http://192.168.1.80/manifest.json"),
-                 QStringLiteral("https://updates.example.com/manifest.json"),
-                 QStringLiteral("https://github.com/Swimers/FOSD-ReArc/releases/latest/download/manifest.json")}) {
-            settings.setValue(QStringLiteral("updater/manifestUrl"), oldAddress);
-            settings.setValue(QStringLiteral("updater/allowInsecureHttp"), true);
+        const QByteArray oldUrlUtf8 = "http://\xe5\x8f\x91\xe5\xb8\x83\xe4\xb8\xbb\xe6\x9c\xba"
+                                      "IP:8765/manifest.json";
+        settings.setValue(QStringLiteral("updater/manifestUrl"), QString::fromUtf8(oldUrlUtf8));
+        settings.sync();
+        QCOMPARE(loadUpdatePreferences().manifestUrl, defaultUpdateManifestUrl());
+        for (const char *name : {"GBK", "GB18030", "Windows-1252"}) {
+            auto *codec = QTextCodec::codecForName(name);
+            QVERIFY(codec);
+            settings.setValue(QStringLiteral("updater/manifestUrl"),
+                              codec->toUnicode(oldUrlUtf8));
             settings.sync();
             QCOMPARE(loadUpdatePreferences().manifestUrl, defaultUpdateManifestUrl());
             QCOMPARE(settings.value(QStringLiteral("updater/manifestUrl")).toString(),
                      defaultUpdateManifestUrl());
-            QVERIFY(!settings.contains(QStringLiteral("updater/allowInsecureHttp")));
         }
-        const QString custom = QStringLiteral("https://github.com/Swimers/FOSD/releases/download/V3.5.2/manifest.json");
+        settings.setValue(QStringLiteral("updater/manifestUrl"),
+                          QStringLiteral("http://10.1.47.127:8765/manifest.json"));
+        settings.sync();
+        QCOMPARE(loadUpdatePreferences().manifestUrl, defaultUpdateManifestUrl());
+        const QString custom = QStringLiteral("http://192.168.1.80:8765/manifest.json");
         settings.setValue(QStringLiteral("updater/manifestUrl"), custom);
         settings.sync();
         QCOMPARE(loadUpdatePreferences().manifestUrl, custom);
@@ -154,7 +171,7 @@ private slots:
         QVERIFY(dialog.findChild<QLineEdit *>(QStringLiteral("updateManifestUrl")));
         QVERIFY(dialog.findChild<QSpinBox *>(QStringLiteral("updateTimeoutSeconds")));
         QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("checkUpdatesOnStartup")));
-        QVERIFY(!dialog.findChild<QCheckBox *>(QStringLiteral("allowInsecureUpdateHttp")));
+        QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("allowInsecureUpdateHttp")));
         QVERIFY(dialog.findChild<QPushButton *>(QStringLiteral("checkUpdatesNowButton")));
         QCOMPARE(dialog.findChild<QListWidget *>(QStringLiteral("settingsNavigation"))->count(), 3);
         auto *pages = dialog.findChild<QStackedWidget *>(QStringLiteral("settingsPages"));
@@ -290,37 +307,59 @@ private slots:
     }
 
     void startupCheckTimeoutClosesAndSkipsUpdate() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
         UpdatePreferences preferences;
-        // Trigger the timeout without depending on the network response time.
-        preferences.timeoutSeconds = 30;
+        preferences.manifestUrl = QStringLiteral("http://127.0.0.1:%1/manifest.json")
+                                      .arg(server.serverPort());
+        preferences.timeoutSeconds = 1;
+        preferences.allowInsecureHttp = true;
         UpdateCheckDialog dialog(preferences, QStringLiteral("3.0.0"), true);
         QVERIFY(!dialog.findChild<QPushButton *>(QStringLiteral("configureUpdateSourceButton")));
-        QTimer::singleShot(0, &dialog, [&dialog] {
-            QMetaObject::invokeMethod(&dialog, "checkTimedOut", Qt::DirectConnection);
-        });
         QCOMPARE(dialog.exec(), int(QDialog::Rejected));
         QVERIFY(dialog.findChild<QLabel *>(QStringLiteral("updateDialogStatus"))
                     ->text().contains(QString::fromUtf8("已跳过更新检查")));
     }
 
-    void updateDialogShowsReadableSourceErrorAndTracksTheme_data() {
+    void updateDialogShowsReadableManifestErrorAndTracksTheme_data() {
         QTest::addColumn<bool>("dark");
         QTest::newRow("dark") << true;
         QTest::newRow("light") << false;
     }
 
-    void updateDialogShowsReadableSourceErrorAndTracksTheme() {
+    void updateDialogShowsReadableManifestErrorAndTracksTheme() {
         QFETCH(bool, dark);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray manifest = R"({"schemaVersion":1,"product":"FOSD-Classic-QWidgets","version":"3.0.1","packageUrl":"release.zip","sha256":"REPLACE_WITH_64_HEX_SHA256_CHARACTERS","executable":"FOSD-Classic-QWidgets.exe"})";
+        connect(&server, &QTcpServer::newConnection, &server, [this, &server, manifest] {
+            QTcpSocket *socket = server.nextPendingConnection();
+            if (!socket)
+                return;
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, manifest] {
+                socket->readAll();
+                const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                    QByteArray::number(manifest.size()) + "\r\nConnection: close\r\n\r\n" + manifest;
+                socket->write(response);
+                socket->disconnectFromHost();
+            });
+        });
+
         WorkbenchView host;
         host.applyTheme(dark);
         UpdatePreferences preferences;
-        preferences.manifestUrl = QStringLiteral("http://127.0.0.1/manifest.json");
+        preferences.manifestUrl = QStringLiteral("http://127.0.0.1:%1/manifest.json").arg(server.serverPort());
+        preferences.timeoutSeconds = 2;
+        preferences.allowInsecureHttp = true;
         UpdateCheckDialog dialog(preferences, QStringLiteral("3.0.0"), false, &host);
         dialog.show();
 
         auto *status = dialog.findChild<QLabel *>(QStringLiteral("updateDialogStatus"));
         QVERIFY(status);
-        QTRY_VERIFY(status->text().contains(QStringLiteral("GitHub Releases")));
+        const QString expected = QString::fromUtf8(QByteArray::fromHex(
+            "e69bb4e696b0e6b885e58d95e79a84e78988e69cace38081e5ae89e8a385e58c85e59cb0e59d80e68896"
+            "205348412d32353620e697a0e69588e38082"));
+        QTRY_COMPARE_WITH_TIMEOUT(status->text(), expected, 3000);
         QVERIFY(status->styleSheet().contains(dark ? QStringLiteral("#ff8f86") : QStringLiteral("#b42318")));
 
         host.applyTheme(!dark);

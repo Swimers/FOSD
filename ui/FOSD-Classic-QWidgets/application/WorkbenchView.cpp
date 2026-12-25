@@ -21,15 +21,23 @@
 #include "FOSD-Classic-QWidgets/features/visualization/views/disp3dwindow.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dinfodockpanel.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dmodeldockpanel.h"
+#include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dreplaydockpanel.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/docks/disp3dviewdockpanel.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointedit.h"
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointselect.h"
 #include "FOSD-Classic-QWidgets/features/update/SoftwareSettingsDialog.h"
+#include "FOSD-Classic-QWidgets/controls/switchcontrol.h"
+#include <QDesktopServices>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QTextBrowser>
+#include <QUrl>
 #include <QTableWidget>
 #include <QPalette>
 #include <QAction>
 #include <QGuiApplication>
 #include <QScreen>
+#include <QScrollArea>
 #include <QCursor>
 #include <QTabWidget>
 #include <QCoreApplication>
@@ -39,6 +47,15 @@ namespace ui {
 namespace classic {
 namespace {
 const char *const navigationButtons[] = {"pbtn_JieTiaoYi", "pbtn_3DPlot", "pbtn_Imu"};
+QScrollArea *scrollablePanel(QWidget *panel, QWidget *parent) {
+    auto *scroll = new QScrollArea(parent);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    panel->setWindowFlags(Qt::Widget);
+    scroll->setWidget(panel);
+    return scroll;
+}
+
 // PanelId → 具体 View 的映射。组装知识只属于组装根，原 common/ViewFactory 已并入此处。
 QWidget *createPanelView(PanelId panel, QWidget *parent) {
     switch (panel) {
@@ -50,6 +67,8 @@ QWidget *createPanelView(PanelId panel, QWidget *parent) {
             return new VisualizationView(parent);
         case PanelId::InfoPanel:
             return new InfoPanelView(parent);
+        case PanelId::ReplayPanel:
+            return new ReplayPanelView(parent);
         case PanelId::ScenePanel:
             return new ScenePanelView(parent);
         case PanelId::ModelPanel:
@@ -70,7 +89,7 @@ QWidget *createPanelView(PanelId panel, QWidget *parent) {
 
 WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
     setWindowTitle(tr("FOSD Monitor"));
-    setWindowIcon(QIcon(":/icon/icon/favicon.ico"));
+    setWindowIcon(QIcon(":/fosd-ui/icons/xidian.ico"));
 
     // Capture/bind each form before nesting other forms in it. Values are also
     // filtered at runtime by fosdPanelRoot, so sibling fields never leak.
@@ -86,14 +105,14 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
     }
 
     m_pages = findChild<QStackedWidget *>("stackedWidget");
-    for (auto panel : {PanelId::Connection, PanelId::Visualization}) {
-        auto *page = panelWidget(panel);
-        page->setWindowFlags(Qt::Widget);
-        m_pages->addWidget(page);
-    }
-
+    // Dense acquisition forms can scroll when Windows DPI leaves less room.
+    // Keep the 3D workspace sized to its viewport so the render stays visible.
+    m_pages->addWidget(scrollablePanel(panelWidget(PanelId::Connection), m_pages));
+    auto *visualizationPage = panelWidget(PanelId::Visualization);
+    visualizationPage->setWindowFlags(Qt::Widget);
+    m_pages->addWidget(visualizationPage);
     m_imuView = new ImuAcquisitionView(m_pages);
-    m_pages->addWidget(m_imuView);
+    m_pages->addWidget(scrollablePanel(m_imuView, m_pages));
     auto *navigation = new QButtonGroup(this);
     for (const auto &name : navigationButtons) {
         auto *button = findChild<QPushButton *>(name);
@@ -111,19 +130,25 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
 
     auto *visualization = qobject_cast<QMainWindow *>(
         panelWidget(PanelId::Visualization)); // Visualization 转化为 QMainWindow
-    const QVector<PanelId> docks{PanelId::ModelPanel, PanelId::ScenePanel, PanelId::InfoPanel};
-    const QStringList dockTitles{tr("模型配置"), tr("场景与相机"), tr("模型信息")};
+    const QVector<PanelId> docks{PanelId::ModelPanel, PanelId::ScenePanel, PanelId::InfoPanel,
+                                 PanelId::ReplayPanel};
+    const QStringList dockTitles{tr("模型配置"), tr("场景与相机"), tr("模型信息"), tr("数据回放")};
     for (int index = 0; index < docks.size(); ++index) {
         auto *dock = new QDockWidget(dockTitles[index], visualization);
         dock->setObjectName(QStringLiteral("fosdDock%1").arg(index));
         auto *page = panelWidget(docks[index]);
-        page->setWindowFlags(Qt::Widget);
-        dock->setWidget(page);
+        // All tabified docks share the tallest panel's minimum height.
+        if (docks[index] == PanelId::ModelPanel || docks[index] == PanelId::ScenePanel) {
+            dock->setWidget(scrollablePanel(page, dock));
+        } else {
+            page->setWindowFlags(Qt::Widget);
+            dock->setWidget(page);
+        }
         visualization->addDockWidget(Qt::LeftDockWidgetArea, dock);
         m_docks.insert(int(docks[index]), dock);
     }
     auto *modelDock = m_docks.value(int(PanelId::ModelPanel));
-    for (auto panel : {PanelId::ScenePanel, PanelId::InfoPanel})
+    for (auto panel : docks.mid(1))
         visualization->tabifyDockWidget(modelDock, m_docks.value(int(panel)));
     visualization->setTabPosition(Qt::LeftDockWidgetArea, QTabWidget::North);
     visualization->resizeDocks({modelDock}, {280}, Qt::Horizontal);
@@ -135,13 +160,102 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
         table->horizontalHeader()->setStretchLastSection(true);
     }
     auto *data = panelWidget(PanelId::HardwareData)->findChild<QTableWidget *>("tableWidget");
-    data->setColumnCount(3);
-    data->setHorizontalHeaderLabels({tr("IFE 输入"), tr("波长源序号"), tr("标定应变")});
+    data->setColumnCount(4);
+    data->setHorizontalHeaderLabels({tr("IFE 输入"), tr("波长源序号"), tr("校准波长 (nm)"),
+                                     tr("标定应变")});
 
     setModelAvailable(false);
     applyFields({{"switch_Style", true}});
     applyTheme(true);
     initializeWindowGeometry();
+
+    auto *guideButton = findChild<QPushButton *>("pbtn_UserGuide");
+    if (guideButton) {
+        connect(guideButton, &QPushButton::clicked, this, [this] {
+            const QString appDir = QCoreApplication::applicationDirPath();
+            const QStringList htmlCandidates{
+                appDir + "/docs/user-guide.html",
+                appDir + "/docs/解调仪上位机使用指南-V1.0.html",
+                appDir + "/../docs/user-guide.html",
+                appDir + "/../../../doc/user-guides/解调仪上位机使用指南-V1.0.html",
+            };
+            QString htmlPath;
+            for (const auto &candidate : htmlCandidates) {
+                const QFileInfo info(candidate);
+                if (info.exists() && info.isFile()) {
+                    htmlPath = info.absoluteFilePath();
+                    break;
+                }
+            }
+            if (htmlPath.isEmpty()) {
+                QMessageBox::information(
+                    this, tr("操作指南"),
+                    tr("未找到操作指南文件（docs/user-guide.html）。请确认软件安装目录完整。"));
+                return;
+            }
+            const QStringList docxCandidates{
+                appDir + "/docs/解调仪上位机使用指南-V1.0.docx",
+                appDir + "/../../../doc/user-guides/解调仪上位机使用指南-V1.0.docx",
+            };
+            QString docxPath;
+            for (const auto &candidate : docxCandidates) {
+                const QFileInfo info(candidate);
+                if (info.exists() && info.isFile()) {
+                    docxPath = info.absoluteFilePath();
+                    break;
+                }
+            }
+            const auto *themeSwitch = findChild<SwitchControl *>("switch_Style");
+            const bool dark = themeSwitch && themeSwitch->isToggled();
+
+            QDialog dialog(this);
+            dialog.setObjectName("dialog_UserGuide");
+            dialog.setWindowTitle(tr("操作指南 — 解调仪上位机使用指南 V1.0"));
+            dialog.resize(940, 700);
+            auto *layout = new QVBoxLayout(&dialog);
+            auto *toolbar = new QHBoxLayout();
+            auto *homeButton = new QPushButton(tr("返回顶部 / 目录"), &dialog);
+            auto *openDocxButton = new QPushButton(tr("打开 Word 原文"), &dialog);
+            openDocxButton->setVisible(!docxPath.isEmpty());
+            auto *closeButton = new QPushButton(tr("关闭"), &dialog);
+            toolbar->addWidget(homeButton);
+            toolbar->addWidget(openDocxButton);
+            toolbar->addStretch(1);
+            toolbar->addWidget(closeButton);
+            layout->addLayout(toolbar);
+
+            auto *browser = new QTextBrowser(&dialog);
+            browser->setObjectName("browser_UserGuide");
+            browser->setOpenExternalLinks(true);
+            browser->setSearchPaths({QFileInfo(htmlPath).absolutePath()});
+            browser->document()->setDefaultStyleSheet(
+                dark ? QStringLiteral(
+                           "body { background-color: #182231; color: #dbe7f5; }"
+                           "h1, h2, h3, h4 { color: #f0f6fc; }"
+                           "a { color: #73b7ff; }"
+                           "table { border-color: #3d516b; }"
+                           "th { background-color: #223044; }"
+                           "th, td { border-color: #3d516b; }"
+                           ".toc { background-color: #1f2b3d; border-color: #3d516b; }")
+                     : QStringLiteral(
+                           "body { background-color: #ffffff; color: #1e293b; }"
+                           "h1, h2, h3, h4 { color: #0f172a; }"
+                           "a { color: #1d4ed8; }"
+                           "table { border-color: #cbd5e1; }"
+                           "th { background-color: #f1f5f9; }"
+                           "th, td { border-color: #cbd5e1; }"
+                           ".toc { background-color: #f8fafc; border-color: #cbd5e1; }"));
+            browser->setSource(QUrl::fromLocalFile(htmlPath));
+            layout->addWidget(browser, 1);
+
+            connect(homeButton, &QPushButton::clicked, browser, &QTextBrowser::home);
+            connect(openDocxButton, &QPushButton::clicked, &dialog, [docxPath] {
+                QDesktopServices::openUrl(QUrl::fromLocalFile(docxPath));
+            });
+            connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+            dialog.exec();
+        });
+    }
 
     auto *settingsButton = findChild<QPushButton *>("pbtn_Settings");
     connect(settingsButton, &QPushButton::clicked, this, [this] {
@@ -169,16 +283,24 @@ void WorkbenchView::initializeWindowGeometry() {
     const int screenUnits = qMin(available.width() / 16, available.height() / 9);
     const int preferredUnits = qMin(int(available.width() * 0.94) / 16,
                                    int(available.height() * 0.94) / 9);
-    // Drop the outer breathing space if it would violate the form minimum.
-    // If the display cannot fit the form at all, Qt's minimum size wins.
-    const int units = qMax(1, qMin(screenUnits, qMax(preferredUnits, minimumUnits)));
-    resize(16 * units, 9 * units);
+    if (minimumUnits <= screenUnits) {
+        const int units = qMax(preferredUnits, minimumUnits);
+        resize(16 * units, 9 * units);
+    } else {
+        // Fit each dimension independently when 16:9 cannot fit the page
+        // minimum. Qt still enforces the minimum needed by the controls.
+        const QSize preferred(16 * preferredUnits, 9 * preferredUnits);
+        resize(preferred.expandedTo(minimum).boundedTo(available.size()));
+    }
     move(available.left() + qMax(0, (available.width() - width()) / 2),
          available.top() + qMax(0, (available.height() - height()) / 2));
     if (auto *visualization = qobject_cast<QMainWindow *>(panelWidget(PanelId::Visualization))) {
         if (auto *modelDock = m_docks.value(int(PanelId::ModelPanel))) {
-            const int fontBased = qMax(240, fontMetrics().averageCharWidth() * 34);
-            const int dockWidth = qBound(240, qMin(fontBased, width() / 4), 340);
+            // Reserve space for the four dock titles, including tab padding.
+            int tabsWidth = 0;
+            for (auto *dock : m_docks)
+                tabsWidth += dock->fontMetrics().horizontalAdvance(dock->windowTitle()) + 16;
+            const int dockWidth = qBound(280, qMin(tabsWidth, width() / 3), 360);
             visualization->resizeDocks({modelDock}, {dockWidth}, Qt::Horizontal);
         }
     }
@@ -273,8 +395,8 @@ void WorkbenchView::applyTheme(bool dark) {
     setPalette(colors);
     const QString mode = dark ? QStringLiteral("dark") : QStringLiteral("light");
     const QMap<QString, QString> toolbarIcons{{"actionModelDock", "cube"}, {"actionInforDock", "info"},
-        {"actionViewDock", "scene"}, {"actionStart", "play"}, {"actionPause", "pause"},
-        {"actionStop", "stop"}, {"actionReset", "reset"}};
+        {"actionViewDock", "scene"}, {"actionReplayDock", "replay"}, {"actionStart", "play"},
+        {"actionPause", "pause"}, {"actionStop", "stop"}, {"actionReset", "reset"}};
     for (auto it = toolbarIcons.constBegin(); it != toolbarIcons.constEnd(); ++it)
         panelWidget(PanelId::Visualization)->findChild<QAction *>(it.key())->setIcon(
             QIcon(QString(":/fosd-ui/icons/%1-%2.svg").arg(it.value(), mode)));

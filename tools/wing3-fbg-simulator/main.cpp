@@ -6,6 +6,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QHostAddress>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -350,7 +351,10 @@ int selfTest() {
 
     // 4. TCP + MP full-pipeline test.
     transport.close(communication::Channel::Udp);
-    const quint16 tcpPort = reserveFreeUdpPort();
+    QTcpServer tcpProbe;
+    require(tcpProbe.listen(QHostAddress::LocalHost, 0), tcpProbe.errorString());
+    const quint16 tcpPort = tcpProbe.serverPort();
+    tcpProbe.close();
     communication::TcpConfig tcpCfg;
     tcpCfg.role = communication::TcpRole::Server;
     tcpCfg.listenAddress = QHostAddress::LocalHost;
