@@ -57,6 +57,8 @@
 
 ## 3. 写配置、改地址和改波特率
 
+当前 Qt 后端已提供设备发现和改址入口。`ProtocolControl::scanImuDevices` 支持快速扫描和完整扫描，扫描使用独立 IMU 配置串口事务，结束后通过 `imuScanFinished` 返回地址、波特率和设备编号。`ProtocolControl::changeImuAddress` 按解锁、写地址、用新地址保存的顺序执行，并通过 `imuAddressChanged` 或 `imuAddressChangeError` 返回结果。扫描和改址会暂停 IMU 轮询，原 FBG 通信通道保持独立。
+
 手册第 1、6–10 页要求先解锁，**10 秒内完成写入和保存**，超时会自动上锁。常规步骤为解锁 → 等 100 ms → 写目标寄存器 → 按操作要求等待 → 保存 → 读回核对。长时间校准按第 4 节分阶段解锁。此处“保存”指 IMU 内部参数，和上位机 CSV / SQLite 录制相互独立。
 
 | 操作 | 寄存器 ← 值（十六进制） | 目标为 `0x50` 的完整请求 |

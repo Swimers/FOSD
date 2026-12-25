@@ -41,6 +41,7 @@ add_library(fosd_classic_widgets STATIC
     common/CoordinateText.h common/UiResources.h common/UiResources.cpp resources/classic.qrc
     application/WorkbenchView.h application/WorkbenchView.cpp
     features/imu/views/ImuAcquisitionView.h features/imu/views/ImuAcquisitionView.cpp
+    features/imu/views/ImuOrientationView.h features/imu/views/ImuOrientationView.cpp
     features/connection/views/ConnectionRenderers.h features/connection/views/ConnectionRenderers.cpp
     features/connection/views/connectwindow.h features/connection/views/connectwindow.cpp features/connection/views/connectwindow.ui
     features/connection/views/channlCalibration.h features/connection/views/channlCalibration.cpp features/connection/views/channlCalibration.ui
@@ -60,6 +61,9 @@ add_library(fosd_classic_widgets STATIC
 )
 target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls Qt5::Widgets Qt5::Network)
 target_link_libraries(fosd_classic_widgets PRIVATE fosd_core Qt5::SerialPort)
+if(TARGET fosd_visualization_qt)
+    target_link_libraries(fosd_classic_widgets PRIVATE fosd_visualization_qt)
+endif()
 
 if(FOSD_BUILD_WORKBENCH_APP)
     add_subdirectory(application)

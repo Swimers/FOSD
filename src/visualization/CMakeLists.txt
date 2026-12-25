@@ -62,7 +62,8 @@ add_library(fosd_visualization_vtk INTERFACE)
 target_include_directories(fosd_visualization_vtk SYSTEM INTERFACE "${FOSD_VTK_TYPES_INCLUDE_DIR}")
 include(SelectLibraryConfigurations)
 foreach(_module IN ITEMS
-        vtkCommonCore vtkCommonDataModel vtkCommonExecutionModel
+        vtkCommonCore vtkCommonColor vtkCommonDataModel vtkCommonExecutionModel
+        vtkCommonMath
         vtkFiltersCore vtkFiltersSources vtkIOGeometry
         vtkRenderingCore vtkRenderingOpenGL2 vtkRenderingAnnotation
         vtkRenderingFreeType vtkInteractionStyle)

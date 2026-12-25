@@ -624,9 +624,11 @@ private slots:
     auto *highY = workbench.findChild<QComboBox *>("combo_ImuMounting5");
     auto *apply = workbench.findChild<QPushButton *>("pbtn_ImuMountingApply");
     auto *reset = workbench.findChild<QPushButton *>("pbtn_ImuMountingReset");
+    auto *open = workbench.findChild<QPushButton *>("pbtn_ImuMountingOpen");
     auto *status = workbench.findChild<QLabel *>("label_ImuMountingStatus");
-    QVERIFY(lowY && highY && apply && reset && status);
-    QVERIFY(apply->isVisible());
+    QVERIFY(lowY && highY && apply && reset && open && status);
+    open->click();
+    QTRY_VERIFY(apply->isVisible());
     QTRY_COMPARE(lowY->currentData().toInt(), 0x54);
     QCOMPARE(highY->currentData().toInt(), 0x50);
     QVERIFY(!apply->isEnabled());
@@ -651,6 +653,8 @@ private slots:
     const Calculation::ImuMountingOrder defaults;
     QVERIFY(saved.sensorAddresses == defaults.sensorAddresses);
 
+    open->click();
+    QTRY_VERIFY(apply->isVisible());
     lowY->setCurrentIndex(lowY->findData(0x54));
     highY->setCurrentIndex(highY->findData(0x50));
     apply->click();
@@ -658,6 +662,8 @@ private slots:
     QVERIFY(store.read(&saved));
     QCOMPARE(saved.sensorAddresses[0], 0x54);
     QCOMPARE(saved.sensorAddresses[4], 0x50);
+    open->click();
+    QTRY_VERIFY(apply->isVisible());
     reset->click();
     QCOMPARE(lowY->currentData().toInt(), 0x50);
     QCOMPARE(highY->currentData().toInt(), 0x54);
@@ -674,6 +680,8 @@ private slots:
     QTRY_VERIFY(status->text().startsWith(QString::fromUtf8("保存安装顺序失败")));
     qputenv("FOSD_CONFIG_FILE", runtimePath);
     QCOMPARE(accepted.count(), 2);
+    open->click();
+    QTRY_VERIFY(apply->isVisible());
     QVERIFY(apply->isEnabled());
     QVERIFY(store.read(&saved));
     QCOMPARE(saved.sensorAddresses[0], 0x54);

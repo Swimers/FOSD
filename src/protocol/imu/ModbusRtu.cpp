@@ -7,6 +7,7 @@ namespace {
 
 constexpr quint8 ReadHoldingRegisters = 0x03;
 constexpr quint8 ReadException = ReadHoldingRegisters | 0x80;
+constexpr quint8 WriteSingleRegister = 0x06;
 
 quint16 crc16(const QByteArray &bytes, int size) {
     quint16 crc = 0xffff;
@@ -54,6 +55,13 @@ QByteArray readHoldingRegisters(quint8 address, quint16 firstRegister, quint16 r
     appendRegister(payload, firstRegister);
     appendRegister(payload, registerCount);
     return encodeRequest(address, ReadHoldingRegisters, payload);
+}
+
+QByteArray writeSingleRegister(quint8 address, quint16 registerAddress, quint16 value) {
+    QByteArray payload;
+    appendRegister(payload, registerAddress);
+    appendRegister(payload, value);
+    return encodeRequest(address, WriteSingleRegister, payload);
 }
 
 bool takeHoldingRegisterReply(QByteArray &buffer, quint8 address, quint16 registerCount,
@@ -104,6 +112,40 @@ bool takeHoldingRegisterReply(QByteArray &buffer, quint8 address, quint16 regist
         buffer.clear();
     else
         buffer.remove(0, offset);
+    return false;
+}
+
+bool takeWriteRegisterReply(QByteArray &buffer, quint8 address, quint16 registerAddress,
+                            quint16 value, bool &exception, quint8 &exceptionCode) {
+    exception = false;
+    exceptionCode = 0;
+    for (int offset = 0; offset + 5 <= buffer.size(); ++offset) {
+        if (quint8(buffer.at(offset)) != address)
+            continue;
+        const quint8 function = quint8(buffer.at(offset + 1));
+        const int size = function == (WriteSingleRegister | 0x80) ? 5 : 8;
+        if (offset + size > buffer.size())
+            break;
+        const QByteArray candidate = buffer.mid(offset, size);
+        if (crc16(candidate, size - 2) !=
+            (quint16(quint8(candidate.at(size - 2))) |
+             (quint16(quint8(candidate.at(size - 1))) << 8)))
+            continue;
+        if (function == (WriteSingleRegister | 0x80)) {
+            exception = true;
+            exceptionCode = quint8(candidate.at(2));
+        } else if (function != WriteSingleRegister ||
+                   quint8(candidate.at(2)) != quint8(registerAddress >> 8) ||
+                   quint8(candidate.at(3)) != quint8(registerAddress) ||
+                   quint8(candidate.at(4)) != quint8(value >> 8) ||
+                   quint8(candidate.at(5)) != quint8(value)) {
+            continue;
+        }
+        buffer.remove(0, offset + size);
+        return true;
+    }
+    if (buffer.size() > 32)
+        buffer.remove(0, buffer.size() - 32);
     return false;
 }
 

@@ -6,6 +6,7 @@
 #include <QVTKOpenGLNativeWidget.h>
 #include <vtkGenericOpenGLRenderWindow.h>
 #include <QTimer>
+#include <QComboBox>
 #include "ui_WorkbenchRenderSurface.h"
 
 ClassicWorkbench::ClassicWorkbench(QWidget *parent)
@@ -35,6 +36,24 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
     connect(imu, &ImuAcquisitionView::startRequested, protocol,
             [protocol](const QString &port, int baud) { protocol->startImuAcquisition(port, baud); });
     connect(imu, &ImuAcquisitionView::stopRequested, protocol, &ProtocolControl::stopImuAcquisition);
+    connect(imu, &ImuAcquisitionView::scanRequested, protocol,
+            [protocol, imu](bool fullScan) {
+                auto *port = imu->findChild<QComboBox *>(QStringLiteral("combo_ImuPort"));
+                protocol->scanImuDevices(fullScan ? QString() : (port ? port->currentData().toString() : QString()),
+                                        fullScan);
+            });
+    connect(protocol, &ProtocolControl::imuScanFinished, imu, &ImuAcquisitionView::showScanResult);
+    connect(protocol, &ProtocolControl::imuScanError, imu, &ImuAcquisitionView::showScanError);
+    connect(imu, &ImuAcquisitionView::addressChangeRequested, protocol,
+            &ProtocolControl::changeImuAddress);
+    connect(protocol, &ProtocolControl::imuAddressChanged, imu,
+            [imu](quint8 oldAddress, quint8 newAddress) {
+                imu->showAddressChangeResult(true,
+                    QObject::tr("0x%1 → 0x%2").arg(oldAddress, 2, 16, QLatin1Char('0'))
+                                             .arg(newAddress, 2, 16, QLatin1Char('0')));
+            });
+    connect(protocol, &ProtocolControl::imuAddressChangeError, imu,
+            [imu](const QString &message) { imu->showAddressChangeResult(false, message); });
     connect(protocol, &ProtocolControl::imuStateChanged, imu, [imu](ConnectionState state) {
         imu->setPortOpen(state == ConnectionState::Connected);
     });

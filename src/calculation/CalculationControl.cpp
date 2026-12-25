@@ -325,7 +325,7 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
 
 void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
                                       const IFrameIFE &algorithm, const NodeDofs &dofs,
-                                      const Strain &strains) {
+                                      const Strain &strains) {  //计算发布位移数据
     core::CalculationResult result;
     result.sourceFrame = snapshot;
     result.algorithmId = algorithm.IFEId();

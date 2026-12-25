@@ -1,9 +1,13 @@
 #include "ProtocolControl.h"
 #include "imu/ImuPoller.h"
+#include "imu/ModbusRtu.h"
 #include "communication/ConnectControl.h"
 #include "communication/Serialport.h"
 #include "config/ParameterStore.h"
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QSerialPort>
+#include <QSerialPortInfo>
 #include <utility>
 
 namespace fosd {
@@ -48,6 +52,7 @@ void ProtocolWorker::initialize() {
 
     m_imuSerial = new communication::Serialport(this);
     m_imuPoller = new ImuPoller(this);
+    m_configSerial = new QSerialPort(this);
     connect(m_imuSerial, &communication::Serialport::bytesReceived, m_imuPoller, &ImuPoller::receive);
     connect(m_imuSerial, &communication::Serialport::stateChanged, this,
             [this](communication::ConnectionState state) {
@@ -146,6 +151,173 @@ void ProtocolWorker::stopImuAcquisition() {
     m_imuRepository->clear();
 }
 
+bool ProtocolWorker::readRegisters(QSerialPort *port, quint8 address, quint16 firstRegister,
+                                   quint16 count, QVector<quint16> *registers, QString *error) {
+    port->clear(QSerialPort::AllDirections);
+    const QByteArray request = modbusRtu::readHoldingRegisters(address, firstRegister, count);
+    if (request.isEmpty() || port->write(request) != request.size() || !port->waitForBytesWritten(100)) {
+        if (error) *error = tr("发送读寄存器请求失败");
+        return false;
+    }
+    QByteArray buffer;
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 150) {
+        if (port->bytesAvailable() == 0 && !port->waitForReadyRead(20))
+            continue;
+        buffer += port->readAll();
+        modbusRtu::HoldingRegisterReply reply;
+        if (!modbusRtu::takeHoldingRegisterReply(buffer, address, count, reply))
+            continue;
+        if (reply.exception) {
+            if (error) *error = tr("Modbus 异常 0x%1").arg(reply.exceptionCode, 2, 16, QLatin1Char('0'));
+            return false;
+        }
+        if (registers) *registers = reply.registers;
+        return true;
+    }
+    if (error) *error = tr("读取寄存器超时");
+    return false;
+}
+
+bool ProtocolWorker::writeRegister(QSerialPort *port, quint8 address, quint16 registerAddress,
+                                   quint16 value, QString *error) {
+    port->clear(QSerialPort::AllDirections);
+    const QByteArray request = modbusRtu::writeSingleRegister(address, registerAddress, value);
+    if (request.isEmpty() || port->write(request) != request.size() || !port->waitForBytesWritten(100)) {
+        if (error) *error = tr("发送写寄存器请求失败");
+        return false;
+    }
+    QByteArray buffer;
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 200) {
+        if (port->bytesAvailable() == 0 && !port->waitForReadyRead(20))
+            continue;
+        buffer += port->readAll();
+        bool exception = false;
+        quint8 exceptionCode = 0;
+        if (!modbusRtu::takeWriteRegisterReply(buffer, address, registerAddress, value,
+                                               exception, exceptionCode))
+            continue;
+        if (exception) {
+            if (error) *error = tr("Modbus 写入异常 0x%1").arg(exceptionCode, 2, 16, QLatin1Char('0'));
+            return false;
+        }
+        return true;
+    }
+    if (error) *error = tr("写寄存器超时");
+    return false;
+}
+
+void ProtocolWorker::scanImuDevices(const QString &portName, bool fullScan) {
+    m_imuPoller->stop();
+    m_imuSerial->close();
+    const QString selectedPort = portName.trimmed();
+    if (selectedPort.isEmpty() && !fullScan) {
+        emit imuScanError(tr("请选择 IMU 串口"));
+        return;
+    }
+    QStringList ports;
+    if (fullScan) {
+        for (const auto &info : QSerialPortInfo::availablePorts())
+            ports.append(info.portName());
+    } else {
+        ports.append(selectedPort);
+    }
+    const QList<int> bauds = fullScan ? QList<int>{4800, 9600, 19200, 38400, 57600, 115200, 230400}
+                                     : QList<int>{115200, 9600};
+    const int firstAddress = fullScan ? 1 : core::ImuFirstAddress;
+    const int lastAddress = fullScan ? 0x7f : core::ImuLastAddress;
+    QList<ImuDeviceInfo> devices;
+    bool openedAny = false;
+    for (const QString &portNameEntry : ports) {
+        m_imuPortName = portNameEntry;
+        for (const int baud : bauds) {
+            if (m_configSerial->isOpen()) m_configSerial->close();
+            m_configSerial->setPortName(m_imuPortName);
+            m_configSerial->setBaudRate(baud);
+            m_configSerial->setDataBits(QSerialPort::Data8);
+            m_configSerial->setParity(QSerialPort::NoParity);
+            m_configSerial->setStopBits(QSerialPort::OneStop);
+            if (!m_configSerial->open(QIODevice::ReadWrite))
+                continue;
+            openedAny = true;
+            for (int address = firstAddress; address <= lastAddress; ++address) {
+            QVector<quint16> addressReply;
+            QString error;
+            if (!readRegisters(m_configSerial, quint8(address), 0x001a, 1, &addressReply, &error))
+                continue;
+            ImuDeviceInfo info;
+            info.address = quint8(address);
+            info.baudRate = baud;
+            info.online = true;
+            info.portName = m_imuPortName;
+            QVector<quint16> idReply;
+            if (readRegisters(m_configSerial, quint8(address), 0x007f, 6, &idReply, nullptr)) {
+                for (const quint16 value : idReply)
+                    info.uniqueId += QStringLiteral("%1").arg(value, 4, 16, QLatin1Char('0'));
+            }
+            bool duplicate = false;
+            for (const auto &known : devices)
+                duplicate = duplicate || (known.address == info.address &&
+                                          known.portName == info.portName);
+            if (!duplicate) {
+                const bool firstDevice = devices.isEmpty();
+                devices.append(info);
+                if (firstDevice)
+                    m_imuBaudRate = baud;
+            }
+            }
+        }
+    }
+    m_configSerial->close();
+    if (!openedAny) {
+        emit imuScanError(tr("无法打开 IMU 串口"));
+        return;
+    }
+    emit imuScanFinished(devices);
+}
+
+void ProtocolWorker::changeImuAddress(quint8 currentAddress, quint8 newAddress) {
+    if (currentAddress < 1 || currentAddress > 0x7f || newAddress < 1 || newAddress > 0x7f ||
+        currentAddress == newAddress) {
+        emit imuAddressChangeError(tr("IMU 地址必须为 0x01–0x7F 且新旧地址不同"));
+        return;
+    }
+    m_imuPoller->stop();
+    m_imuSerial->close();
+    if (m_imuPortName.isEmpty() || m_imuBaudRate <= 0) {
+        emit imuAddressChangeError(tr("请先扫描或连接 IMU 串口"));
+        return;
+    }
+    if (m_configSerial->isOpen()) m_configSerial->close();
+    m_configSerial->setPortName(m_imuPortName);
+    m_configSerial->setBaudRate(m_imuBaudRate);
+    m_configSerial->setDataBits(QSerialPort::Data8);
+    m_configSerial->setParity(QSerialPort::NoParity);
+    m_configSerial->setStopBits(QSerialPort::OneStop);
+    if (!m_configSerial->open(QIODevice::ReadWrite)) {
+        emit imuAddressChangeError(m_configSerial->errorString());
+        return;
+    }
+    QString error;
+    const bool ok = writeRegister(m_configSerial, currentAddress, 0x0069, 0xb588, &error) &&
+                    writeRegister(m_configSerial, currentAddress, 0x001a, newAddress, &error) &&
+                    writeRegister(m_configSerial, newAddress, 0x0000, 0x0000, &error);
+    QVector<quint16> readback;
+    const bool verified = ok && readRegisters(m_configSerial, newAddress, 0x001a, 1, &readback, &error) &&
+                          !readback.isEmpty() && readback.first() == newAddress;
+    m_configSerial->close();
+    if (!verified) {
+        if (error.isEmpty())
+            error = tr("新地址读回校验失败");
+        emit imuAddressChangeError(error);
+        return;
+    }
+    emit imuAddressChanged(currentAddress, newAddress);
+}
+
 void ProtocolWorker::setImuFilterSettings(const ImuFilterSettings &settings) {
     QString error;
     if (!config::ParameterStore().write(settings, true, &error)) {
@@ -225,6 +397,8 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
     qRegisterMetaType<core::FrameSnapshotPtr>("fosd::core::FrameSnapshotPtr");
     qRegisterMetaType<core::ImuQuaternionSample>("fosd::core::ImuQuaternionSample");
     qRegisterMetaType<ProtocolError>("fosd::protocol::ProtocolError");
+    qRegisterMetaType<ImuDeviceInfo>("fosd::protocol::ImuDeviceInfo");
+    qRegisterMetaType<QList<ImuDeviceInfo>>("QList<fosd::protocol::ImuDeviceInfo>");
     qRegisterMetaType<ImuFilterSettings>("fosd::protocol::ImuFilterSettings");
     qRegisterMetaType<WavelengthSource>("fosd::protocol::WavelengthSource");
 
@@ -250,6 +424,10 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
             &detail::ProtocolWorker::startImuAcquisition, Qt::QueuedConnection);
     connect(this, &ProtocolControl::requestStopImuAcquisition, m_worker,
             &detail::ProtocolWorker::stopImuAcquisition, Qt::QueuedConnection);
+    connect(this, &ProtocolControl::requestScanImuDevices, m_worker,
+            &detail::ProtocolWorker::scanImuDevices, Qt::QueuedConnection);
+    connect(this, &ProtocolControl::requestChangeImuAddress, m_worker,
+            &detail::ProtocolWorker::changeImuAddress, Qt::QueuedConnection);
     connect(this, &ProtocolControl::requestSetImuFilterSettings, m_worker,
             &detail::ProtocolWorker::setImuFilterSettings, Qt::QueuedConnection);
     connect(m_worker, &detail::ProtocolWorker::imuFrameReady, this, &ProtocolControl::imuFrameReady);
@@ -265,6 +443,14 @@ ProtocolControl::ProtocolControl(QObject *parent, ParserFactory factory,
             &ProtocolControl::imuFilterSettingsAccepted);
     connect(m_worker, &detail::ProtocolWorker::imuFilterSettingsError, this,
             &ProtocolControl::imuFilterSettingsError);
+    connect(m_worker, &detail::ProtocolWorker::imuScanFinished, this,
+            &ProtocolControl::imuScanFinished);
+    connect(m_worker, &detail::ProtocolWorker::imuScanError, this,
+            &ProtocolControl::imuScanError);
+    connect(m_worker, &detail::ProtocolWorker::imuAddressChanged, this,
+            &ProtocolControl::imuAddressChanged);
+    connect(m_worker, &detail::ProtocolWorker::imuAddressChangeError, this,
+            &ProtocolControl::imuAddressChangeError);
     // Register parser initialization first, then communication initialization.
     // All started slots complete before the thread processes I/O events.
     m_communication.reset(
@@ -296,6 +482,14 @@ void ProtocolControl::startImuAcquisition(const QString &portName, int baudRate,
 
 void ProtocolControl::stopImuAcquisition() {
     emit requestStopImuAcquisition();
+}
+
+void ProtocolControl::scanImuDevices(const QString &portName, bool fullScan) {
+    emit requestScanImuDevices(portName, fullScan);
+}
+
+void ProtocolControl::changeImuAddress(quint8 currentAddress, quint8 newAddress) {
+    emit requestChangeImuAddress(currentAddress, newAddress);
 }
 
 void ProtocolControl::setImuFilterSettings(const ImuFilterSettings &settings) {
