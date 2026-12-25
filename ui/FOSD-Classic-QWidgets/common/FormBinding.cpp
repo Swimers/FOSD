@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QTextEdit>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -210,14 +211,25 @@ void FormBinding::applyFields(const QVariantMap &fields) {
             const auto data = value.toMap();
             const auto rows = data["rows"].toList();
             const auto headers = data["headers"].toStringList();
+            const int vScroll = table->verticalScrollBar() ? table->verticalScrollBar()->value() : 0;
+            const int hScroll = table->horizontalScrollBar() ? table->horizontalScrollBar()->value() : 0;
             if (auto *items = qobject_cast<QTableWidget *>(table)) {
-                items->setColumnCount(headers.size());
+                if (items->columnCount() != headers.size())
+                    items->setColumnCount(headers.size());
                 items->setHorizontalHeaderLabels(headers);
-                items->setRowCount(rows.size());
+                if (items->rowCount() != rows.size())
+                    items->setRowCount(rows.size());
                 for (int row = 0; row < rows.size(); ++row) {
                     const auto cells = rows[row].toList();
-                    for (int column = 0; column < cells.size() && column < headers.size(); ++column)
-                        items->setItem(row, column, new QTableWidgetItem(cells[column].toString()));
+                    for (int column = 0; column < cells.size() && column < headers.size(); ++column) {
+                        const QString text = cells[column].toString();
+                        if (auto *existing = items->item(row, column)) {
+                            if (existing->text() != text)
+                                existing->setText(text);
+                        } else {
+                            items->setItem(row, column, new QTableWidgetItem(text));
+                        }
+                    }
                 }
             } else {
                 auto *model = qobject_cast<QStandardItemModel *>(table->model());
@@ -225,17 +237,39 @@ void FormBinding::applyFields(const QVariantMap &fields) {
                     model = new QStandardItemModel(table);
                     table->setModel(model);
                 }
-                model->clear();
-                model->setHorizontalHeaderLabels(headers);
-                for (const auto &row : rows) {
-                    QList<QStandardItem *> cells;
-                    for (const auto &cell : row.toList())
-                        cells.append(new QStandardItem(cell.toString()));
-                    model->appendRow(cells);
+                if (model->columnCount() != headers.size())
+                    model->setColumnCount(headers.size());
+                bool headersChanged = false;
+                for (int col = 0; col < headers.size(); ++col) {
+                    auto *headerItem = model->horizontalHeaderItem(col);
+                    if (!headerItem || headerItem->text() != headers[col]) {
+                        headersChanged = true;
+                        break;
+                    }
+                }
+                if (headersChanged)
+                    model->setHorizontalHeaderLabels(headers);
+                if (model->rowCount() != rows.size())
+                    model->setRowCount(rows.size());
+                for (int row = 0; row < rows.size(); ++row) {
+                    const auto cells = rows[row].toList();
+                    for (int column = 0; column < cells.size() && column < headers.size(); ++column) {
+                        const QString text = cells[column].toString();
+                        if (auto *existing = model->item(row, column)) {
+                            if (existing->text() != text)
+                                existing->setText(text);
+                        } else {
+                            model->setItem(row, column, new QStandardItem(text));
+                        }
+                    }
                 }
             }
             table->setEditTriggers(QAbstractItemView::NoEditTriggers);
             table->horizontalHeader()->setStretchLastSection(true);
+            if (table->verticalScrollBar())
+                table->verticalScrollBar()->setValue(qMin(vScroll, table->verticalScrollBar()->maximum()));
+            if (table->horizontalScrollBar())
+                table->horizontalScrollBar()->setValue(qMin(hScroll, table->horizontalScrollBar()->maximum()));
         }
     }
 }

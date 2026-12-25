@@ -2043,6 +2043,68 @@ private slots:
   QVERIFY(model.isModelAutoLoaded());
   QCOMPARE(model.originalModel()->size(), 3);
   QVERIFY(start->isEnabled());
+ }
+ void spectrumDynamicRefreshLegendAndTableScroll() {
+  using namespace fosd; using namespace fosd::ui::classic; using namespace communication;
+  QTemporaryDir dir; qputenv("FOSD_CONFIG_FILE", dir.filePath("spectrum-fixes.ini").toUtf8());
+  TestWindow w;
+  w.resize(1280, 760);
+  w.show();
+  auto *panel = w.panelWidget(PanelId::Connection);
+  auto *sourceSwitch = panel->findChild<SwitchControl *>("switch_DataSource");
+  auto *tabs = panel->findChild<QTabWidget *>("tabWidget");
+  auto *plot = panel->findChild<QCustomPlot *>("cplot_Spectrum");
+  auto *table = panel->findChild<QTableView *>("tablev_Wavelength");
+  QVERIFY(sourceSwitch && tabs && plot && table);
+
+  // Switch to Serial mode and open the spectrum tab.
+  tabs->setCurrentWidget(panel->findChild<QWidget *>("tab_guangpu"));
+  sourceSwitch->setToggle(true);
+  emit sourceSwitch->toggled(true);
+  QTRY_COMPARE(w.model().wavelengthSource(), protocol::WavelengthSource::Serial);
+
+  // 1. Dynamic refresh: absent sensors are pruned immediately instead of leaving stale curves.
+  const QByteArray threeSensors = "CH0_S0=1541.0\nCH0_S1=1544.0\nCH0_S2=1547.0";
+  w.model().protocol().parseFrame(Channel::Serial, threeSensors, {});
+  QTRY_COMPARE(plot->graphCount(), 3);
+  const QByteArray twoSensors = "CH0_S0=1541.5\nCH0_S2=1547.5";
+  w.model().protocol().parseFrame(Channel::Serial, twoSensors, {});
+  QTRY_COMPARE(plot->graphCount(), 2);
+  QStringList names;
+  for (int i = 0; i < plot->graphCount(); ++i)
+   names.append(plot->graph(i)->name());
+  QVERIFY(!names.contains(QStringLiteral("CH1_2")));
+  QVERIFY(names.contains(QStringLiteral("CH1_1")));
+  QVERIFY(names.contains(QStringLiteral("CH1_3")));
+
+  // 2. Legend layout: 24 sensors are arranged in a multi-column grid below the plot.
+  QByteArray many1, many2;
+  for (int i = 0; i < 24; ++i) {
+   many1 += QString("CH0_S%1=%2\n").arg(i).arg(1530.0 + i * 1.0, 0, 'f', 3).toLatin1();
+   many2 += QString("CH0_S%1=%2\n").arg(i).arg(1530.5 + i * 1.0, 0, 'f', 3).toLatin1();
+  }
+  w.model().protocol().parseFrame(Channel::Serial, many1.trimmed(), {});
+  QTRY_COMPARE(plot->graphCount(), 24);
+  QCOMPARE(plot->plotLayout()->element(1, 0), static_cast<QCPLayoutElement *>(plot->legend));
+  QCOMPARE(plot->legend->fillOrder(), QCPLayoutGrid::foColumnsFirst);
+  QVERIFY(plot->legend->columnCount() > 1);
+  QVERIFY(plot->legend->rowCount() < 24);
+
+  // 3. Table scroll preservation: refreshing rows in place keeps the vertical scrollbar position.
+  QTRY_COMPARE(table->model()->rowCount(), 24);
+  tabs->setCurrentWidget(panel->findChild<QWidget *>("tab_bochang"));
+  table->setMaximumHeight(160);
+  QTest::qWait(50);
+  QScrollBar *vbar = table->verticalScrollBar();
+  QVERIFY(vbar && vbar->maximum() > 0);
+  const int targetScroll = qMax(1, vbar->maximum() / 2);
+  vbar->setValue(targetScroll);
+  const int scrollBefore = vbar->value();
+  QVERIFY(scrollBefore > 0);
+  w.model().protocol().parseFrame(Channel::Serial, many2.trimmed(), {});
+  QTRY_COMPARE(table->model()->index(0, 2).data().toString(), QStringLiteral("1530.500000"));
+  QCOMPARE(vbar->value(), scrollBefore);
+  qunsetenv("FOSD_CONFIG_FILE");
  }};
 int main(int argc,char **argv) { QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat()); QApplication a(argc,argv); WorkbenchMainTests t; return QTest::qExec(&t,argc,argv); }
 #include "workbench_main_tests.moc"

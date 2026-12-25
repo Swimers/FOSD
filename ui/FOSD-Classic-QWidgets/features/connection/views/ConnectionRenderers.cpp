@@ -23,6 +23,10 @@ void renderSpectrum(QCustomPlot *plot, const QVariantMap &data, QWidget *owner) 
 
     if (data.contains("series")) {
         const auto allSeries = data["series"].toList();
+        const int availWidth = qMax(plot->axisRect()->width(), plot->width() - 60);
+        const int legendCols = qBound(1, availWidth / 92, 16);
+        const bool graphCountChanged = plot->graphCount() != allSeries.size();
+        plot->legend->setWrap(legendCols);
         while (plot->graphCount() > allSeries.size())
             plot->removeGraph(plot->graphCount() - 1);
         int index = 0;
@@ -50,7 +54,12 @@ void renderSpectrum(QCustomPlot *plot, const QVariantMap &data, QWidget *owner) 
         }
         plot->xAxis->setLabel(QObject::tr("时间 (s)"));
         plot->yAxis->setLabel(QObject::tr("波长 (nm)"));
-        plot->legend->setVisible(true);
+        if (plot->legend->fillOrder() != QCPLayoutGrid::foColumnsFirst ||
+            plot->property("spectrumLegendCols").toInt() != legendCols || graphCountChanged) {
+            plot->legend->setFillOrder(QCPLayoutGrid::foColumnsFirst, true);
+            plot->setProperty("spectrumLegendCols", legendCols);
+        }
+        plot->legend->setVisible(!allSeries.isEmpty());
         if (!plot->property("spectrumAutoRange").isValid() ||
             plot->property("spectrumAutoRange").toBool())
             plot->rescaleAxes();

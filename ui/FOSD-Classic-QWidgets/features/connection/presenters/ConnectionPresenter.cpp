@@ -839,14 +839,22 @@ void ConnectionPresenter::poll() {
         const auto frame = std::dynamic_pointer_cast<const core::WavelengthFrame>(m_frame->data);
         if (frame) {
             QVariantList rows;
+            QSet<QString> currentKeys;
+            const double now = m_historyClock.elapsed() / 1000.0;
             for (const auto &record : frame->records) {
                 const auto key = QString("CH%1_%2").arg(record.channel).arg(record.sensor);
+                currentKeys.insert(key);
                 auto &samples = m_history[key];
                 // 保留 300 个点数据
-                samples.append(
-                    QVariant(QVariantList{m_historyClock.elapsed() / 1000.0, record.wavelength}));
+                samples.append(QVariant(QVariantList{now, record.wavelength}));
                 while (samples.size() > 300)
                     samples.removeFirst();
+            }
+            for (auto it = m_history.begin(); it != m_history.end();) {
+                if (!currentKeys.contains(it.key()))
+                    it = m_history.erase(it);
+                else
+                    ++it;
             }
             QVariantList series;
             for (auto it = m_history.constBegin(); it != m_history.constEnd(); ++it) {

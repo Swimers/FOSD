@@ -88,6 +88,20 @@ void ConnectionView::initializeSpectrum() {
     plot->xAxis->setLabel(tr("时间 (s)"));
     plot->yAxis->setLabel(tr("波长 (nm)"));
     plot->setSelectionTolerance(10);
+    // Place legend below the curve area in a multi-column grid so 20+ sensors do not overflow vertically.
+    plot->plotLayout()->addElement(1, 0, plot->legend);
+    plot->plotLayout()->setRowStretchFactor(0, 1.0);
+    plot->plotLayout()->setRowStretchFactor(1, 0.001);
+    plot->legend->setFillOrder(QCPLayoutGrid::foColumnsFirst, false);
+    plot->legend->setWrap(8);
+    plot->legend->setColumnSpacing(10);
+    plot->legend->setRowSpacing(2);
+    plot->legend->setIconSize(14, 8);
+    plot->legend->setIconTextPadding(4);
+    plot->legend->setMargins(QMargins(4, 3, 4, 3));
+    QFont legendFont = plot->legend->font();
+    legendFont.setPointSize(8);
+    plot->legend->setFont(legendFont);
     connect(m_ui->ckbox_SpectrumAutoRange, &QCheckBox::toggled, this, [this, plot](bool enabled) {
         plot->setProperty("spectrumAutoRange", enabled);
         if (enabled) {
