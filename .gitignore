@@ -5,6 +5,8 @@ build/
 lib/VTK/VTK-Linux-debug/lib/vtk-9.5/
 # 忽略 VTK 9.5 的头文件目录
 lib/VTK/VTK-Linux-debug/include/vtk-9.5/
+# 忽略 VTK 9.7.3 (Qt6) 运行时 DLL（含超过 GitHub 100 MB 限制的 Debug DLL，本地保留）
+lib/VTK/VTK-9.7.3-Qt6-Win-x64/bin/
 # 忽略 Qt Creator 用户配置文件
 *.pro.user
 *.pro.user.*
