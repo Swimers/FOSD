@@ -154,8 +154,9 @@ WorkbenchView::WorkbenchView(QWidget *parent) : MainWindowView(parent) {
         table->horizontalHeader()->setStretchLastSection(true);
     }
     auto *data = panelWidget(PanelId::HardwareData)->findChild<QTableWidget *>("tableWidget");
-    data->setColumnCount(3);
-    data->setHorizontalHeaderLabels({tr("IFE 输入"), tr("波长源序号"), tr("标定应变")});
+    data->setColumnCount(4);
+    data->setHorizontalHeaderLabels({tr("IFE 输入"), tr("波长源序号"), tr("校准波长 (nm)"),
+                                     tr("标定应变")});
 
     setModelAvailable(false);
     applyFields({{"switch_Style", true}});

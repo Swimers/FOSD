@@ -68,6 +68,9 @@ class WorkbenchModel final : public QObject {
     }
 
     bool applyCalibration(const Calculation::CalculationConfiguration &, QString *error = nullptr);
+    int calibrationSensorCount() const {
+        return Calculation::fbgSensorCount(m_method);
+    }
     bool loadCalibration(QString *error = nullptr);
     bool baseline(QString *error = nullptr);
     bool setCalculationRunning(bool enabled, QString *error = nullptr);

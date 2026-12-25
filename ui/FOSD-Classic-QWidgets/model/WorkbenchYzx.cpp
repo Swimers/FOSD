@@ -48,6 +48,20 @@ void WorkbenchModel::loadYzxProfile() {
     }
     m_yzx = solver;
     m_yzxZero = m_yzxFileZero;
+    if (m_configuration.strainCalibration.originalWavelength.size() != YzxFiveIFE::SensorCount) {
+        m_configuration.strainCalibration.originalWavelength = m_yzxFileZero;
+        m_configuration.strainCalibration.calibrationFactor = 1.0;
+        m_configuration.strainCalibration.A = 1.0;
+        m_configuration.strainCalibration.B = 0.0;
+        m_configuration.channelCalibration.channelIndices.clear();
+        m_configuration.channelCalibration.calibrationFactors.clear();
+        m_configuration.channelCalibration.calibrationOffsets.clear();
+        for (int i = 0; i < YzxFiveIFE::SensorCount; ++i) {
+            m_configuration.channelCalibration.channelIndices.push_back(i);
+            m_configuration.channelCalibration.calibrationFactors.push_back(1.0);
+            m_configuration.channelCalibration.calibrationOffsets.push_back(0.0);
+        }
+    }
     m_configurationRevision = m_calculation->setYzxProfile(m_yzx, m_yzxZero);
     visualization::CameraPose pose;
     pose.focalPointMm = {{0., -377., 0.}};

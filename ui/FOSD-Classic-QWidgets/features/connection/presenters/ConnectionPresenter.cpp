@@ -263,7 +263,7 @@ void ConnectionPresenter::refresh() {
     const bool fbg = Calculation::isFbgMethod(s.reconstructionMethod);
     const bool yzx = s.reconstructionMethod == Calculation::ReconstructionMethod::YzxFiveIfe;
     if (m_panel == PanelId::ChannelCalibration) {
-        presentOwn(m_panel, {{"pbtn_SenerSet.enabled", fbg && !yzx && !s.configurationPending}});
+        presentOwn(m_panel, {{"pbtn_SenerSet.enabled", fbg && !s.configurationPending}});
         return;
     }
     if (m_panel != PanelId::Connection)
@@ -390,7 +390,8 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         configuration.channelCalibration.channelIndices.clear();
         configuration.channelCalibration.calibrationFactors.clear();
         configuration.channelCalibration.calibrationOffsets.clear();
-        for (int i = 1; i <= 12; ++i) {
+        const int sensorCount = m_model->calibrationSensorCount();
+        for (int i = 1; i <= sensorCount; ++i) {
             bool indexOk = false, factorOk = false, offsetOk = false;
             const int source =
                 text(f, QStringLiteral("edit_Sensor%1Order").arg(i)).toInt(&indexOk) - 1;
@@ -398,9 +399,10 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
                 text(f, QStringLiteral("edit_Sensor%1Para").arg(i)).toDouble(&factorOk);
             const double offset =
                 text(f, QStringLiteral("edit_Sensor%1Offset").arg(i)).toDouble(&offsetOk);
-            if (!indexOk || !factorOk || !offsetOk || !std::isfinite(offset)) {
+            if (!indexOk || !factorOk || !offsetOk || source < 0 ||
+                !std::isfinite(factor) || factor <= 0.0 || !std::isfinite(offset)) {
                 success = false;
-                message = tr("输入 %1：源序号、倍率和偏置必须为有效数值，偏置须为有限数值").arg(i);
+                message = tr("输入 %1：源序号、波长倍率和波长偏置必须为有效数值，倍率须大于0").arg(i);
                 return success;
             }
             configuration.channelCalibration.channelIndices.push_back(source);
@@ -1129,8 +1131,17 @@ void ConnectionPresenter::publishCalibration() {
          {"textEdit_BPara",
           QString::number(m_model->configuration().strainCalibration.B, 'g', 12)}});
     QVariantMap fields;
-    for (int i = 0; i < 12; ++i) {
-        const auto &channels = m_model->configuration().channelCalibration;
+    fields["label_CalibrationHelp"] =
+        tr("当前算法需要 %1 路输入。先按源波长序号重排，再进行波长倍率和 nm 偏置校正，之后计算应变并送入 IFE。")
+            .arg(m_model->calibrationSensorCount());
+    const auto &channels = m_model->configuration().channelCalibration;
+    const int sensorCount = m_model->calibrationSensorCount();
+    for (int i = 0; i < 30; ++i) {
+        const bool visible = i < sensorCount;
+        fields[QStringLiteral("label_Channel%1.visible").arg(i + 1)] = visible;
+        fields[QStringLiteral("edit_Sensor%1Order.visible").arg(i + 1)] = visible;
+        fields[QStringLiteral("edit_Sensor%1Para.visible").arg(i + 1)] = visible;
+        fields[QStringLiteral("edit_Sensor%1Offset.visible").arg(i + 1)] = visible;
         fields[QStringLiteral("edit_Sensor%1Order").arg(i + 1)] = QString::number(
             i < int(channels.channelIndices.size()) ? channels.channelIndices[size_t(i)] + 1
                                                     : i + 1);

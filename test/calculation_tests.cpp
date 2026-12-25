@@ -307,12 +307,19 @@ private slots:
             qInfo() << name << "max DOF / local sample absolute differences (mm,rad)" << maxD
                     << maxLocal;
             QVERIFY(maxD < 1e-7 && maxLocal < 1e-7);
+            // Mirror across the A-B symmetry plane in XZ to match calculateDisplacement.
+            constexpr double root = 0.86602540378443864676;
+            const double px = 449.445, pz = -897.927;
             Point3D p;
-            p.x = 449.445;
-            p.z = -897.927;
+            p.x = 0.5 * px + root * pz;
+            p.z = root * px - 0.5 * pz;
             const auto u = solver.calculateDisplacement(p, d);
-            for (int j = 0; j < 3; ++j)
-                QVERIFY(std::abs(u[j] * 1000. - expected[6 + j]) < 1e-7);
+            const double ux = (0.5 * u[0] + root * u[2]) * 1000.;
+            const double uy = u[1] * 1000.;
+            const double uz = (root * u[0] - 0.5 * u[2]) * 1000.;
+            QVERIFY(std::abs(ux - expected[6]) < 1e-7);
+            QVERIFY(std::abs(uy - expected[7]) < 1e-7);
+            QVERIFY(std::abs(uz - expected[8]) < 1e-7);
             QVERIFY(solver.calculateDofs(Strain(30)) == NodeDofs(46));
             eps[4] = std::numeric_limits<double>::quiet_NaN();
             QVERIFY(solver.calculateDofs(eps).empty());
@@ -810,16 +817,18 @@ void CalculationTests::calibrationFormulaAndSelection() {
     calibration->setCalibrationChannelData(channels);
     QVERIFY(calibration->checkPara());
     const auto strains = calibration->applyCalibration({1002, 2004, 3006});
-    QVERIFY(strains == Strain({4, 5, 6}));
-    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({12, 12}));
+    QVERIFY(strains == Strain({1006, 5, 1509}));
+    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({1509, 1006}));
     channels.calibrationOffsets = {1.5, -0.25};
     calibration->setCalibrationChannelData(channels);
     QVERIFY(calibration->checkPara());
     QVERIFY(calibration->getCalibrationChannelData().calibrationOffsets == Strain({1.5, -0.25}));
-    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({13.5, 11.75}));
+    const auto offsetStrains = calibration->applyCalibration({1002, 2004, 3006});
+    QVERIFY(offsetStrains == Strain({1005.875, 5, 1509.75}));
+    QVERIFY(calibration->rearrangeCalibration(offsetStrains) == Strain({1509.75, 1005.875}));
     channels.calibrationOffsets = {0, 0};
     calibration->setCalibrationChannelData(channels);
-    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({12, 12}));
+    QVERIFY(calibration->rearrangeCalibration(strains) == Strain({1509, 1006}));
     calibration->initializeCalibration();
     QVERIFY(!calibration->checkPara());
     QCOMPARE(calibration->getCalibrationStrainData().calibrationFactor, 0.00075);
@@ -866,10 +875,10 @@ void CalculationTests::calibrationRejectsInvalidInputs() {
     overflow.calibrationOffsets[0] = std::numeric_limits<double>::max();
     calibration.setCalibrationChannelData(overflow);
     QVERIFY(calibration.checkPara());
-    Strain large(12, 0.0);
+    Wavelength large(12, 1000.0);
     large[0] = std::numeric_limits<double>::max();
-    QVERIFY(calibration.rearrangeCalibration(large).empty());
-    QVERIFY(calibration.lastError().contains("overflowed"));
+    QVERIFY(calibration.applyCalibration(large).empty());
+    QVERIFY(calibration.lastError().contains("invalid wavelength"));
     calibration.setCalibrationChannelData(config.channelCalibration);
     for (double value :
          {0.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
@@ -895,7 +904,7 @@ void CalculationTests::channelOffsetsReachWorkerAndRejectInvalidUpdates() {
     QSignalSpy errors(&control, &CalculationControl::errorOccurred);
     auto configuration = settings();
     configuration.channelCalibration.channelIndices = {0, 2, 1};
-    configuration.channelCalibration.calibrationFactors = {2, 3, 4};
+    configuration.channelCalibration.calibrationFactors = {1, 1, 1};
     configuration.channelCalibration.calibrationOffsets = {-0.5, 0.25, 0.0};
     control.setConfiguration(configuration);
     control.setModel(model());
@@ -905,11 +914,12 @@ void CalculationTests::channelOffsetsReachWorkerAndRejectInvalidUpdates() {
     QCOMPARE(hardware.count(), 1);
     const auto calibrated = qvariant_cast<core::CalibratedDataPtr>(hardware[0][0]);
     QVERIFY(calibrated);
-    QCOMPARE(calibrated->calibratedStrains[0], 1.0); // Wavelength stage has no channel offset.
-    QVERIFY(calibrated->selectedStrains == QVector<double>({1.5, 0.25, 0.0}));
+    QCOMPARE(calibrated->calibratedWavelengths[0], 1000.5);
+    QCOMPARE(calibrated->calibratedStrains[0], 0.5);
+    QVERIFY(calibrated->selectedStrains == QVector<double>({0.5, 0.25, 0.0}));
     QVERIFY(control.dataModel()->latest()->strains == calibrated->selectedStrains);
-    QCOMPARE(control.dataModel()->latest()->nodeDofs[0], 1.5);
-    QCOMPARE(control.dataModel()->latest()->displacementMap.value(0)[0], 1.5);
+    QCOMPARE(control.dataModel()->latest()->nodeDofs[0], 0.5);
+    QCOMPARE(control.dataModel()->latest()->displacementMap.value(0)[0], 0.5);
 
     configuration.channelCalibration.calibrationOffsets = {0.0};
     control.setConfiguration(configuration);
@@ -921,7 +931,7 @@ void CalculationTests::channelOffsetsReachWorkerAndRejectInvalidUpdates() {
     control.submitFrame(frame(1001.0f, 2));
     QTRY_COMPARE(results.count(), 2);
     QCOMPARE(control.dataModel()->latest()->configurationRevision, quint64(1));
-    QCOMPARE(control.dataModel()->latest()->nodeDofs[0], 1.5);
+    QCOMPARE(control.dataModel()->latest()->nodeDofs[0], 0.5);
 }
 
 void CalculationTests::opaqueAlgorithmData() {

@@ -189,12 +189,16 @@ Displacement YzxFiveIFE::calculateDisplacement(const Point3D &p, const NodeDofs 
         return {{std::numeric_limits<double>::quiet_NaN(), 0., 0.}};
     if (p.y <= -760.)
         return {{0, 0, 0}};
+    // Mirror across the A-B symmetry plane (normal to edges 2 and 5) in XZ.
+    // R = [[0.5, root], [root, -0.5]], R^2 = I.
+    const double mx = 0.5 * p.x + root * p.z;
+    const double mz = root * p.x - 0.5 * p.z;
     // Six hexagonal sectors. Map the physical tube span to the ideal 900 mm
     // element. Hold each end through the fitting gap; the sixth edge is fixed.
     int i = 0;
-    double dist = -p.z;
+    double dist = -mz;
     for (int k = 1; k < 6; ++k) {
-        double projection = s[k] * p.x - c[k] * p.z;
+        double projection = s[k] * mx - c[k] * mz;
         if (projection > dist) {
             i = k;
             dist = projection;
@@ -204,7 +208,7 @@ Displacement YzxFiveIFE::calculateDisplacement(const Point3D &p, const NodeDofs 
     const double layer = std::min(1., 1 + p.y / 760.);
     Displacement edge{};
     if (i < 5 && radial > 0) {
-        double along = (c[i] * p.x + s[i] * p.z) / radial;
+        double along = (c[i] * mx + s[i] * mz) / radial;
         double x = std::max(0., std::min(L, L * (.5 + along / (2 * halfSpan))));
         const auto a = sampleLocal(i, x, d);
         // Offset of the surface relative to the neutral axis, small rotations.
@@ -222,7 +226,9 @@ Displacement YzxFiveIFE::calculateDisplacement(const Point3D &p, const NodeDofs 
         double center = (d[6 + j] + d[12 + j] + d[18 + j] + d[24 + j]) / 6;
         edge[j] = layer * (radial * edge[j] + (1 - radial) * center) / 1000.;
     }
-    return edge;
+    const double dx = 0.5 * edge[0] + root * edge[2];
+    const double dz = root * edge[0] - 0.5 * edge[2];
+    return {{dx, edge[1], dz}};
 }
 
 bool YzxFiveIFE::matchesMesh(const core::ModelData &model, const QJsonObject &g) {

@@ -79,6 +79,7 @@ quint64 CalculationWorker::setYzxProfile(std::shared_ptr<const YzxFiveIFE> algor
                                          const Strain &reference) {
     m_yzx = std::move(algorithm);
     m_yzxReference = reference;
+    m_yzxCalibrationConfigured = false;
     m_seenFrame.reset();
     m_output->clear();
     return ++m_configurationRevision;
@@ -118,6 +119,7 @@ void CalculationWorker::configure(const CalculationConfiguration &configuration)
     }
     m_algorithm = std::move(algorithm);
     m_wing3Algorithm.reset(new Wing3FbgIFE);
+    m_yzxCalibrationConfigured = m_method == ReconstructionMethod::YzxFiveIfe;
     m_calibration->setCalibrationStrainData(configuration.strainCalibration);
     m_calibration->setCalibrationChannelData(configuration.channelCalibration);
     m_seenFrame.reset();
@@ -269,7 +271,17 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     if (m_method == ReconstructionMethod::YzxFiveIfe) {
         core::CalibratedData data;
         const auto values = YzxFiveIFE::wavelengths(*wavelength, &data.sourceIndices);
-        const auto eps = YzxFiveIFE::directional(values, m_yzxReference);
+        Strain calibratedValues = values;
+        Strain calibratedReference = m_yzxReference;
+        if (m_yzxCalibrationConfigured) {
+            calibratedValues = m_calibration->applyWavelengthCalibration(values);
+            calibratedReference = m_calibration->applyWavelengthCalibration(m_yzxReference);
+            if (calibratedValues.empty() || calibratedReference.empty()) {
+                reportError(QStringLiteral("calibration"), m_calibration->lastError(), revision);
+                return;
+            }
+        }
+        const auto eps = YzxFiveIFE::directional(calibratedValues, calibratedReference);
         const auto dofs = activeAlgorithm->calculateDofs(eps);
         if (dofs.empty()) {
             reportError("solve", QStringLiteral("YZX requires CH0/2/4/6/8 S0..5 and valid references"), revision);
@@ -289,12 +301,17 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     values.reserve(size_t(wavelength->records.size()));
     for (const auto &record : wavelength->records)
         values.push_back(double(record.wavelength));
-    const Strain calibrated = m_calibration->applyCalibration(values);
-    if (calibrated.empty()) {
+    const Strain calibratedWavelength = m_calibration->applyWavelengthCalibration(values);
+    if (calibratedWavelength.empty()) {
         reportError(QStringLiteral("calibration"), m_calibration->lastError(), revision);
         return;
     }
-    const Strain strains = m_calibration->rearrangeCalibration(calibrated);
+    const Strain calibratedStrain = m_calibration->applyStrainCalibration(calibratedWavelength);
+    if (calibratedStrain.empty()) {
+        reportError(QStringLiteral("calibration"), m_calibration->lastError(), revision);
+        return;
+    }
+    const Strain strains = m_calibration->rearrangeCalibration(calibratedStrain);
     if (strains.empty()) {
         reportError(QStringLiteral("calibration"), m_calibration->lastError(), revision);
         return;
@@ -303,7 +320,8 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     core::CalibratedData hardware;
     hardware.sourceFrame = snapshot;
     hardware.configurationRevision = m_configurationRevision;
-    hardware.calibratedStrains = QVector<double>::fromStdVector(calibrated);
+    hardware.calibratedWavelengths = QVector<double>::fromStdVector(calibratedWavelength);
+    hardware.calibratedStrains = QVector<double>::fromStdVector(calibratedStrain);
     hardware.selectedStrains = QVector<double>::fromStdVector(strains);
     hardware.sourceIndices =
         QVector<int>::fromStdVector(m_calibration->getCalibrationChannelData().channelIndices);

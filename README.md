@@ -184,13 +184,14 @@ B 样条由四元数估计测点法向，在固定的 X/Y 网格上拟合高度�
 
 核心参数定义于 `src/config/CoreParameters.h`。`src/config/core-defaults.ini` 是源码默认模板，构建后复制到可执行文件目录的 `config/core-defaults.ini`；运行时修改写入 `config/parameters.ini`，不覆盖默认模板。`FOSD_CONFIG_FILE` 环境变量可指定独立运行配置，便于测试或多实例使用。
 
-通道标定按输出通道顺序计算：
+通道标定按当前算法的传感器输入顺序计算：
 
 ```text
-输出应变[j] = 标定应变[channelIndices[j]] × calibrationFactors[j] + calibrationOffsets[j]
+校准波长[source] = 原始波长[source] × calibrationFactors[j] + calibrationOffsets[j]
+输出应变[j] = strain(calibratedWavelength[channelIndices[j]])
 ```
 
-偏置数组默认为空，等价于全部为零；显式提供时须与映射等长，且全部为有限数值。设备连接、标定与存储仍需显式启用。接口、校验和配置恢复行为见 [核心参数](doc/architecture/core-parameters.md) 与 [解算说明](doc/architecture/calculation-integration.md)。
+偏置数组单位为 nm，默认为空，等价于全部为零。显式提供时须与映射等长，且全部为有限数值。设备连接、标定与存储仍需显式启用。接口、校验和配置恢复行为见 [核心参数](doc/architecture/core-parameters.md) 与 [解算说明](doc/architecture/calculation-integration.md)。
 
 真实模型、点阵、标定与采集数据不随源码分发。`data` 下除 `QSS` 外的内容，以及历史构建副本和 FOSD 主程序 ZIP，均由忽略规则隔离。缺少工程模型不会阻止源码构建，运行时请自行导入有权使用的数据。提交前检查：
 

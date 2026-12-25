@@ -2,12 +2,45 @@
 #include "FOSD-Classic-QWidgets/common/FormBinding.h"
 #include "FOSD-Classic-QWidgets/common/UiResources.h"
 #include "ui_channlCalibration.h"
+#include <QLabel>
+#include <QLineEdit>
 namespace fosd {
 namespace ui {
 namespace classic {
+namespace {
+constexpr int MaxCalibrationSensors = 30;
+} // namespace
+
 ChannelCalibrationView::ChannelCalibrationView(QWidget *parent) : QWidget(parent), m_ui(new Ui::channlCalibration) {
     initializeFosdUiResources();
     m_ui->setupUi(this);
+
+    const QString offsetTip =
+        tr("按此解算输入顺序，在原始波长校正后相加；单位为 nm，允许有限正负数，默认 0");
+    auto *grid = m_ui->layout_ChannelFactors;
+    for (int i = 1; i <= 12; ++i) {
+        if (auto *offset = findChild<QLineEdit *>(QStringLiteral("edit_Sensor%1Offset").arg(i)))
+            offset->setToolTip(offsetTip);
+    }
+    for (int i = 13; i <= MaxCalibrationSensors; ++i) {
+        auto *label = new QLabel(tr("输入 %1").arg(i), m_ui->scrollAreaWidgetContents_Channels);
+        label->setObjectName(QStringLiteral("label_Channel%1").arg(i));
+
+        auto *order = new QLineEdit(QString::number(i), m_ui->scrollAreaWidgetContents_Channels);
+        order->setObjectName(QStringLiteral("edit_Sensor%1Order").arg(i));
+
+        auto *factor = new QLineEdit(QStringLiteral("1"), m_ui->scrollAreaWidgetContents_Channels);
+        factor->setObjectName(QStringLiteral("edit_Sensor%1Para").arg(i));
+
+        auto *offset = new QLineEdit(QStringLiteral("0"), m_ui->scrollAreaWidgetContents_Channels);
+        offset->setObjectName(QStringLiteral("edit_Sensor%1Offset").arg(i));
+        offset->setToolTip(offsetTip);
+
+        grid->addWidget(label, i, 0);
+        grid->addWidget(order, i, 1);
+        grid->addWidget(factor, i, 2);
+        grid->addWidget(offset, i, 3);
+    }
 
     m_binding = new FormBinding(PanelId::ChannelCalibration, this, this);
 }

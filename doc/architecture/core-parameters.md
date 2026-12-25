@@ -53,7 +53,7 @@ if (!store.write(tcp, true, &error)) {
 
 initialize 按结构初值补齐一个分区，read 只读取，write 以完整结构替换其所属分区。所有调用返回 bool，可选 error 获取原因。业务 Control 已在相应入口调用这些方法，业务调用方无需额外再写一遍 INI。
 
-通道偏置键为 `channelCalibration.calibrationOffsets`，按输出通道顺序与 `channelIndices`、`calibrationFactors` 对应。例如 `1.5, -0.25` 表示两个输出通道在比例运算后分别加 1.5 和 -0.25。空列表（默认 `@Invalid()`）表示全零偏置；非空时必须与映射等长且全部有限。旧 INI 缺失该键时通过 initialize 补齐，不改写已有通道配置；read 保持严格读取。此参数设置与计算示例见 [解算与模型对接](calculation-integration.md)。
+通道偏置键为 `channelCalibration.calibrationOffsets`，按算法输入顺序与 `channelIndices`、`calibrationFactors` 对应。例如 `1.5, -0.25` 表示两个传感器的波长分别增加 1.5 nm 和减少 0.25 nm。空列表（默认 `@Invalid()`）表示全零波长偏置。非空时必须与映射等长且全部有限，源通道不能重复。旧 INI 缺失该键时通过 initialize 补齐，不改写已有通道配置。此参数设置与计算示例见 [解算与模型对接](calculation-integration.md)。
 
 ## 校验及失败处理
 

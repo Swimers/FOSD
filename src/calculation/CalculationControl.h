@@ -28,6 +28,15 @@ inline bool isFbgMethod(ReconstructionMethod method) {
            method == ReconstructionMethod::YzxFiveIfe;
 }
 
+inline int fbgSensorCount(ReconstructionMethod method) {
+    switch (method) {
+    case ReconstructionMethod::HyyIfe: return 12;
+    case ReconstructionMethod::Wing3FbgIfe: return 3;
+    case ReconstructionMethod::YzxFiveIfe: return 30;
+    default: return 0;
+    }
+}
+
 inline bool isImuMethod(ReconstructionMethod method) {
     return method == ReconstructionMethod::ImuBSpline ||
            method == ReconstructionMethod::ImuBSplineSurface;
@@ -88,6 +97,7 @@ private:
     quint64 m_modelRevision = 0;
     quint64 m_configurationRevision = 0;
     bool m_stopping = false;
+    bool m_yzxCalibrationConfigured = false;
     bool m_running = true;
     bool m_imuMountingOrderReady = false;
 };

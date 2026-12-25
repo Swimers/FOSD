@@ -50,9 +50,13 @@ bool validateCoreSection(const QString &group, const ConfigSection &values, bool
              (offsets.isEmpty() || offsets.size() == indices.size());
         for (const auto &s : baseline)
             ok = ok && s.toDouble() > 0;
-        for (int i = 0; i < indices.size(); ++i)
-            ok = ok && indices[i].toInt() >= 0 && indices[i].toInt() < baseline.size() &&
-                 factors[i].toDouble() > 0;
+        QSet<int> usedIndices;
+        for (int i = 0; i < indices.size(); ++i) {
+            const int source = indices[i].toInt();
+            ok = ok && source >= 0 && source < baseline.size() &&
+                 factors[i].toDouble() > 0 && !usedIndices.contains(source);
+            usedIndices.insert(source);
+        }
         for (const auto &offset : offsets)
             ok = ok && std::isfinite(offset.toDouble());
         if (ready)

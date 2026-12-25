@@ -431,8 +431,7 @@ void WorkbenchModel::frameReceived(const core::FrameSnapshotPtr &frame) {
         for (double sum : m_baselineSum)
             c.strainCalibration.originalWavelength.push_back(sum / m_baselineTarget);
         if (c.channelCalibration.channelIndices.empty()) {
-            const int defaultChannels =
-                m_method == ReconstructionMethod::Wing3FbgIfe ? 3 : 12;
+            const int defaultChannels = Calculation::fbgSensorCount(m_method);
             for (int i = 0; i < qMin(defaultChannels, m_baselineSum.size()); ++i) {
                 c.channelCalibration.channelIndices.push_back(i);
                 c.channelCalibration.calibrationFactors.push_back(1.0);
@@ -625,10 +624,6 @@ void WorkbenchModel::configurationAccepted(quint64 revision) {
 
 bool WorkbenchModel::applyCalibration(const Calculation::CalculationConfiguration &configuration,
                                       QString *error) {
-    if (m_method == ReconstructionMethod::YzxFiveIfe) {
-        if (error) *error = tr("五梁按通道和光栅编号标定，请使用波长置零");
-        return false;
-    }
     if (!Calculation::isFbgMethod(m_method)) {
         if (error)
             *error = tr("请切换到 FBG 解算模式后设置波长标定");
@@ -637,6 +632,13 @@ bool WorkbenchModel::applyCalibration(const Calculation::CalculationConfiguratio
     if (m_configurationPending) {
         if (error)
             *error = tr("上一项解算配置仍在提交中");
+        return false;
+    }
+    const auto expected = static_cast<size_t>(Calculation::fbgSensorCount(m_method));
+    if (configuration.strainCalibration.originalWavelength.size() != expected ||
+        configuration.channelCalibration.channelIndices.size() != expected) {
+        if (error)
+            *error = tr("当前算法需要 %1 路传感器标定").arg(static_cast<int>(expected));
         return false;
     }
     Calculation::StrainCalibration validation;
@@ -913,11 +915,19 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
         emit stateChanged();
         return true;
     }
-    if (Calculation::isFbgMethod(method) && !m_fbgConfigured && loadCalibration()) {
-        config::IniConfigStore store(config::ParameterStore::runtimePath());
-        QVariant identity;
-        if (store.readValue("classic.baseline", "identity", &identity))
-            m_activeIdentity = identity.toString();
+    if (Calculation::isFbgMethod(method) && method != ReconstructionMethod::YzxFiveIfe &&
+        !m_fbgConfigured) {
+        const auto expected = static_cast<size_t>(Calculation::fbgSensorCount(method));
+        if (m_configuration.strainCalibration.originalWavelength.size() != expected) {
+            m_configuration.strainCalibration.originalWavelength.clear();
+            m_configuration.channelCalibration = {};
+        }
+        if (loadCalibration()) {
+            config::IniConfigStore store(config::ParameterStore::runtimePath());
+            QVariant identity;
+            if (store.readValue("classic.baseline", "identity", &identity))
+                m_activeIdentity = identity.toString();
+        }
     }
     const auto latest = (imu ? m_protocol->imuDataModel() : m_protocol->dataModel())->latest();
     if (!imu && latest && !m_activeIdentity.isEmpty() && wavelengthLayout(latest) != m_activeIdentity)

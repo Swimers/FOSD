@@ -1252,6 +1252,7 @@ private slots:
   }
   auto *offset=calibration->findChild<QLineEdit *>("edit_Sensor1Offset");
   QTRY_COMPARE(order->text(),QString("1")); order->setText("2"); factor->setText("1.75");
+  calibration->findChild<QLineEdit *>("edit_Sensor2Order")->setText("1");
   QSignalSpy accepted(&w.model().calculation(),&Calculation::CalculationControl::configurationAccepted);
   calibration->findChild<QPushButton *>("pbtn_SenerSet")->click(); QTRY_COMPARE(accepted.count(),1);
   Calculation::CalculationConfiguration saved; QVERIFY(config::ParameterStore().read(&saved,true,&error));
@@ -1272,6 +1273,15 @@ private slots:
   QTRY_COMPARE(offset->text(),QString("-1.25"));
   for(int i=1;i<=12;++i)
    QCOMPARE(calibration->findChild<QLineEdit *>(QString("edit_Sensor%1Offset").arg(i))->text().toDouble(),(i-6)*0.25);
+  calibration->close();
+  auto *methods=w.panelWidget(PanelId::Visualization)->findChild<QComboBox *>("cbox_ReconstructionMethod");
+  QVERIFY(methods);
+  methods->setCurrentIndex(2);
+  QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, 2));
+  panel->findChild<QPushButton *>("pbtn_ChannelCalibration")->click();
+  QTRY_VERIFY(calibration->isVisible());
+  QTRY_VERIFY(!calibration->findChild<QLabel *>("label_Channel4")->isVisible());
+  QVERIFY(calibration->findChild<QLabel *>("label_Channel3")->isVisible());
   calibration->close();
   tabs->setCurrentWidget(wave); QVERIFY(filter->isVisible());
   auto *selectAllBtn = panel->findChild<QPushButton *>("pbtn_SelectAllCH");

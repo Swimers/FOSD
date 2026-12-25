@@ -60,8 +60,11 @@ struct CalibrationStrainData {
 
 struct CalibrationChannelData {
     std::vector<int> channelIndices;        // 校准通道索引数组
-    std::vector<double> calibrationFactors; // 校准因子数组
-    std::vector<double> calibrationOffsets; // 按输出通道顺序，在比例运算后相加；单位与应变相同。空数组表示全零偏置。
+    // Each vector follows the algorithm input order. channelIndices maps that
+    // position to a raw wavelength record. Factors and offsets are applied to
+    // wavelength before the global strain equation.
+    std::vector<double> calibrationFactors; // wavelength scale, positive
+    std::vector<double> calibrationOffsets; // wavelength offset in nm
 };
 
 enum class CalculationAlgorithm { HYY };
