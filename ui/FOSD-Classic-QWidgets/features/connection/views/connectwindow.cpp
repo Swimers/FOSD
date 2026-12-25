@@ -58,7 +58,7 @@ void ConnectionView::applyFields(const QVariantMap &fields) {
     
     for(auto *log:{m_ui->ptedit_SerialRec,m_ui->ptedit_UdpRec,m_ui->ptedit_TcpRec}){
         const auto value = fields.value(log->objectName());
-        if(value.type() == QVariant::Map&&value.toMap().contains("entries")){
+        if(value.typeId() == QMetaType::QVariantMap&&value.toMap().contains("entries")){
             appendTrafficEntries(log,value.toMap());
             ordinary.remove(log->objectName());
         }

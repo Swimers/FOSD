@@ -7,12 +7,13 @@
   },
   "configurePresets": [
     {
-      "name": "windows-msvc2017-base",
+      "name": "windows-msvc2022-base",
       "hidden": true,
-      "generator": "Visual Studio 15 2017",
+      "generator": "Visual Studio 18 2026",
+      "toolset": "v145",
       "architecture": "x64",
       "cacheVariables": {
-        "FOSD_QT_ROOT": "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64",
+        "FOSD_QT_ROOT": "D:/AppData/Qt/Qt6.11.2/6.11.2/msvc2022_64",
         "FOSD_BUILD_TESTS": "OFF",
         "FOSD_BUILD_VISUALIZATION_TESTS": "OFF",
         "FOSD_BUILD_WORKBENCH_APP": "OFF",
@@ -25,9 +26,9 @@
     },
     {
       "name": "fosd-widgets",
-      "displayName": "FOSD-Classic-QWidgets 主开发版本 (MSVC 2017 x64)",
-      "description": "主开发分支：FOSD-Classic-QWidgets 完整业务版本（MVP、全部后端、QVTK、IFE、存储及全链路测试）。Debug/Release 共用 build/fosd-widgets/。",
-      "inherits": "windows-msvc2017-base",
+      "displayName": "FOSD-Classic-QWidgets 主开发版本 (Qt6 + VTK9, MSVC v143 x64)",
+      "description": "主开发分支：FOSD-Classic-QWidgets 完整业务版本（Qt 6.11.2 + VTK 9.7.3，MSVC v143 x64）。Debug/Release 共用 build/fosd-widgets/。",
+      "inherits": "windows-msvc2022-base",
       "binaryDir": "${sourceDir}/build/fosd-widgets",
       "cacheVariables": {
         "FOSD_BUILD_TESTS": "ON",
@@ -38,8 +39,8 @@
     },
     {
       "name": "fosd-core",
-      "displayName": "FOSD 核心验证 (MSVC 2017 x64)",
-      "inherits": "windows-msvc2017-base",
+      "displayName": "FOSD 核心验证 (Qt6 + VTK9, MSVC v143 x64)",
+      "inherits": "windows-msvc2022-base",
       "binaryDir": "${sourceDir}/build/fosd-core",
       "cacheVariables": {
         "FOSD_BUILD_TESTS": "ON"
@@ -47,8 +48,8 @@
     },
     {
       "name": "communication-assistant-QML",
-      "displayName": "独立 QML 通信助手 (MSVC 2017 x64)",
-      "inherits": "windows-msvc2017-base",
+      "displayName": "独立 QML 通信助手 (Qt6, MSVC v143 x64)",
+      "inherits": "windows-msvc2022-base",
       "binaryDir": "${sourceDir}/build/communication-assistant-QML",
       "cacheVariables": {
         "FOSD_BUILD_COMMUNICATION_ASSISTANT_QML": "ON",
@@ -57,8 +58,8 @@
     },
     {
       "name": "communication-assistant-widgets",
-      "displayName": "独立 QWidgets 通信助手 (MSVC 2017 x64)",
-      "inherits": "windows-msvc2017-base",
+      "displayName": "独立 QWidgets 通信助手 (Qt6, MSVC v143 x64)",
+      "inherits": "windows-msvc2022-base",
       "binaryDir": "${sourceDir}/build/communication-assistant-widgets",
       "cacheVariables": {
         "FOSD_BUILD_WIDGETS_ASSISTANT": "ON",
@@ -155,7 +156,7 @@
       "configurePreset": "fosd-widgets",
       "configuration": "Debug",
       "environment": {
-        "PATH": "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;$penv{PATH}"
+        "PATH": "D:/AppData/Qt/Qt6.11.2/6.11.2/msvc2022_64/bin;${sourceDir}/lib/VTK/VTK-9.7.3-Qt6-Win-x64/bin;$penv{PATH}"
       },
       "output": {
         "outputOnFailure": true
@@ -171,7 +172,7 @@
       "configurePreset": "fosd-widgets",
       "configuration": "Release",
       "environment": {
-        "PATH": "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;$penv{PATH}"
+        "PATH": "D:/AppData/Qt/Qt6.11.2/6.11.2/msvc2022_64/bin;${sourceDir}/lib/VTK/VTK-9.7.3-Qt6-Win-x64/bin;$penv{PATH}"
       },
       "output": {
         "outputOnFailure": true
@@ -186,7 +187,7 @@
       "configurePreset": "communication-assistant-QML",
       "configuration": "Debug",
       "environment": {
-        "PATH": "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;$penv{PATH}"
+        "PATH": "D:/AppData/Qt/Qt6.11.2/6.11.2/msvc2022_64/bin;$penv{PATH}"
       },
       "output": {
         "outputOnFailure": true
@@ -200,7 +201,7 @@
       "configurePreset": "communication-assistant-widgets",
       "configuration": "Debug",
       "environment": {
-        "PATH": "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;$penv{PATH}"
+        "PATH": "D:/AppData/Qt/Qt6.11.2/6.11.2/msvc2022_64/bin;$penv{PATH}"
       },
       "output": {
         "outputOnFailure": true

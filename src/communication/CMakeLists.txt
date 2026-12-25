@@ -27,9 +27,9 @@ target_include_directories(fosd_communication
 # QSerialPort/QHostAddress and the signals use Qt types.
 target_link_libraries(fosd_communication
     PUBLIC
-        Qt5::Core
-        Qt5::Network
-        Qt5::SerialPort
+        Qt6::Core
+        Qt6::Network
+        Qt6::SerialPort
 )
 
 target_link_libraries(fosd_communication PUBLIC fosd_parameters)

@@ -107,7 +107,7 @@ ImuOrientationView::ImuOrientationView(QWidget *parent)
             [this] { emit closeRequested(m_deviceAddress); });
 
     auto window = vtkSmartPointer<vtkGenericOpenGLRenderWindow>::New();
-    m_vtk->SetRenderWindow(window);
+    m_vtk->setRenderWindow(window);
     m_render->renderer = vtkSmartPointer<vtkRenderer>::New();
     m_render->renderer->SetBackground(0.07, 0.10, 0.15);
     window->AddRenderer(m_render->renderer);
@@ -136,7 +136,7 @@ ImuOrientationView::ImuOrientationView(QWidget *parent)
     m_render->label->SetPosition(16, 16);
     m_render->label->GetTextProperty()->SetColor(1.0, 1.0, 1.0);
     m_render->label->GetTextProperty()->SetFontSize(22);
-    m_render->renderer->AddActor2D(m_render->label);
+    m_render->renderer->AddViewProp(m_render->label);
 
     connect(m_refreshTimer, &QTimer::timeout, this, &ImuOrientationView::updateActors);
     m_refreshTimer->setInterval(33);
@@ -184,7 +184,7 @@ void ImuOrientationView::resetView() {
     camera->SetFocalPoint(0.0, 0.0, 0.0);
     camera->SetViewUp(0.0, 0.0, 1.0);
     m_render->renderer->ResetCameraClippingRange();
-    m_vtk->GetRenderWindow()->Render();
+    m_vtk->renderWindow()->Render();
 }
 
 void ImuOrientationView::updateActors() {
@@ -198,7 +198,7 @@ void ImuOrientationView::updateActors() {
         m_render->cube->SetUserMatrix(matrix);
         m_render->axes->SetUserMatrix(matrix);
     }
-    m_vtk->GetRenderWindow()->Render();
+    m_vtk->renderWindow()->Render();
     m_dirty = false;
 }
 

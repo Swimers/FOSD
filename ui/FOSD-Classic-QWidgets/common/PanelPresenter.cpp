@@ -45,7 +45,7 @@ void PanelPresenter::present(PanelId panel, const QVariantMap &fields) {
 
 QString PanelPresenter::text(const QVariantMap &f, const QString &n) {
     auto v = f.value(n);
-    return v.type() == QVariant::Map ? v.toMap().value("text").toString() : v.toString();
+    return v.typeId() == QMetaType::QVariantMap ? v.toMap().value("text").toString() : v.toString();
 }
 
 int PanelPresenter::index(const QVariantMap &f, const QString &n) {

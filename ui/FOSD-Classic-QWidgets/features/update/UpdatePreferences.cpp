@@ -1,7 +1,7 @@
 #include "FOSD-Classic-QWidgets/features/update/UpdatePreferences.h"
 
 #include <QSettings>
-#include <QTextCodec>
+#include <QtCore5Compat/QTextCodec>
 
 namespace fosd {
 namespace ui {

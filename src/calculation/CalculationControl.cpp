@@ -326,7 +326,7 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         }
         data.sourceFrame = snapshot;
         data.configurationRevision = m_configurationRevision;
-        data.selectedStrains = QVector<double>::fromStdVector(eps);
+        data.selectedStrains = QVector<double>(eps.cbegin(), eps.cend());
         data.calibratedStrains.fill(std::numeric_limits<double>::quiet_NaN(), wavelength->records.size());
         for (int i = 0; i < data.sourceIndices.size(); ++i)
             data.calibratedStrains[data.sourceIndices[i]] = data.selectedStrains[i];
@@ -357,11 +357,13 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
     core::CalibratedData hardware;
     hardware.sourceFrame = snapshot;
     hardware.configurationRevision = m_configurationRevision;
-    hardware.calibratedWavelengths = QVector<double>::fromStdVector(calibratedWavelength);
-    hardware.calibratedStrains = QVector<double>::fromStdVector(calibratedStrain);
-    hardware.selectedStrains = QVector<double>::fromStdVector(strains);
-    hardware.sourceIndices =
-        QVector<int>::fromStdVector(m_calibration->getCalibrationChannelData().channelIndices);
+    hardware.calibratedWavelengths = QVector<double>(calibratedWavelength.cbegin(), calibratedWavelength.cend());
+    hardware.calibratedStrains = QVector<double>(calibratedStrain.cbegin(), calibratedStrain.cend());
+    hardware.selectedStrains = QVector<double>(strains.cbegin(), strains.cend());
+    {
+        const auto &indices = m_calibration->getCalibrationChannelData().channelIndices;
+        hardware.sourceIndices = QVector<int>(indices.cbegin(), indices.cend());
+    }
     emit calibratedReady(std::make_shared<const core::CalibratedData>(std::move(hardware)));
 
     // Hardware calibration does not require an imported geometric model.
@@ -386,8 +388,8 @@ void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
     result.algorithmId = algorithm.IFEId();
     result.modelRevision = m_modelRevision;
     result.configurationRevision = m_configurationRevision;
-    result.strains = QVector<double>::fromStdVector(strains);
-    result.nodeDofs = QVector<double>::fromStdVector(dofs);
+    result.strains = QVector<double>(strains.cbegin(), strains.cend());
+    result.nodeDofs = QVector<double>(dofs.cbegin(), dofs.cend());
 
     for (auto point = m_model->constBegin(); point != m_model->constEnd(); ++point) {
         const auto &xyz = point.value();

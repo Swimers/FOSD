@@ -8,7 +8,7 @@ namespace {
 QString csvField(const QVariant &value) {
     QString text;
     if (value.isValid() && !value.isNull()) {
-        if (value.type() == QVariant::Double)
+        if (value.typeId() == QMetaType::Double)
             text =
                 QString::number(value.toDouble(), 'g', std::numeric_limits<double>::max_digits10);
         else

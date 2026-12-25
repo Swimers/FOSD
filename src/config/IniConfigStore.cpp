@@ -33,16 +33,16 @@ bool validName(const QString &name, QString *error) {
 }
 
 bool validValue(const QVariant &value, QString *error) {
-    switch (value.type()) {
-        case QVariant::String:
-        case QVariant::StringList:
-        case QVariant::Bool:
-        case QVariant::Int:
-        case QVariant::UInt:
-        case QVariant::LongLong:
-        case QVariant::ULongLong:
+    switch (value.typeId()) {
+        case QMetaType::QString:
+        case QMetaType::QStringList:
+        case QMetaType::Bool:
+        case QMetaType::Int:
+        case QMetaType::UInt:
+        case QMetaType::LongLong:
+        case QMetaType::ULongLong:
             return true;
-        case QVariant::Double:
+        case QMetaType::Double:
             if (std::isfinite(value.toDouble()))
                 return true;
             break;
@@ -77,7 +77,9 @@ bool validDocument(const ConfigData &data, QString *error) {
 }
 
 void configure(QSettings &settings) {
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     settings.setIniCodec("UTF-8");
+#endif
     settings.setFallbacksEnabled(false);
     settings.setAtomicSyncRequired(true);
 }

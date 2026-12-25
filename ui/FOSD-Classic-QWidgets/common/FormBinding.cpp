@@ -182,7 +182,7 @@ void FormBinding::applyFields(const QVariantMap &fields) {
         else if (auto *edit = qobject_cast<QLineEdit *>(object))
             edit->setText(value.toString());
         else if (auto *edit = qobject_cast<QPlainTextEdit *>(object)) {
-            if (value.type() == QVariant::Map && value.toMap().contains("append"))
+            if (value.typeId() == QMetaType::QVariantMap && value.toMap().contains("append"))
                 edit->appendPlainText(value.toMap().value("append").toString());
             else
                 edit->setPlainText(value.toString());
@@ -195,7 +195,7 @@ void FormBinding::applyFields(const QVariantMap &fields) {
         } else if (auto *label = qobject_cast<QLabel *>(object))
             label->setText(value.toString());
         else if (auto *button = qobject_cast<QAbstractButton *>(object)) {
-            if (value.type() == QVariant::Bool && button->isCheckable())
+            if (value.typeId() == QMetaType::Bool && button->isCheckable())
                 button->setChecked(value.toBool());
             else
                 button->setText(value.toString());

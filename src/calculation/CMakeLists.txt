@@ -27,11 +27,11 @@ target_include_directories(fosd_calculation
 
 target_link_libraries(fosd_calculation
     PUBLIC
-        Qt5::Core
+        Qt6::Core
         fosd_core
         fosd_storage
 )
 
-target_compile_features(fosd_calculation PUBLIC cxx_std_11)
+target_compile_features(fosd_calculation PUBLIC cxx_std_17)
 
 target_link_libraries(fosd_calculation PUBLIC fosd_parameters)

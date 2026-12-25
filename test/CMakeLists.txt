@@ -6,7 +6,7 @@ function(fosd_add_test name tier)
 
     target_link_libraries(${name}
         PRIVATE
-            Qt5::Test
+            Qt6::Test
     )
 
     # QTEST_MAIN provides main(); the executable must stay a console app so the

@@ -4,8 +4,7 @@ namespace fosd {
 namespace communication {
 Udp::Udp(QObject *parent) : ITransport(Channel::Udp, parent) {
     connect(&m_socket, &QUdpSocket::readyRead, this, &Udp::handleReadyRead);
-    connect(&m_socket, QOverload<QAbstractSocket::SocketError>::of(&QUdpSocket::error), this,
-            &Udp::handleSocketError);
+    connect(&m_socket, &QUdpSocket::errorOccurred, this, &Udp::handleSocketError);
 }
 
 void Udp::handleReadyRead() {

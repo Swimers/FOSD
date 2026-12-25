@@ -33,10 +33,10 @@ if(FOSD_ASSISTANT_QML_BUILD_TESTS AND NOT FOSD_BUILD_COMMUNICATION_ASSISTANT_QML
     message(FATAL_ERROR "Assistant tests require FOSD_BUILD_COMMUNICATION_ASSISTANT_QML=ON")
 endif()
 
-# Qt5 kit directory. Override on the command line when the kit lives elsewhere:
+# Qt6 kit directory. Override on the command line when the kit lives elsewhere:
 #   cmake -DFOSD_QT_ROOT=<path-to-qt-kit> ..
-set(FOSD_QT_ROOT "d:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64"
-    CACHE PATH "Qt5 kit directory")
+set(FOSD_QT_ROOT "D:/AppData/Qt/Qt6.11.2/6.11.2/msvc2022_64"
+    CACHE PATH "Qt6 kit directory")
 
 if(FOSD_QT_ROOT)
     list(APPEND CMAKE_PREFIX_PATH "${FOSD_QT_ROOT}")
@@ -45,7 +45,7 @@ endif()
 # ---------------------------------------------------------------------------
 # Global C++ / Qt settings
 # ---------------------------------------------------------------------------
-set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
@@ -65,23 +65,26 @@ include(Windows)
 # ---------------------------------------------------------------------------
 # Dependencies
 # ---------------------------------------------------------------------------
-find_package(Qt5 5.12 REQUIRED COMPONENTS Core)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core)
 if(FOSD_BUILD_WORKBENCH_APP OR FOSD_BUILD_TESTS OR FOSD_BUILD_COMMUNICATION_ASSISTANT_QML OR FOSD_BUILD_WIDGETS_ASSISTANT)
-    find_package(Qt5 5.12 REQUIRED COMPONENTS SerialPort Network)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS SerialPort Network)
 endif()
 
 if(FOSD_BUILD_WORKBENCH_APP OR FOSD_BUILD_WIDGETS_ASSISTANT)
-    find_package(Qt5 5.12 REQUIRED COMPONENTS Widgets)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+endif()
+if(FOSD_BUILD_WORKBENCH_APP OR FOSD_WORKBENCH_BUILD_TESTS)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Core5Compat)
 endif()
 if(FOSD_BUILD_WORKBENCH_APP OR FOSD_BUILD_TESTS)
-    find_package(Qt5 5.12 REQUIRED COMPONENTS Sql)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Sql)
 endif()
 if(FOSD_BUILD_COMMUNICATION_ASSISTANT_QML)
-    find_package(Qt5 5.12 REQUIRED COMPONENTS Qml Quick QuickControls2)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Qml Quick QuickControls2)
 endif()
 if(FOSD_BUILD_TESTS OR FOSD_ASSISTANT_QML_BUILD_TESTS OR FOSD_WIDGETS_ASSISTANT_BUILD_TESTS
         OR FOSD_WORKBENCH_BUILD_TESTS)
-    find_package(Qt5 5.12 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     enable_testing()
 endif()
 

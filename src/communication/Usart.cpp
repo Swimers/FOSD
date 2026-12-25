@@ -4,8 +4,7 @@ namespace fosd {
 namespace communication {
 Usart::Usart(QObject *parent) : ITransport(Channel::Serial, parent) {
     connect(&m_port, &QSerialPort::readyRead, this, &Usart::handleReadyRead);
-    connect(&m_port, QOverload<QSerialPort::SerialPortError>::of(&QSerialPort::error), this,
-            &Usart::handlePortError);
+    connect(&m_port, &QSerialPort::errorOccurred, this, &Usart::handlePortError);
 }
 
 void Usart::handleReadyRead() {

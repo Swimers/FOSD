@@ -141,7 +141,7 @@ bool readRows(const QString &path, StorageFormat format, QVector<QStringList> *r
                 return false;
             }
             line.chop(1);
-            const auto fields = QString::fromUtf8(line).split(',', QString::KeepEmptyParts);
+            const auto fields = QString::fromUtf8(line).split(',', Qt::KeepEmptyParts);
             if (fields.size() != ColumnCount) {
                 *error = QStringLiteral("Unexpected CSV column count");
                 return false;
@@ -168,7 +168,7 @@ bool readRows(const QString &path, StorageFormat format, QVector<QStringList> *r
                 QStringList fields;
                 for (int column = 0; column < ColumnCount; ++column) {
                     const auto value = query.value(column);
-                    fields.append(value.type() == QVariant::Double
+                    fields.append(value.typeId() == QMetaType::Double
                                       ? QString::number(value.toDouble(), 'g', 17)
                                       : value.toString());
                 }
@@ -342,7 +342,8 @@ void EndToEndTests::communicationToStorage() {
             QCOMPARE(data->records[index].channel, quint8(index / 4 + 1));
             QCOMPARE(data->records[index].sensor, quint8(index % 4 + 1));
         }
-        QVERIFY(result->strains == QVector<double>::fromStdVector(selectedStrains(frame)));
+        const auto expectedStrains = selectedStrains(frame);
+        QVERIFY(result->strains == QVector<double>(expectedStrains.cbegin(), expectedStrains.cend()));
         QCOMPARE(result->algorithmId, QStringLiteral("HYY.IFE"));
         QCOMPARE(result->displacementMap.size(), 3);
         QCOMPARE(result->deformedModel.size(), 3);

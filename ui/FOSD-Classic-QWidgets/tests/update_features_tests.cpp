@@ -21,7 +21,7 @@
 #include <QStyleOptionSpinBox>
 #include <QTcpServer>
 #include <QTemporaryDir>
-#include <QTextCodec>
+#include <QtCore5Compat/QTextCodec>
 #include <QtTest>
 
 using namespace fosd::ui::classic;

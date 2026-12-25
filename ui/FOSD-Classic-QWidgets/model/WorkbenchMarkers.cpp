@@ -2,7 +2,7 @@
 #include <QFile>
 #include <QHash>
 #include <QSet>
-#include <QTextCodec>
+#include <QtCore5Compat/QTextCodec>
 #include <algorithm>
 #include <cmath>
 #include <limits>

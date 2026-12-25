@@ -56,6 +56,9 @@
 #include <windowsx.h>
 #endif
 #include <vtkAutoInit.h>
+#include <vtkCallbackCommand.h>
+#include <vtkCommand.h>
+#include <vtkNew.h>
 VTK_MODULE_INIT(vtkRenderingOpenGL2);
 VTK_MODULE_INIT(vtkRenderingFreeType);
 VTK_MODULE_INIT(vtkInteractionStyle);
@@ -405,13 +408,15 @@ private slots:
     QVERIFY(methods && capture && status && start && pause && stop && reset && pointStatus);
     QVERIFY(scale && scalar && scalarField && realScale && metric && metricValue);
     QVERIFY(coordinates && pointTable);
-    QCOMPARE(methods->count(), 6);
+    QCOMPARE(methods->count(), 8);
     QVERIFY(methods->itemText(0).startsWith(QString::fromUtf8("空预设")));
     for (int i = 1; i <= 3; ++i)
         QVERIFY(methods->itemText(i).startsWith("FBG"));
     QVERIFY(methods->itemText(3).contains("YZX"));
-    for (int i = 4; i <= 5; ++i)
+    for (int i = 4; i <= 7; ++i)
         QVERIFY(methods->itemText(i).startsWith("IMU"));
+    QVERIFY(methods->itemText(6).contains("Lagrange"));
+    QVERIFY(methods->itemText(7).contains("Q8"));
     QCOMPARE(methods->currentIndex(), 0);
     QVERIFY(capture->isHidden());
     QVERIFY(!capture->isEnabled());
@@ -826,8 +831,19 @@ private slots:
      (card->mapTo(hint,card->rect().center())-hint->rect().center()).manhattanLength()<=2;
   };
   QTRY_VERIFY(verifyCentered());
-  int mouseEvents=0; QObject mouseGuard;
-  connect(vtk,&QVTKOpenGLNativeWidget::mouseEvent,&mouseGuard,[&mouseEvents](QMouseEvent *){++mouseEvents;});
+  int mouseEvents=0;
+  vtkNew<vtkCallbackCommand> mouseObserver;
+  mouseObserver->SetClientData(&mouseEvents);
+  mouseObserver->SetCallback([](vtkObject *, unsigned long, void *clientData, void *) {
+   ++(*static_cast<int *>(clientData));
+  });
+  unsigned long mouseTags[4] = {0, 0, 0, 0};
+  if (auto *iren = vtk->interactor()) {
+   mouseTags[0] = iren->AddObserver(vtkCommand::LeftButtonPressEvent, mouseObserver);
+   mouseTags[1] = iren->AddObserver(vtkCommand::MouseMoveEvent, mouseObserver);
+   mouseTags[2] = iren->AddObserver(vtkCommand::LeftButtonReleaseEvent, mouseObserver);
+   mouseTags[3] = iren->AddObserver(vtkCommand::MouseWheelForwardEvent, mouseObserver);
+  }
   const auto camera=w.model().visualization().cameraPose();
   auto blockedInput=[&] {
    const QPoint p=vtk->rect().center();
@@ -863,6 +879,10 @@ private slots:
   w.panelWidget(PanelId::ModelPanel)->findChild<QPushButton *>("pbtn_ModelClear")->click();
   QTRY_VERIFY(hint->isVisible() && !vtk->isEnabled());
   blockedInput(); QCOMPARE(mouseEvents,0);
+  if (auto *iren = vtk->interactor()) {
+   for (unsigned long tag : mouseTags)
+    if (tag) iren->RemoveObserver(tag);
+  }
  }
  void rawHexAppendix() {
   using namespace fosd; using namespace fosd::ui::classic;
@@ -970,7 +990,11 @@ private slots:
   QVERIFY(available.contains(w.frameGeometry()));
   QVERIFY(!w.isFullScreen() && !w.isMaximized());
   auto *brand=w.findChild<QLabel *>("label_XidianBrand");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  QVERIFY(brand && brand->isVisible() && !brand->pixmap().isNull());
+#else
   QVERIFY(brand && brand->isVisible() && brand->pixmap() && !brand->pixmap()->isNull());
+#endif
   QVERIFY(!w.windowIcon().pixmap(32,32).isNull());
   auto *pages=w.findChild<QStackedWidget *>("stackedWidget");
   auto *acquisition=qobject_cast<QScrollArea *>(pages->currentWidget());

@@ -77,10 +77,10 @@ try {
     $destinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $excludedCount = 0
     $requiredFiles = @(
-        'lib/FOSD-Classic-Application.dll', 'lib/Qt5Core.dll', 'lib/Qt5Gui.dll',
-        'lib/Qt5Widgets.dll', 'lib/Qt5Network.dll', 'lib/Qt5SerialPort.dll', 'lib/Qt5Sql.dll',
+        'lib/FOSD-Classic-Application.dll', 'lib/Qt6Core.dll', 'lib/Qt6Gui.dll',
+        'lib/Qt6Widgets.dll', 'lib/Qt6Network.dll', 'lib/Qt6SerialPort.dll', 'lib/Qt6Sql.dll',
         'lib/plugins/platforms/qwindows.dll', 'lib/plugins/sqldrivers/qsqlite.dll',
-        'lib/vtkCommonCore-8.2.dll', 'lib/msvcp140.dll', 'lib/vcruntime140.dll', 'config/core-defaults.ini'
+        'lib/vtkCommonCore-9.7.dll', 'lib/msvcp140.dll', 'lib/vcruntime140.dll', 'config/core-defaults.ini'
     )
 
     foreach ($file in $sourceFiles) {
@@ -111,7 +111,7 @@ try {
         }
         elseif ($file.Extension -ieq '.exe' -and $relative -ine $Executable) { $include = $false }
         elseif ($file.Extension -ieq '.dll' -and (
-            $leaf -match '^(?i:Qt5.*d|.*Plugind|qwindowsd|qsqlited)\.dll$' -or
+            $leaf -match '^(?i:Qt6.*d|.*Plugind|qwindowsd|qsqlited)\.dll$' -or
             $leaf -match '^(?i:vtk.*d)\.dll$'
         )) { $include = $false }
 

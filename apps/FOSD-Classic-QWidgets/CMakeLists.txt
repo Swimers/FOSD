@@ -22,7 +22,7 @@ if(WIN32)
         RUNTIME_OUTPUT_DIRECTORY "${_deploy}"
         VS_DEBUGGER_WORKING_DIRECTORY "${_deploy}")
 
-    get_target_property(_qt_core Qt5::Core IMPORTED_LOCATION_RELEASE)
+    get_target_property(_qt_core Qt6::Core IMPORTED_LOCATION_RELEASE)
     get_filename_component(_qt_bin "${_qt_core}" DIRECTORY)
     if(NOT EXISTS "${_qt_bin}/windeployqt.exe")
         message(FATAL_ERROR "windeployqt.exe is required in the Qt bin directory: ${_qt_bin}")

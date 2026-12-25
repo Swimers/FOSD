@@ -99,11 +99,11 @@ try {
         [IO.File]::WriteAllBytes((Join-Path $testRoot 'fixture-copy.exe'), [byte[]]@(1, 2, 3, 4))
         foreach ($runtime in @(
             'lib/FOSD-Classic-Application.dll', 'extra/msvcp140.dll', 'vcruntime140.dll',
-            'Qt5Core.dll', 'Qt5Gui.dll', 'Qt5Widgets.dll', 'Qt5Network.dll', 'Qt5SerialPort.dll',
-            'Qt5Sql.dll', 'platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'vtkCommonCore-8.2.dll',
+            'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll', 'Qt6SerialPort.dll',
+            'Qt6Sql.dll', 'platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'vtkCommonCore-9.7.dll',
             'config/core-defaults.ini', 'config/parameters.ini', 'config/private.ini', 'data/QSS/theme.qss',
             'data/QSS/LICENSE', 'data/model/private.stl', 'data/capture.csv', 'logs/runtime.log',
-            'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe', 'qt.conf', 'LICENSE'
+            'debug.pdb', 'Qt6Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-9.7d.dll', 'test_runner.exe', 'qt.conf', 'LICENSE'
         )) { Put (Join-Path $deploy $runtime) ("fixture: $runtime") }
         Copy-Item -LiteralPath (Join-Path $testRoot 'fixture-copy.exe') -Destination (Join-Path $deploy $executable)
         $models = Join-Path $testRoot 'models'
@@ -119,7 +119,7 @@ try {
         try {
             $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
             foreach ($required in @("$product-3.0.1-win64-fixture-", "/$executable", '/config/core-defaults.ini', '/data/QSS/theme.qss', '/data/QSS/LICENSE', '/config/BUILD-INFO.json', '/config/SHA256SUMS.txt',
-                    '/lib/msvcp140.dll', '/lib/Qt5Core.dll', '/lib/plugins/platforms/qwindows.dll', '/docs/LICENSE', '/Updater/UpdateClient.ps1', '/Updater/Updater.Core.psm1')) {
+                    '/lib/msvcp140.dll', '/lib/Qt6Core.dll', '/lib/plugins/platforms/qwindows.dll', '/docs/LICENSE', '/Updater/UpdateClient.ps1', '/Updater/Updater.Core.psm1')) {
                 Assert-True ([bool]($names | Where-Object { $_.Contains($required) })) "Expected packaged path missing: $required"
             }
             $files = @($names | ForEach-Object { $_.Substring($_.IndexOf('/') + 1) })
@@ -132,7 +132,7 @@ try {
             $reader = [IO.StreamReader]::new($jsonEntry.Open())
             try { Assert-True ($reader.ReadToEnd() -notmatch 'referenceNm|secret') 'Private YZX fields leaked.' }
             finally { $reader.Dispose() }
-            foreach ($forbidden in @('YZX5.replay.json', 'parameters.ini', 'private.ini', 'private.stl', 'capture.csv', 'runtime.log', 'debug.pdb', 'Qt5Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-8.2d.dll', 'test_runner.exe')) {
+            foreach ($forbidden in @('YZX5.replay.json', 'parameters.ini', 'private.ini', 'private.stl', 'capture.csv', 'runtime.log', 'debug.pdb', 'Qt6Cored.dll', 'QVTKWidgetPlugind.dll', 'vtkCommonCore-9.7d.dll', 'test_runner.exe')) {
                 Assert-True (-not [bool]($names | Where-Object { $_.EndsWith($forbidden, [StringComparison]::OrdinalIgnoreCase) })) "Private/build file leaked into package: $forbidden"
             }
         }
@@ -163,7 +163,7 @@ try {
     Put (Join-Path $payload 'data/Model/LeftWing2_new.stl') 'new-wing'
     Put (Join-Path $payload 'data/Model/YZX5.json') 'default-geometry'
     Put (Join-Path $payload 'data/model.stl') 'PUBLISHER PRIVATE MODEL'
-    Put (Join-Path $payload 'Qt5Core.dll') 'new-dll'
+    Put (Join-Path $payload 'Qt6Core.dll') 'new-dll'
     Put (Join-Path $payload 'plugins/plugin.dll') 'new-plugin'
     Put (Join-Path $payload 'z-locked.dll') 'new-locked'
     [IO.File]::WriteAllBytes((Join-Path $payload $executable), $exeBytes)
@@ -171,7 +171,7 @@ try {
     Put (Join-Path $install 'config/core-defaults.ini') 'old-defaults'
     Put (Join-Path $install 'data/Model/YZX5.json') 'local-profile'
     Put (Join-Path $install 'data/model.stl') 'local-model'
-    Put (Join-Path $install 'Qt5Core.dll') 'old-dll'
+    Put (Join-Path $install 'Qt6Core.dll') 'old-dll'
     Put (Join-Path $install 'obsolete.dll') 'keep-old-unmanaged'
     Put (Join-Path $install 'z-locked.dll') 'old-locked'
     $package = Join-Path $testRoot 'valid.zip'
@@ -210,7 +210,7 @@ try {
     Case 'Download and check without changing installation' {
         $result = Client -Check
         Assert-True ($result.Status -eq 'Checked') 'Check status missing.'
-        Assert-True ((Read (Join-Path $install 'Qt5Core.dll')) -eq 'old-dll') 'Check modified files.'
+        Assert-True ((Read (Join-Path $install 'Qt6Core.dll')) -eq 'old-dll') 'Check modified files.'
     }
     Case 'Expected release details reject a changed manifest' {
         $expectedHash = ($savedManifest | ConvertFrom-Json).sha256
@@ -223,7 +223,7 @@ try {
         $bad = $savedManifest | ConvertFrom-Json; $bad.sha256 = '0' * 64
         Write-UpdateJson (Join-Path $repository 'manifest.json') $bad
         Expect-Failure { Client } 'SHA-256 mismatch'
-        Assert-True ((Read (Join-Path $install 'Qt5Core.dll')) -eq 'old-dll') 'Hash mismatch changed files.'
+        Assert-True ((Read (Join-Path $install 'Qt6Core.dll')) -eq 'old-dll') 'Hash mismatch changed files.'
         Put (Join-Path $repository 'manifest.json') $savedManifest
     }
     Case 'Cross-origin package and executable mismatch rejected' {
@@ -266,21 +266,21 @@ try {
         $held = [IO.File]::Open((Join-Path $install 'z-locked.dll'), 'Open', 'Read', 'Read')
         try { Expect-Failure { Client } 'rolled back' }
         finally { $held.Dispose(); $held = $null }
-        Assert-True ((Read (Join-Path $install 'Qt5Core.dll')) -eq 'old-dll') 'DLL not restored.'
+        Assert-True ((Read (Join-Path $install 'Qt6Core.dll')) -eq 'old-dll') 'DLL not restored.'
         Assert-True ((Read (Join-Path $install 'config/core-defaults.ini')) -eq 'old-defaults') 'Defaults not restored.'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $install 'plugins/plugin.dll'))) 'New file not removed.'
         Assert-True (-not (Test-Path -LiteralPath ($install + '.updater\pending.json'))) 'Successful rollback left pending state.'
     }
     Case 'Interrupted update blocks install and supports explicit recovery' {
         $state = $install + '.updater'; $tx = 'transaction-interrupted'
-        $backup = Join-Path $state ($tx + '\backup\Qt5Core.dll')
+        $backup = Join-Path $state ($tx + '\backup\Qt6Core.dll')
         Put $backup 'old-dll'
-        Put (Join-Path $install 'Qt5Core.dll') 'partially-written'
+        Put (Join-Path $install 'Qt6Core.dll') 'partially-written'
         Put (Join-Path $install 'unexpected-new.dll') 'do-not-delete-user-data'
         Write-UpdateJson (Join-Path $state 'pending.json') @{
             installPath = $install; transaction = $tx
             entries = @(
-                @{ path = 'Qt5Core.dll'; existed = $true; originalHash = (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash; newHash = '0' * 64 },
+                @{ path = 'Qt6Core.dll'; existed = $true; originalHash = (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash; newHash = '0' * 64 },
                 @{ path = 'unexpected-new.dll'; existed = $false; originalHash = $null; newHash = (Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes('expected-new-version'))) -Algorithm SHA256).Hash }
             )
         }
@@ -290,7 +290,7 @@ try {
         Put (Join-Path $install 'unexpected-new.dll') 'expected-new-version'
         $result = & $clientScript -InstallDir $install -Executable $executable -Recover
         Assert-True ($result.Status -eq 'Recovered') 'Recovery failed.'
-        Assert-True ((Read (Join-Path $install 'Qt5Core.dll')) -eq 'old-dll') 'Recovery did not restore bytes.'
+        Assert-True ((Read (Join-Path $install 'Qt6Core.dll')) -eq 'old-dll') 'Recovery did not restore bytes.'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $install 'unexpected-new.dll'))) 'Recovery did not remove its own interrupted file.'
     }
     Case 'Running target rejected by default; same-name other install untouched' {
@@ -307,7 +307,7 @@ try {
         Assert-True ($result.Status -eq 'Installed') 'No installed result.'
         Assert-True ($script:child.WaitForExit(5000)) 'Target process not stopped.'
         Assert-True (-not $script:outside.HasExited) 'Other installation was closed.'
-        Assert-True ((Read (Join-Path $install 'Qt5Core.dll')) -eq 'new-dll') 'DLL not updated.'
+        Assert-True ((Read (Join-Path $install 'Qt6Core.dll')) -eq 'new-dll') 'DLL not updated.'
         Assert-True ((Read (Join-Path $install 'plugins/plugin.dll')) -eq 'new-plugin') 'New plugin missing.'
         Assert-True ((Read (Join-Path $install 'config/parameters.ini')) -eq 'local-config') 'Local parameters overwritten.'
         Assert-True ((Read (Join-Path $install 'data/Model/LeftWing2_new.stl')) -eq 'new-wing') 'Default wing missing.'
@@ -315,7 +315,7 @@ try {
         Assert-True ((Read (Join-Path $install 'data/model.stl')) -eq 'local-model') 'Local model overwritten.'
         Assert-True ((Read (Join-Path $install 'config/core-defaults.ini')) -eq 'new-defaults') 'Defaults did not update.'
         Assert-True ((Read (Join-Path $install 'obsolete.dll')) -eq 'keep-old-unmanaged') 'Unmanaged file deleted.'
-        Assert-True ((Read (Join-Path $result.BackupDir 'Qt5Core.dll')) -eq 'old-dll') 'Backup missing.'
+        Assert-True ((Read (Join-Path $result.BackupDir 'Qt6Core.dll')) -eq 'old-dll') 'Backup missing.'
         $installed = Get-Content -LiteralPath (Join-Path ($install + '.updater') 'installed.json') -Raw | ConvertFrom-Json
         Assert-True ($installed.version -eq '3.0.1') 'Installed version record missing.'
         $transaction = Split-Path -Parent $result.BackupDir

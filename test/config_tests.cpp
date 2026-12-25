@@ -50,13 +50,16 @@ void ConfigTests::roundTripAndFormatting() {
     QVERIFY2(reopened.readAll(&actual, &error), qPrintable(error)); QCOMPARE(actual.size(), 2);
     for (auto item = communication.constBegin(); item != communication.constEnd(); ++item) {
         const QVariant value = actual["communication"].value(item.key());
-        if (item.value().type() == QVariant::StringList) QCOMPARE(value.toStringList(), item.value().toStringList());
+        if (item.value().typeId() == QMetaType::QStringList) QCOMPARE(value.toStringList(), item.value().toStringList());
         else QCOMPARE(value.toString(), item.value().toString());
     }
     const auto bytes = fileBytes(path);
     QVERIFY(bytes.contains("[communication]")); QVERIFY(bytes.contains("[storage]"));
     QVERIFY(bytes.contains("port=9000")); QVERIFY(bytes.contains(QString::fromUtf8("中文设备").toUtf8()));
-    QSettings standard(path, QSettings::IniFormat); standard.setIniCodec("UTF-8");
+    QSettings standard(path, QSettings::IniFormat);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    standard.setIniCodec("UTF-8");
+#endif
     QCOMPARE(standard.value("communication/port").toInt(), 9000);
     QVERIFY(standard.value("communication/enabled").toBool());
     QCOMPARE(standard.value("communication/largeId").toLongLong(), std::numeric_limits<qint64>::max());

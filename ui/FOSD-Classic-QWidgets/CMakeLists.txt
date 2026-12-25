@@ -1,10 +1,10 @@
-find_package(Qt5 5.12 REQUIRED COMPONENTS Widgets PrintSupport)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets PrintSupport Core5Compat)
 
 add_library(fosd_classic_contracts STATIC
     common/UiTypes.h common/IView.h common/ViewEvents.h
 )
 target_include_directories(fosd_classic_contracts PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_link_libraries(fosd_classic_contracts PUBLIC Qt5::Core)
+target_link_libraries(fosd_classic_contracts PUBLIC Qt6::Core)
 
 add_library(fosd_classic_model STATIC model/WorkbenchModel.h model/WorkbenchModel.cpp model/WorkbenchMarkers.cpp model/WorkbenchYzx.cpp)
 target_include_directories(fosd_classic_model PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
@@ -21,7 +21,7 @@ add_library(fosd_classic_presenters STATIC
     features/visualization/views/dialogs/sceneColorDialog.ui
     features/data/presenters/HardwareDataPresenter.h features/data/presenters/HardwareDataPresenter.cpp
 )
-target_link_libraries(fosd_classic_presenters PUBLIC fosd_classic_contracts fosd_classic_model Qt5::Widgets)
+target_link_libraries(fosd_classic_presenters PUBLIC fosd_classic_contracts fosd_classic_model Qt6::Widgets Qt6::Core5Compat)
 set_target_properties(fosd_classic_presenters PROPERTIES
     AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/features/visualization/views/dialogs")
 
@@ -34,7 +34,7 @@ target_include_directories(fosd_classic_controls PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/.."
     "${CMAKE_CURRENT_SOURCE_DIR}/controls"
     "${CMAKE_CURRENT_SOURCE_DIR}/controls/qcustomplot")
-target_link_libraries(fosd_classic_controls PUBLIC Qt5::Widgets Qt5::PrintSupport)
+target_link_libraries(fosd_classic_controls PUBLIC Qt6::Widgets Qt6::PrintSupport)
 
 add_library(fosd_classic_widgets STATIC
     common/FormBinding.h common/FormBinding.cpp
@@ -59,8 +59,8 @@ add_library(fosd_classic_widgets STATIC
     features/update/UpdateCheckDialog.h features/update/UpdateCheckDialog.cpp
     features/update/SoftwareSettingsDialog.h features/update/SoftwareSettingsDialog.cpp
 )
-target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls Qt5::Widgets Qt5::Network)
-target_link_libraries(fosd_classic_widgets PRIVATE fosd_core Qt5::SerialPort)
+target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls Qt6::Widgets Qt6::Network)
+target_link_libraries(fosd_classic_widgets PRIVATE fosd_core Qt6::SerialPort Qt6::Core5Compat)
 if(TARGET fosd_visualization_qt)
     target_link_libraries(fosd_classic_widgets PRIVATE fosd_visualization_qt)
 endif()

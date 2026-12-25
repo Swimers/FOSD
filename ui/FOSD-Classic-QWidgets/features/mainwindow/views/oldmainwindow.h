@@ -27,7 +27,13 @@ public:
 
 protected:
 #ifdef Q_OS_WIN
-    bool nativeEvent(const QByteArray &eventType, void *message, long *result) override;
+    bool nativeEvent(const QByteArray &eventType, void *message,
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+                     qintptr *result
+#else
+                     long *result
+#endif
+                     ) override;
 #endif
     // 无边框窗口的拖动：空白标题带按下后跟随鼠标移动窗口。
     void mousePressEvent(QMouseEvent *event) override;

@@ -4,12 +4,12 @@ add_library(fosd_config STATIC
     IniConfigStore.cpp
 )
 target_include_directories(fosd_config PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>)
-target_link_libraries(fosd_config PUBLIC Qt5::Core)
-target_compile_features(fosd_config PUBLIC cxx_std_11)
+target_link_libraries(fosd_config PUBLIC Qt6::Core)
+target_compile_features(fosd_config PUBLIC cxx_std_17)
 
 # Typed module parameters use transport enums/addresses, but never link back to
 # business implementations. The generic fosd_config target remains Qt Core only.
-find_package(Qt5 5.12 REQUIRED COMPONENTS Network SerialPort)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Network SerialPort)
 add_library(fosd_parameters STATIC
     CoreParameters.h
     ParameterCodec.h
@@ -20,7 +20,7 @@ add_library(fosd_parameters STATIC
     ParameterStore.cpp
     parameter_defaults.qrc
 )
-target_link_libraries(fosd_parameters PUBLIC fosd_config Qt5::Network Qt5::SerialPort)
+target_link_libraries(fosd_parameters PUBLIC fosd_config Qt6::Network Qt6::SerialPort)
 set(_fosd_parameter_bin "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 if(CMAKE_CONFIGURATION_TYPES)
     string(APPEND _fosd_parameter_bin "/$<CONFIG>")

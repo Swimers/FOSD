@@ -72,7 +72,7 @@ public:
         std::vector<T> result;
         if (!convert(v, result))
             return false;
-        values = QVector<T>::fromStdVector(result);
+        values = QVector<T>(result.cbegin(), result.cend());
         return true;
     }
 
@@ -109,7 +109,7 @@ public:
     }
 
     template <class T> QVariant encode(const QVector<T> &values) {
-        return encode(values.toStdVector());
+        return encode(std::vector<T>(values.cbegin(), values.cend()));
     }
 
     template <class T, size_t N> QVariant encode(const std::array<T, N> &values) {

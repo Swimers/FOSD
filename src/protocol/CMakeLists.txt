@@ -28,7 +28,7 @@ target_include_directories(fosd_protocol
 
 target_link_libraries(fosd_protocol
     PUBLIC
-        Qt5::Core
+        Qt6::Core
         fosd_core
         fosd_communication
         fosd_parameters

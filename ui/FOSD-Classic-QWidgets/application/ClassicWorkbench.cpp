@@ -7,7 +7,44 @@
 #include <vtkGenericOpenGLRenderWindow.h>
 #include <QTimer>
 #include <QComboBox>
+#include <QEvent>
 #include "ui_WorkbenchRenderSurface.h"
+
+namespace {
+// VTK 9.7's QVTKOpenGLNativeWidget::event() forwards events to
+// QVTKRenderWindowAdapter without checking isEnabled(), so guard against
+// direct sendEvent/postEvent calls while the viewport is disabled.
+class DisabledVtkInputFilter final : public QObject {
+  public:
+    using QObject::QObject;
+
+  protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (widget && !widget->isEnabled()) {
+            switch (event->type()) {
+                case QEvent::MouseButtonPress:
+                case QEvent::MouseButtonRelease:
+                case QEvent::MouseButtonDblClick:
+                case QEvent::MouseMove:
+                case QEvent::HoverEnter:
+                case QEvent::HoverMove:
+                case QEvent::HoverLeave:
+                case QEvent::Wheel:
+                case QEvent::KeyPress:
+                case QEvent::KeyRelease:
+                case QEvent::TouchBegin:
+                case QEvent::TouchUpdate:
+                case QEvent::TouchEnd:
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+} // namespace
 
 ClassicWorkbench::ClassicWorkbench(QWidget *parent)
     : fosd::ui::classic::WorkbenchView(parent),
@@ -18,7 +55,9 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
     auto *surface = new QWidget(renderHost());
     Ui::WorkbenchRenderSurface renderUi;
     renderUi.setupUi(surface);
-    renderUi.workbenchVtkSurface->SetRenderWindow(m_renderWindow);
+    renderUi.workbenchVtkSurface->setRenderWindow(m_renderWindow);
+    renderUi.workbenchVtkSurface->installEventFilter(
+        new DisabledVtkInputFilter(renderUi.workbenchVtkSurface));
     renderHost()->setSurface(surface);
     m_model->attach(m_renderWindow);
 

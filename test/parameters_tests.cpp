@@ -52,7 +52,7 @@ private slots:
             for (auto value = section.value().constBegin(); value != section.value().constEnd();
                  ++value) {
                 const auto read = actual.value(section.key()).value(value.key());
-                if (value.value().type() == QVariant::StringList)
+                if (value.value().typeId() == QMetaType::QStringList)
                     QCOMPARE(read.toStringList(), value.value().toStringList());
                 else
                     QCOMPARE(read.toString(), value.value().toString());

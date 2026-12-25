@@ -31,7 +31,7 @@ QStringList githubReleaseParts(const QUrl &url) {
         (url.host().compare(QStringLiteral("github.com"), Qt::CaseInsensitive) != 0 &&
          url.host().compare(QStringLiteral("www.github.com"), Qt::CaseInsensitive) != 0))
         return {};
-    const QStringList parts = url.path().split(QStringLiteral("/"), QString::SkipEmptyParts);
+    const QStringList parts = url.path().split(QStringLiteral("/"), Qt::SkipEmptyParts);
     if (parts.size() != 6 || parts.at(2) != QStringLiteral("releases") ||
         !QRegularExpression(QStringLiteral("^[A-Za-z0-9_.-]+$")).match(parts.at(0)).hasMatch() ||
         !QRegularExpression(QStringLiteral("^[A-Za-z0-9_.-]+$")).match(parts.at(1)).hasMatch() ||

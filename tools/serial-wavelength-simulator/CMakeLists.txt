@@ -1,5 +1,5 @@
 add_executable(SerialWavelengthSimulator main.cpp)
-target_link_libraries(SerialWavelengthSimulator PRIVATE fosd_protocol Qt5::SerialPort)
+target_link_libraries(SerialWavelengthSimulator PRIVATE fosd_protocol Qt6::SerialPort)
 set_target_properties(SerialWavelengthSimulator PROPERTIES WIN32_EXECUTABLE OFF)
 if(MSVC)
     target_compile_options(SerialWavelengthSimulator PRIVATE /utf-8)

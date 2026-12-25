@@ -85,8 +85,7 @@ void Tcp::attachSocket(QTcpSocket *socket) {
     connect(socket, &QTcpSocket::connected, this, &Tcp::handleSocketConnected);
     connect(socket, &QTcpSocket::readyRead, this, &Tcp::handleSocketReadyRead);
     connect(socket, &QTcpSocket::disconnected, this, &Tcp::handleSocketDisconnected);
-    connect(socket, QOverload<QAbstractSocket::SocketError>::of(&QTcpSocket::error), this,
-            &Tcp::handleSocketError);
+    connect(socket, &QTcpSocket::errorOccurred, this, &Tcp::handleSocketError);
 }
 
 void Tcp::handleSocketConnected() {

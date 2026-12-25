@@ -1,6 +1,6 @@
 #pragma once
 #include "FOSD-Classic-QWidgets/common/PanelPresenter.h"
-#include <QTextCodec>
+#include <QtCore5Compat/QTextCodec>
 #include <QSet>
 namespace fosd {
 namespace ui {

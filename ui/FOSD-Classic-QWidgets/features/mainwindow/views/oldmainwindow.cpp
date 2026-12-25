@@ -79,7 +79,13 @@ void MainWindowView::endInteractiveResize() {
     update();
 }
 
-bool MainWindowView::nativeEvent(const QByteArray &eventType, void *message, long *result) {
+bool MainWindowView::nativeEvent(const QByteArray &eventType, void *message,
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+                                 qintptr *result
+#else
+                                 long *result
+#endif
+                                 ) {
     const auto *msg = static_cast<MSG *>(message);
     if (msg->message == WM_SIZING)
         beginInteractiveResize();

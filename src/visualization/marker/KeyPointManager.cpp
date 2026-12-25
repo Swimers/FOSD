@@ -2,10 +2,12 @@
 #include "KeyPointCreator.h"
 #include <vtkActor.h>
 #include <vtkBillboardTextActor3D.h>
+#include <vtkCubeSource.h>
 #include <vtkPolyData.h>
 #include <vtkPropAssembly.h>
 #include <vtkProperty.h>
 #include <vtkRenderer.h>
+#include <vtkSphereSource.h>
 #include <QSet>
 #include <algorithm>
 #include <cmath>
