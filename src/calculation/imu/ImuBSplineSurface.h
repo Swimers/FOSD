@@ -1,6 +1,6 @@
 #pragma once
 
-#include "config/CoreParameters.h"
+#include "config/interfaces/CoreParameters.h"
 #include <array>
 
 namespace fosd {

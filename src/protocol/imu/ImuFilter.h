@@ -1,7 +1,7 @@
 #pragma once
 
-#include "config/CoreParameters.h"
-#include "core/Datamodel/ImuFrame.h"
+#include "config/interfaces/CoreParameters.h"
+#include "core/models/ImuFrame.h"
 #include <array>
 #include <deque>
 

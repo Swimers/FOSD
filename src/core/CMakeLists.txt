@@ -1,11 +1,12 @@
 add_library(fosd_core STATIC
-    Datamodel/FrameData.h
-    Datamodel/CalibratedData.h
-    Datamodel/FrameRepository.h
-    Datamodel/FrameRepository.cpp
-    Datamodel/ModelData.h
-    Datamodel/CalculationRepository.h
-    Datamodel/CalculationRepository.cpp
+    models/FrameData.h
+    models/CalibratedData.h
+    models/ImuFrame.h
+    models/ModelData.h
+    repositories/FrameRepository.h
+    repositories/FrameRepository.cpp
+    repositories/CalculationRepository.h
+    repositories/CalculationRepository.cpp
 )
 
 # Only VTK's configured type headers are needed; no rendering libraries or DLLs.

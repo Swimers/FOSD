@@ -1,4 +1,4 @@
-#include "IniConfigStore.h"
+#include "config/stores/IniConfigStore.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>

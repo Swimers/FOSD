@@ -1,5 +1,5 @@
 #pragma once
-#include "visualization/VisualizationTypes.h"
+#include "visualization/interfaces/VisualizationTypes.h"
 
 namespace fosd {
 namespace visualization {

@@ -1,7 +1,7 @@
 #pragma once
-#include "calculation/IFrameIFE.h"
-#include "core/Datamodel/FrameData.h"
-#include "core/Datamodel/ModelData.h"
+#include "calculation/interfaces/IFrameIFE.h"
+#include "core/models/FrameData.h"
+#include "core/models/ModelData.h"
 #include <QJsonObject>
 
 namespace fosd {

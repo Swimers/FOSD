@@ -1,12 +1,12 @@
 #pragma once
-#include "config/CoreParameters.h"
-#include "IFrameIFE.h"
+#include "config/interfaces/CoreParameters.h"
+#include "calculation/interfaces/IFrameIFE.h"
 #include "fbg/YzxFiveIFE.h"
 #include "imu/ImuBSplineIFE.h"
 #include "imu/ImuMembraneIFE.h"
-#include "StrainCalibration.h"
-#include "core/Datamodel/CalculationRepository.h"
-#include "core/Datamodel/FrameRepository.h"
+#include "calculation/calibration/StrainCalibration.h"
+#include "core/repositories/CalculationRepository.h"
+#include "core/repositories/FrameRepository.h"
 #include "storage/InterrogatorStorageControl.h"
 #include "storage/ImuStorageControl.h"
 #include <QObject>

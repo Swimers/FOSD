@@ -1,6 +1,6 @@
 #pragma once
 
-#include "IConfigStore.h"
+#include "config/interfaces/IConfigStore.h"
 #include <QReadWriteLock>
 
 namespace fosd {

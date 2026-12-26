@@ -2,8 +2,8 @@
 
 // Authoritative parameter structures. Moved without changing their defaults;
 // original module headers re-export these names for source compatibility.
-#include "core/Datamodel/ModelData.h"
-#include "core/Datamodel/ImuFrame.h"
+#include "core/models/ModelData.h"
+#include "core/models/ImuFrame.h"
 #include <QHostAddress>
 #include <QSerialPort>
 #include <QFlags>

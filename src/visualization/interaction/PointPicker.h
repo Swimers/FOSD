@@ -1,5 +1,5 @@
 #pragma once
-#include "visualization/VisualizationTypes.h"
+#include "visualization/interfaces/VisualizationTypes.h"
 #include <QObject>
 #include <vtkSmartPointer.h>
 class vtkPointPicker;

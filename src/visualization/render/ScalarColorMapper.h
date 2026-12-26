@@ -1,5 +1,5 @@
 #pragma once
-#include "visualization/VisualizationTypes.h"
+#include "visualization/interfaces/VisualizationTypes.h"
 #include <vtkSmartPointer.h>
 class vtkDoubleArray;
 class vtkLookupTable;

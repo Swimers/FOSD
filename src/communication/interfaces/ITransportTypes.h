@@ -1,5 +1,5 @@
 #pragma once
-#include "config/CoreParameters.h"
+#include "config/interfaces/CoreParameters.h"
 
 #include <QHostAddress>
 #include <QMetaType>

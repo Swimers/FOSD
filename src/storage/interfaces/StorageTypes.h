@@ -1,8 +1,8 @@
 #pragma once
 
-#include "config/CoreParameters.h"
-#include "core/Datamodel/CalibratedData.h"
-#include "core/Datamodel/ModelData.h"
+#include "config/interfaces/CoreParameters.h"
+#include "core/models/CalibratedData.h"
+#include "core/models/ModelData.h"
 #include <QPair>
 #include <QString>
 #include <QStringList>

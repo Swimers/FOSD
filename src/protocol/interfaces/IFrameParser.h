@@ -1,5 +1,5 @@
 #pragma once
-#include "core/Datamodel/FrameData.h"
+#include "core/models/FrameData.h"
 #include <QByteArray>
 #include <memory>
 #include <vector>

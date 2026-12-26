@@ -1,7 +1,7 @@
 #pragma once
 
-#include "calculation/IFrameIFE.h"
-#include "config/CoreParameters.h"
+#include "calculation/interfaces/IFrameIFE.h"
+#include "config/interfaces/CoreParameters.h"
 #include <memory>
 
 namespace fosd {

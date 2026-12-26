@@ -1,4 +1,4 @@
-#include "ParameterCodec.h"
+#include "config/codec/ParameterCodec.h"
 
 namespace fosd {
 namespace config {

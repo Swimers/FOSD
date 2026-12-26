@@ -1,6 +1,6 @@
 #pragma once
-#include "config/CoreParameters.h"
-#include "core/Datamodel/ModelData.h"
+#include "config/interfaces/CoreParameters.h"
+#include "core/models/ModelData.h"
 #include <QMetaType>
 #include <QString>
 #include <array>

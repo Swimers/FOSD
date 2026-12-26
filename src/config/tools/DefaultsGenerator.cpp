@@ -1,5 +1,5 @@
-#include "ParameterCodec.h"
-#include "IniConfigStore.h"
+#include "config/codec/ParameterCodec.h"
+#include "config/stores/IniConfigStore.h"
 #include <QCoreApplication>
 #include <QTextStream>
 

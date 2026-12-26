@@ -1,8 +1,8 @@
 add_library(fosd_protocol STATIC
-    IFrameParser.h
-    IFrameParser.cpp
     ProtocolControl.h
     ProtocolControl.cpp
+    interfaces/IFrameParser.h
+    interfaces/IFrameParser.cpp
     parsers/MPWavelengthParser.h
     parsers/MPWavelengthParser.cpp
     parsers/JCSWavelengthParser.h

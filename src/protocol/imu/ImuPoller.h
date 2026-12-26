@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/Datamodel/ImuFrame.h"
+#include "core/models/ImuFrame.h"
 #include <QObject>
 #include <QTimer>
 

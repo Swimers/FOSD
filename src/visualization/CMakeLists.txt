@@ -1,7 +1,7 @@
 add_library(fosd_visualization STATIC
     VisualizationControl.h
     VisualizationControl.cpp
-    VisualizationTypes.h
+    interfaces/VisualizationTypes.h
     mesh/MeshManager.h 
     mesh/MeshManager.cpp
     render/DeformationRenderer.h 

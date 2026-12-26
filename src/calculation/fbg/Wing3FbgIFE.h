@@ -1,6 +1,6 @@
 #pragma once
 
-#include "calculation/IFrameIFE.h"
+#include "calculation/interfaces/IFrameIFE.h"
 #include <array>
 
 namespace fosd {

@@ -2,7 +2,7 @@
 #define STRAINCALIBRATION_H
 
 #pragma once
-#include "config/CoreParameters.h"
+#include "config/interfaces/CoreParameters.h"
 
 #include <vector>
 #include <array>

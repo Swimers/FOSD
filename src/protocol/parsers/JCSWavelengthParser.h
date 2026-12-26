@@ -2,7 +2,7 @@
 #define JCSWAVELENGTHPARSER_H
 
 #pragma once
-#include "protocol/IFrameParser.h"
+#include "protocol/interfaces/IFrameParser.h"
 
 namespace fosd {
 namespace protocol {

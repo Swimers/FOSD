@@ -1,6 +1,6 @@
 #include "VisualizationControl.h"
 #include "config/ParameterStore.h"
-#include "config/IniConfigStore.h"
+#include "config/stores/IniConfigStore.h"
 
 #include "mesh/MeshManager.h"
 #include "render/DeformationRenderer.h"

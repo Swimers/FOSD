@@ -1,9 +1,9 @@
 #pragma once
-#include "IFrameParser.h"
+#include "protocol/interfaces/IFrameParser.h"
 #include "imu/ImuFilter.h"
 #include "communication/ConnectControl.h"
-#include "core/Datamodel/FrameRepository.h"
-#include "core/Datamodel/ImuFrame.h"
+#include "core/repositories/FrameRepository.h"
+#include "core/models/ImuFrame.h"
 #include <QObject>
 #include <QThread>
 #include <QTimer>

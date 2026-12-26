@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/Datamodel/ModelData.h"
+#include "core/models/ModelData.h"
 #include <QCoreApplication>
 #include <algorithm>
 #include <cmath>

@@ -1,5 +1,5 @@
 #pragma once
-#include "FrameData.h"
+#include "core/models/FrameData.h"
 #include <QReadWriteLock>
 
 namespace fosd {

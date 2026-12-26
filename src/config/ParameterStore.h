@@ -1,7 +1,7 @@
 #pragma once
 
-#include "IniConfigStore.h"
-#include "ParameterCodec.h"
+#include "config/stores/IniConfigStore.h"
+#include "config/codec/ParameterCodec.h"
 
 namespace fosd {
 namespace config {

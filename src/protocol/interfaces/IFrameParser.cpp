@@ -1,4 +1,4 @@
-#include "IFrameParser.h"
+#include "protocol/interfaces/IFrameParser.h"
 #include "parsers/MPWavelengthParser.h"
 #include "parsers/JCSWavelengthParser.h"
 #include "parsers/SerialWavelengthParser.h"

@@ -1,9 +1,9 @@
 add_library(fosd_calculation STATIC
-    IFrameIFE.h
     CalculationControl.cpp
     CalculationControl.h
-    StrainCalibration.cpp
-    StrainCalibration.h
+    interfaces/IFrameIFE.h
+    calibration/StrainCalibration.cpp
+    calibration/StrainCalibration.h
     fbg/HYYIFE.cpp
     fbg/HYYIFE.h
     fbg/Wing3FbgIFE.cpp

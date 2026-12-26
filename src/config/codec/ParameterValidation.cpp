@@ -1,4 +1,4 @@
-#include "ParameterCodec.h"
+#include "config/codec/ParameterCodec.h"
 #include <QSet>
 #include <cmath>
 

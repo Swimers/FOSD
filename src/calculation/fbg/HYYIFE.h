@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "calculation/IFrameIFE.h"
+#include "calculation/interfaces/IFrameIFE.h"
 
 namespace fosd {
 namespace Calculation {

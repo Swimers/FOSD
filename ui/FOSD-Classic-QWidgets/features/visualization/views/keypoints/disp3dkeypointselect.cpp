@@ -1,7 +1,7 @@
 #include "FOSD-Classic-QWidgets/features/visualization/views/keypoints/disp3dkeypointselect.h"
 #include "FOSD-Classic-QWidgets/common/FormBinding.h"
 #include "FOSD-Classic-QWidgets/common/UiResources.h"
-#include "core/Datamodel/ImuFrame.h"
+#include "core/models/ImuFrame.h"
 #include "ui_disp3dkeypointselect.h"
 #include <QItemSelectionModel>
 #include <QSet>

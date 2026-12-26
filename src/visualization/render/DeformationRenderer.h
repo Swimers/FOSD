@@ -1,5 +1,5 @@
 #pragma once
-#include "core/Datamodel/ModelData.h"
+#include "core/models/ModelData.h"
 #include <vtkSmartPointer.h>
 class vtkPolyData;
 class vtkPolyDataMapper;

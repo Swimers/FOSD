@@ -1,7 +1,7 @@
 #pragma once
 
-#include "VisualizationTypes.h"
-#include "core/Datamodel/CalculationRepository.h"
+#include "visualization/interfaces/VisualizationTypes.h"
+#include "core/repositories/CalculationRepository.h"
 
 #include <QHash>
 #include <QObject>

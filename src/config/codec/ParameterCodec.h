@@ -1,7 +1,7 @@
 #pragma once
 
-#include "CoreParameters.h"
-#include "IConfigStore.h"
+#include "config/interfaces/CoreParameters.h"
+#include "config/interfaces/IConfigStore.h"
 #include <QSet>
 #include <cmath>
 #include <limits>
