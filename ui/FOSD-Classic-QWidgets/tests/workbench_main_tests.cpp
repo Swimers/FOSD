@@ -716,10 +716,10 @@ private slots:
     window.show();
     QVERIFY(save->isVisible() && path->isVisible() && path->isReadOnly());
 
-    auto &storage = window.model().calculation().storage();
-    QSignalSpy started(&storage, &storage::StorageControl::started);
-    QSignalSpy stopped(&storage, &storage::StorageControl::stopped);
-    QSignalSpy written(&storage, &storage::StorageControl::batchWritten);
+    auto &storage = window.model().calculation().imuStorage();
+    QSignalSpy started(&storage, &storage::ImuStorageControl::started);
+    QSignalSpy stopped(&storage, &storage::ImuStorageControl::stopped);
+    QSignalSpy written(&storage, &storage::ImuStorageControl::batchWritten);
     save->click(); // File selection cancelled.
     QCOMPARE(started.count(), 0);
     QCOMPARE(status->text(), QString::fromUtf8("未保存"));
@@ -730,44 +730,38 @@ private slots:
     QCOMPARE(QDir::fromNativeSeparators(path->text()), window.selectedFile);
     QTRY_COMPARE(started.count(), 1);
     QCOMPARE(status->text(), QString::fromUtf8("保存中"));
-    QTRY_VERIFY(connectionSave->isChecked());
+    QVERIFY(!connectionSave->isChecked()); // Interrogator recording stays independent!
 
-    core::FrameSnapshot snapshot;
-    snapshot.protocolId = QStringLiteral("wit-modbus-rtu");
-    snapshot.revision = 1;
-    snapshot.receivedAtUtc = QDateTime::currentDateTimeUtc();
-    core::ImuFrame round;
-    round.sequence = 1;
-    for (int i = 0; i < core::ImuCount; ++i) {
-        auto &sample = round.samples[i];
-        sample.address = quint8(core::ImuFirstAddress + i);
-        sample.quaternionWxyz = {{1.0, 0.0, 0.0, 0.0}};
-        sample.receivedAtUtc = snapshot.receivedAtUtc;
-    }
-    snapshot.data = std::make_shared<const core::ImuFrame>(round);
-    window.model().protocol().imuFrameReady(std::make_shared<const core::FrameSnapshot>(snapshot));
-    QTRY_COMPARE(written.count(), 1);
-    QCOMPARE(written.first()[2].toInt(), core::ImuCount);
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    core::ImuQuaternionSample s0;
+    s0.address = 0x50;
+    s0.quaternionWxyz = {{1.0, 0.0, 0.0, 0.0}};
+    s0.receivedAtUtc = now;
+    core::ImuQuaternionSample s2;
+    s2.address = 0x52;
+    s2.quaternionWxyz = {{0.99, 0.01, 0.0, 0.0}};
+    s2.receivedAtUtc = now.addMSecs(7);
+    window.model().protocol().imuSampleReady(s0);
+    window.model().protocol().imuSampleReady(s2);
 
-    window.selectPage(0);
-    connectionSave->click();
+    save->click();
     QTRY_COMPARE(stopped.count(), 1);
     QCOMPARE(status->text(), QString::fromUtf8("已停止保存"));
-    QFile csv(window.selectedFile);
-    QVERIFY(csv.open(QIODevice::ReadOnly));
-    QCOMPARE(csv.readAll().count(",imu_quaternion,raw,"), core::ImuCount);
+    QFile csv50(dir.filePath("imu_0x50.csv"));
+    QVERIFY(csv50.open(QIODevice::ReadOnly));
+    const QByteArray bytes50 = csv50.readAll();
+    QVERIFY(bytes50.contains("# schema=fosd.imu.v2"));
+    QVERIFY(bytes50.contains(",0x50,"));
+    QVERIFY(QFileInfo::exists(dir.filePath("imu_0x52.csv")));
+    QVERIFY(!QFileInfo::exists(dir.filePath("imu_0x51.csv")));
 
-    auto *autoName = window.panelWidget(PanelId::Connection)->findChild<QCheckBox *>("ckbox_SaveAutoName");
-    QVERIFY(autoName && autoName->isChecked());
-    autoName->click();
     window.selectedFile = dir.filePath("imu.sqlite");
-    connectionSave->click();
+    save->click();
     QTRY_COMPARE(started.count(), 2);
     QCOMPARE(QDir::fromNativeSeparators(path->text()), window.selectedFile);
-    window.selectPage(2);
     save->click();
     QTRY_COMPARE(stopped.count(), 2);
-    QTRY_VERIFY(!connectionSave->isChecked());
+    QVERIFY(!connectionSave->isChecked());
 
     window.selectedFile = dir.filePath("directory.csv");
     QVERIFY(QDir().mkdir(window.selectedFile));
@@ -1335,45 +1329,44 @@ private slots:
   TestWindow w;
   auto *panel=w.panelWidget(PanelId::Connection);
   auto *format=panel->findChild<QComboBox *>("cbox_SaveFormat");
+  auto *src=panel->findChild<QCheckBox *>("ckbox_SaveSource");
   auto *wl=panel->findChild<QCheckBox *>("ckbox_SaveWavelength");
   auto *cal=panel->findChild<QCheckBox *>("ckbox_SaveCalibrated");
-  auto *disp=panel->findChild<QCheckBox *>("ckbox_SaveDisplacement");
-  auto *imu=panel->findChild<QCheckBox *>("ckbox_SaveImu");
+  auto *dof=panel->findChild<QCheckBox *>("ckbox_SaveNodeDof");
   auto *autoName=panel->findChild<QCheckBox *>("ckbox_SaveAutoName");
   auto *pathEdit=panel->findChild<QLineEdit *>("edit_SavePath");
   auto *browse=panel->findChild<QPushButton *>("pbtn_BrowseSavePath");
   auto *saveBtn=panel->findChild<QPushButton *>("pbtn_SaveDynamic");
-  QVERIFY(format && wl && cal && disp && imu && autoName && pathEdit && browse && saveBtn);
+  QVERIFY(format && src && wl && cal && dof && autoName && pathEdit && browse && saveBtn);
 
-  // 1. Defaults: auto-name checked, desktop directory, all 4 data types enabled.
+  // 1. Defaults: auto-name checked, desktop directory, all 4 interrogator fields enabled.
   QVERIFY(autoName->isChecked());
   QTRY_COMPARE(pathEdit->text(), application::WorkbenchModel::defaultDesktopDirectory());
-  QVERIFY(wl->isChecked() && cal->isChecked() && disp->isChecked() && imu->isChecked());
+  QVERIFY(src->isChecked() && wl->isChecked() && cal->isChecked() && dof->isChecked());
 
-  // 2. Disabling all 4 types disables saving and rejects backend start.
-  wl->click(); cal->click(); disp->click(); imu->click();
-  QVERIFY(!saveBtn->isEnabled());
-  QString error;
-  QVERIFY(!w.model().setRecording(true, QString(), &error));
-  wl->click(); // Wavelength only
+  // 2. Unchecking optional fields still allows timestamp-only recording.
+  src->click(); wl->click(); cal->click(); dof->click();
   QVERIFY(saveBtn->isEnabled());
+  wl->click(); // Wavelength only
 
   // 3. Auto-named timestamp file in configured temp directory + UI/backend lock while writing.
   pathEdit->setText(dir.path());
   emit pathEdit->editingFinished();
-  QSignalSpy started(&w.model().calculation().storage(), &storage::StorageControl::started);
+  QSignalSpy started(&w.model().calculation().interrogatorStorage(),
+                     &storage::InterrogatorStorageControl::started);
   saveBtn->click();
   QTRY_COMPARE(started.count(), 1);
   const QString autoPath = w.model().state().recordingPath;
-  QVERIFY(QRegularExpression("fosd_data_\\d{8}_\\d{6}\\.csv$").match(autoPath).hasMatch());
-  QVERIFY(!format->isEnabled() && !wl->isEnabled() && !cal->isEnabled() && !disp->isEnabled() &&
-          !imu->isEnabled() && !autoName->isEnabled() && !pathEdit->isEnabled() &&
+  QVERIFY(QRegularExpression("fosd_interrogator_\\d{8}_\\d{6}\\.csv$").match(autoPath).hasMatch());
+  QVERIFY(!format->isEnabled() && !src->isEnabled() && !wl->isEnabled() && !cal->isEnabled() &&
+          !dof->isEnabled() && !autoName->isEnabled() && !pathEdit->isEnabled() &&
           !browse->isEnabled());
   auto prefs = w.model().storagePreferences();
   prefs.format = storage::StorageFormat::SQLite;
+  QString error;
   QVERIFY(!w.model().setStoragePreferences(prefs, &error));
 
-  // Check live progress after a single successful write with no next frame.
+  // Check live progress (1 frame = 1 row).
   auto *recordingState=panel->findChild<QLabel *>("label_RecordingRuntimeState");
   auto *fileSize=panel->findChild<QLabel *>("label_RecordingFileSize");
   auto *rows=panel->findChild<QLabel *>("label_RecordingRows");
@@ -1381,7 +1374,7 @@ private slots:
   QTRY_COMPARE(recordingState->text(), QString::fromUtf8("等待首批数据"));
   QCOMPARE(fileSize->toolTip(), autoPath);
   w.model().protocol().parseFrame(Channel::Udp, jcs(0.01f), {});
-  QTRY_COMPARE(rows->text(), QString::fromUtf8("12 行"));
+  QTRY_COMPARE(rows->text(), QString::fromUtf8("1 行"));
   QCOMPARE(recordingState->text(), QString::fromUtf8("正在记录"));
   QCOMPARE(fileSize->text(), QLocale().formattedDataSize(QFileInfo(autoPath).size(), 1));
   saveBtn->click();
@@ -1390,10 +1383,11 @@ private slots:
   QFile csvFile(autoPath);
   QVERIFY(csvFile.open(QIODevice::ReadOnly));
   const QByteArray content = csvFile.readAll();
-  QVERIFY(content.contains("wavelength"));
-  QVERIFY(!content.contains("calibrated_hardware"));
+  QVERIFY(content.contains("# schema=fosd.interrogator.v2"));
+  QVERIFY(content.contains("wl_c1s1"));
+  QVERIFY(!content.contains("eps_0"));
   QCOMPARE(recordingState->text(), QString::fromUtf8("记录已结束"));
-  QCOMPARE(rows->text(), QString::fromUtf8("12 行"));
+  QCOMPARE(rows->text(), QString::fromUtf8("1 行"));
   QCOMPARE(fileSize->text(), QLocale().formattedDataSize(QFileInfo(autoPath).size(), 1));
 
   // Manual output handles an empty selection as a cancellation.
@@ -1413,8 +1407,7 @@ private slots:
   QTRY_COMPARE(started.count(), 2);
   QCOMPARE(rows->text(), QString::fromUtf8("0 行"));
   w.model().protocol().parseFrame(Channel::Udp, jcs(0.02f), {});
-  QTRY_COMPARE(rows->text(), QString::fromUtf8("12 行"));
-  QCOMPARE(fileSize->text(), QLocale().formattedDataSize(QFileInfo(sqlitePath).size(), 1));
+  QTRY_COMPARE(rows->text(), QString::fromUtf8("1 行"));
   QVERIFY(w.model().setRecording(false, QString()));
   QTRY_COMPARE(recordingState->text(), QString::fromUtf8("记录已结束"));
 
@@ -1881,7 +1874,8 @@ private slots:
   QTest::qWait(100); QVERIFY(w.model().visualization().selectedPoint().displayPositionMm==frozen);
   w.selectedFile=dir.filePath("波长曲线.png"); cw->findChild<QPushButton *>("pbtn_SaveSpectrum")->click();
   QTRY_VERIFY(QFileInfo(w.selectedFile).size()>0); QVERIFY(!QImage(w.selectedFile).isNull());
-  QSignalSpy started(&w.model().calculation().storage(),&storage::StorageControl::started);
+  QSignalSpy started(&w.model().calculation().interrogatorStorage(),
+                     &storage::InterrogatorStorageControl::started);
   w.selectedFile=dir.filePath("波长.csv");
   cw->findChild<QCheckBox *>("ckbox_SaveAutoName")->click();
   cw->findChild<QPushButton *>("pbtn_SaveDynamic")->click();

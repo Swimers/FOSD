@@ -26,17 +26,17 @@ bool allChannelsChecked(const QVariantMap &fields) {
     return true;
 }
 
-storage::DataTypes storageTypesFromFields(const QVariantMap &fields) {
-    storage::DataTypes types;
+storage::InterrogatorFields storageFieldsFromUi(const QVariantMap &fields) {
+    storage::InterrogatorFields selected;
+    if (fields.value("ckbox_SaveSource").toBool())
+        selected |= storage::InterrogatorField::Source;
     if (fields.value("ckbox_SaveWavelength").toBool())
-        types |= storage::DataType::Wavelength;
+        selected |= storage::InterrogatorField::Wavelength;
     if (fields.value("ckbox_SaveCalibrated").toBool())
-        types |= storage::DataType::CalibratedHardware;
-    if (fields.value("ckbox_SaveDisplacement").toBool())
-        types |= storage::DataType::PointDisplacement;
-    if (fields.value("ckbox_SaveImu").toBool())
-        types |= storage::DataType::ImuQuaternion;
-    return types;
+        selected |= storage::InterrogatorField::Strain;
+    if (fields.value("ckbox_SaveNodeDof").toBool())
+        selected |= storage::InterrogatorField::NodeDof;
+    return selected;
 }
 
 QVariantMap storageConfigFields(const application::StoragePreferences &prefs, bool editable) {
@@ -44,17 +44,17 @@ QVariantMap storageConfigFields(const application::StoragePreferences &prefs, bo
     return {
         {"cbox_SaveFormat",
          QVariantMap{{"index", prefs.format == storage::StorageFormat::SQLite ? 1 : 0}}},
-        {"ckbox_SaveWavelength", prefs.dataTypes.testFlag(storage::DataType::Wavelength)},
-        {"ckbox_SaveCalibrated", prefs.dataTypes.testFlag(storage::DataType::CalibratedHardware)},
-        {"ckbox_SaveDisplacement", prefs.dataTypes.testFlag(storage::DataType::PointDisplacement)},
-        {"ckbox_SaveImu", prefs.dataTypes.testFlag(storage::DataType::ImuQuaternion)},
+        {"ckbox_SaveSource", prefs.fields.testFlag(storage::InterrogatorField::Source)},
+        {"ckbox_SaveWavelength", prefs.fields.testFlag(storage::InterrogatorField::Wavelength)},
+        {"ckbox_SaveCalibrated", prefs.fields.testFlag(storage::InterrogatorField::Strain)},
+        {"ckbox_SaveNodeDof", prefs.fields.testFlag(storage::InterrogatorField::NodeDof)},
         {"ckbox_SaveAutoName", prefs.autoName},
         {"edit_SavePath", pathText},
         {"cbox_SaveFormat.enabled", editable},
+        {"ckbox_SaveSource.enabled", editable},
         {"ckbox_SaveWavelength.enabled", editable},
         {"ckbox_SaveCalibrated.enabled", editable},
-        {"ckbox_SaveDisplacement.enabled", editable},
-        {"ckbox_SaveImu.enabled", editable},
+        {"ckbox_SaveNodeDof.enabled", editable},
         {"ckbox_SaveAutoName.enabled", editable},
         {"edit_SavePath.enabled", editable},
         {"pbtn_BrowseSavePath.enabled", editable},
@@ -129,12 +129,6 @@ bool ConnectionPresenter::prepareAction(const QString &action, QVariantMap &fiel
         return true;
     if (!fields.value("pbtn_SaveDynamic").toBool())
         return true;
-    if (!int(storageTypesFromFields(fields))) {
-        m_view->applyFields({{"pbtn_SaveDynamic", false}});
-        if (m_model)
-            m_model->notice(tr("请至少选择一种保存数据类型"));
-        return false;
-    }
     if (fields.value("ckbox_SaveAutoName").toBool()) {
         fields["filePath"] = QString();
         return true;
@@ -286,7 +280,7 @@ void ConnectionPresenter::refresh() {
                              ? tr("打开")
                              : tr("关闭")},
         {"pbtn_SaveDynamic", recording},
-        {"pbtn_SaveDynamic.enabled", !pending && (recording || int(prefs.dataTypes) != 0)},
+        {"pbtn_SaveDynamic.enabled", !pending},
         {"pbtn_CalculationStart.enabled", fbg && !s.solving && s.fbgConfigured && !s.configurationPending},
         {"pbtn_CalculationStop.enabled", fbg && s.solving},
         {"pbtn_WaveLengthReset.enabled", fbg && !s.yzxReplaying && !s.configurationPending},
@@ -700,14 +694,14 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         }
         updates["switch_DataSource"] =
             m_model->wavelengthSource() == protocol::WavelengthSource::Serial;
-    } else if (action == "cbox_SaveFormat" || action == "ckbox_SaveWavelength" ||
-               action == "ckbox_SaveCalibrated" || action == "ckbox_SaveDisplacement" ||
-               action == "ckbox_SaveImu" || action == "ckbox_SaveAutoName" ||
+    } else if (action == "cbox_SaveFormat" || action == "ckbox_SaveSource" ||
+               action == "ckbox_SaveWavelength" || action == "ckbox_SaveCalibrated" ||
+               action == "ckbox_SaveNodeDof" || action == "ckbox_SaveAutoName" ||
                action == "edit_SavePath" || action == "pbtn_BrowseSavePath") {
         auto prefs = m_model->storagePreferences();
         prefs.format = index(fields, "cbox_SaveFormat") == 1 ? storage::StorageFormat::SQLite
                                                              : storage::StorageFormat::Csv;
-        prefs.dataTypes = storageTypesFromFields(fields);
+        prefs.fields = storageFieldsFromUi(fields);
         prefs.autoName = fields.value("ckbox_SaveAutoName").toBool();
         const QString pathInput = action == "pbtn_BrowseSavePath"
                                       ? text(fields, "browsedPath")
@@ -728,11 +722,11 @@ bool ConnectionPresenter::handleAction(const QString &action, const QVariantMap 
         const auto currentPrefs = m_model->storagePreferences();
         const bool editable = m_model->state().recording == application::RecordingState::Stopped;
         updates = storageConfigFields(currentPrefs, editable);
-        updates["pbtn_SaveDynamic.enabled"] = !editable || int(currentPrefs.dataTypes) != 0;
+        updates["pbtn_SaveDynamic.enabled"] = true;
         if (success) {
-            message = int(currentPrefs.dataTypes) == 0
-                          ? tr("已取消全部数据类型，请至少选择一种后再开始保存")
-                          : tr("保存配置已更新");
+            message = int(currentPrefs.fields) == 0
+                          ? tr("已仅保留必选时间戳字段")
+                          : tr("解调仪保存配置已更新");
         }
     } else if (action == "pbtn_SaveDynamic") {
         const QString filePath = text(fields, "filePath");

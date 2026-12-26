@@ -506,7 +506,9 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
     qRegisterMetaType<core::FrameSnapshotPtr>("fosd::core::FrameSnapshotPtr");
     qRegisterMetaType<core::CalculationResultPtr>("fosd::core::CalculationResultPtr");
 
-    m_storage.reset(new storage::StorageControl(m_thread, std::move(writerFactory)));
+    m_interrogatorStorage.reset(
+        new storage::InterrogatorStorageControl(m_thread, writerFactory));
+    m_imuStorage.reset(new storage::ImuStorageControl(m_thread, std::move(writerFactory)));
     m_worker->moveToThread(&m_thread);
 
     connect(&m_thread, &QThread::started, m_worker, &detail::CalculationWorker::initialize);
@@ -533,10 +535,12 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
             &CalculationControl::calibratedReady);
 
     // Both receivers live on this same thread; no UI-thread relay or extra queue.
-    connect(m_worker, &detail::CalculationWorker::calibratedReady, m_storage->m_worker.data(),
-            &storage::detail::StorageWorker::writeCalibratedData, Qt::DirectConnection);
-    connect(m_worker, &detail::CalculationWorker::resultReady, m_storage->m_worker.data(),
-            &storage::detail::StorageWorker::writeResult, Qt::DirectConnection);
+    connect(m_worker, &detail::CalculationWorker::calibratedReady,
+            m_interrogatorStorage->m_worker.data(),
+            &storage::detail::InterrogatorStorageWorker::writeCalibratedData, Qt::DirectConnection);
+    connect(m_worker, &detail::CalculationWorker::resultReady,
+            m_interrogatorStorage->m_worker.data(),
+            &storage::detail::InterrogatorStorageWorker::writeResult, Qt::DirectConnection);
 
     connect(m_worker, &detail::CalculationWorker::errorOccurred, this,
             &CalculationControl::errorOccurred);
@@ -556,10 +560,12 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
 CalculationControl::~CalculationControl() {
     // Drain previously submitted calculations before closing their writer.
     QMetaObject::invokeMethod(m_worker, "shutdown", Qt::BlockingQueuedConnection);
-    m_storage->shutdown();
+    m_interrogatorStorage->shutdown();
+    m_imuStorage->shutdown();
     m_thread.quit();
     m_thread.wait();
-    m_storage.reset();
+    m_imuStorage.reset();
+    m_interrogatorStorage.reset();
 }
 
 void CalculationControl::setRunning(bool enabled) {
@@ -614,9 +620,9 @@ void CalculationControl::setExternalPoints(const core::PointMap &points) {
 
 void CalculationControl::submitFrame(const core::FrameSnapshotPtr &snapshot) {
     if (snapshot && std::dynamic_pointer_cast<const core::ImuFrame>(snapshot->data))
-        m_storage->writeImuFrame(snapshot);
+        m_imuStorage->writeImuFrame(snapshot);
     else
-        m_storage->writeWavelengthFrame(snapshot);
+        m_interrogatorStorage->writeWavelengthFrame(snapshot);
     emit requestFrame(snapshot);
 }
 } // namespace Calculation

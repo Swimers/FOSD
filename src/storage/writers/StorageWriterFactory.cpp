@@ -1,9 +1,10 @@
-#include "IStorageWriter.h"
-#include "CsvWriter.h"
-#include "SQLiteWriter.h"
+#include "storage/writers/StorageWriterFactory.h"
+#include "storage/writers/CsvWriter.h"
+#include "storage/writers/SQLiteWriter.h"
 
 namespace fosd {
 namespace storage {
+
 std::unique_ptr<IStorageWriter> createStorageWriter(StorageFormat format) {
     switch (format) {
         case StorageFormat::Csv:

@@ -145,19 +145,32 @@ void ParameterCodec<protocol::ImuFilterSettings>::fields(ParameterArchive &archi
     archive.field("lowPassAlpha", value.lowPassAlpha);
 }
 
-QString ParameterCodec<storage::StorageConfiguration>::section() {
-    return "storage";
+QString ParameterCodec<storage::InterrogatorStorageConfig>::section() {
+    return "storage.interrogator";
 }
 
-void ParameterCodec<storage::StorageConfiguration>::fields(ParameterArchive &archive,
-                                                           storage::StorageConfiguration &value) {
+void ParameterCodec<storage::InterrogatorStorageConfig>::fields(
+    ParameterArchive &archive, storage::InterrogatorStorageConfig &value) {
     archive.field("format", value.format);
+    archive.field("precision", value.precision);
     archive.field("path", value.path);
-    int flags = int(value.dataTypes);
-    archive.field("dataTypes", flags);
-    value.dataTypes = storage::DataTypes(QFlag(flags));
-    archive.field("pointIds", value.pointIds);
-    archive.field("allPoints", value.allPoints);
+    int flags = int(value.fields);
+    archive.field("fields", flags);
+    value.fields = storage::InterrogatorFields(QFlag(flags));
+}
+
+QString ParameterCodec<storage::ImuStorageConfig>::section() {
+    return "storage.imu";
+}
+
+void ParameterCodec<storage::ImuStorageConfig>::fields(ParameterArchive &archive,
+                                                       storage::ImuStorageConfig &value) {
+    archive.field("format", value.format);
+    archive.field("precision", value.precision);
+    archive.field("path", value.path);
+    int flags = int(value.fields);
+    archive.field("fields", flags);
+    value.fields = storage::ImuFields(QFlag(flags));
 }
 
 QString ParameterCodec<visualization::ScalarColorSettings>::section() {

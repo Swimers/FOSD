@@ -224,13 +224,21 @@ template <> struct ParameterCodec<protocol::ImuFilterSettings> {
 template <>
 bool validateParameter(const protocol::ImuFilterSettings &v, bool ready, QString *error);
 
-template <> struct ParameterCodec<storage::StorageConfiguration> {
+template <> struct ParameterCodec<storage::InterrogatorStorageConfig> {
     static QString section();
-    static void fields(ParameterArchive &archive, storage::StorageConfiguration &value);
+    static void fields(ParameterArchive &archive, storage::InterrogatorStorageConfig &value);
 };
 
 template <>
-bool validateParameter(const storage::StorageConfiguration &v, bool ready, QString *error);
+bool validateParameter(const storage::InterrogatorStorageConfig &v, bool ready, QString *error);
+
+template <> struct ParameterCodec<storage::ImuStorageConfig> {
+    static QString section();
+    static void fields(ParameterArchive &archive, storage::ImuStorageConfig &value);
+};
+
+template <>
+bool validateParameter(const storage::ImuStorageConfig &v, bool ready, QString *error);
 
 template <> struct ParameterCodec<visualization::ScalarColorSettings> {
     static QString section();

@@ -189,14 +189,25 @@ private slots:
                      config.strainCalibration.originalWavelength);
             QVERIFY(restored.channelCalibration.calibrationOffsets ==
                     config.channelCalibration.calibrationOffsets);
-            storage::StorageConfiguration recording;
+            storage::InterrogatorStorageConfig recording;
             recording.path = m_directory.filePath("data.csv");
-            QSignalSpy started(&calculation.storage(), &storage::StorageControl::started);
-            calculation.storage().start(recording);
+            QSignalSpy started(&calculation.interrogatorStorage(),
+                               &storage::InterrogatorStorageControl::started);
+            calculation.interrogatorStorage().start(recording);
             QTRY_COMPARE(started.count(), 1);
-            storage::StorageConfiguration savedRecording;
+            storage::InterrogatorStorageConfig savedRecording;
             QVERIFY(store.read(&savedRecording, true));
             QCOMPARE(savedRecording.path, recording.path);
+
+            storage::ImuStorageConfig imuRecording;
+            imuRecording.path = m_directory.filePath("imu.csv");
+            QSignalSpy imuStarted(&calculation.imuStorage(),
+                                  &storage::ImuStorageControl::started);
+            calculation.imuStorage().start(imuRecording);
+            QTRY_COMPARE(imuStarted.count(), 1);
+            storage::ImuStorageConfig savedImu;
+            QVERIFY(store.read(&savedImu, true));
+            QCOMPARE(savedImu.path, imuRecording.path);
         }
         QCOMPARE(bytes(FOSD_PARAMETER_TEMPLATE_SOURCE), source);
         communication::ConnectControl reconstructed;

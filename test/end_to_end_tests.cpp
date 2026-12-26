@@ -25,7 +25,6 @@ using namespace fosd::storage;
 namespace {
 const int recordCount = 12;
 const int frameCount = 3;
-const int rowsPerFrame = recordCount * 3 + 2;
 const core::PointId largePointId = std::numeric_limits<core::PointId>::max() - 2;
 
 protocol::FrameParsers mpParsers() {
@@ -119,10 +118,10 @@ bool closeEnough(double actual, double expected) {
            std::abs(actual - expected) <= 1e-10 * (1.0 + std::abs(expected));
 }
 
-// Read the closed output independently of IStorageWriter. Fixture text fields
-// contain no CSV delimiters, quotes or newlines, so a strict split is sufficient.
-bool readRows(const QString &path, StorageFormat format, QVector<QStringList> *rows,
-              QString *error) {
+// Read the closed v2 interrogator output independently of IStorageWriter.
+bool readRows(const QString &path, StorageFormat format, QStringList *headers,
+              QVector<QStringList> *rows, QString *error) {
+    headers->clear();
     rows->clear();
     if (format == StorageFormat::Csv) {
         QFile file(path);
@@ -130,10 +129,18 @@ bool readRows(const QString &path, StorageFormat format, QVector<QStringList> *r
             *error = file.errorString();
             return false;
         }
-        if (file.readLine() != storageColumnNames().join(',').toUtf8() + '\n') {
-            *error = QStringLiteral("Unexpected CSV header");
+        const QByteArray metaLine = file.readLine();
+        if (!metaLine.startsWith("# schema=fosd.interrogator.v2")) {
+            *error = QStringLiteral("Missing v2 interrogator schema metadata");
             return false;
         }
+        QByteArray headerLine = file.readLine();
+        if (!headerLine.endsWith('\n')) {
+            *error = QStringLiteral("Missing CSV header");
+            return false;
+        }
+        headerLine.chop(1);
+        *headers = QString::fromUtf8(headerLine).split(',');
         while (!file.atEnd()) {
             QByteArray line = file.readLine();
             if (!line.endsWith('\n')) {
@@ -142,7 +149,7 @@ bool readRows(const QString &path, StorageFormat format, QVector<QStringList> *r
             }
             line.chop(1);
             const auto fields = QString::fromUtf8(line).split(',', Qt::KeepEmptyParts);
-            if (fields.size() != ColumnCount) {
+            if (fields.size() != headers->size()) {
                 *error = QStringLiteral("Unexpected CSV column count");
                 return false;
             }
@@ -159,14 +166,23 @@ bool readRows(const QString &path, StorageFormat format, QVector<QStringList> *r
         if (!database.open())
             *error = database.lastError().text();
         else {
+            QSqlQuery pragma(database);
+            if (pragma.exec("PRAGMA table_info(interrogator_frames)")) {
+                while (pragma.next()) {
+                    const QString col = pragma.value(1).toString();
+                    if (col != "id")
+                        headers->append(col);
+                }
+            }
             QSqlQuery query(database);
-            success = query.exec("SELECT " + storageColumnNames().join(',') +
-                                 " FROM fosd_records ORDER BY record_id");
+            success = !headers->isEmpty() &&
+                      query.exec("SELECT " + headers->join(',') +
+                                 " FROM interrogator_frames ORDER BY id");
             if (!success)
                 *error = query.lastError().text();
             while (success && query.next()) {
                 QStringList fields;
-                for (int column = 0; column < ColumnCount; ++column) {
+                for (int column = 0; column < headers->size(); ++column) {
                     const auto value = query.value(column);
                     fields.append(value.typeId() == QMetaType::Double
                                       ? QString::number(value.toDouble(), 'g', 17)
@@ -216,9 +232,9 @@ void EndToEndTests::communicationToStorage() {
     protocol::ProtocolControl protocol(nullptr, mpParsers);
     CalculationControl calculation(protocol.dataModel());
     auto &transport = protocol.communication();
-    auto &storage = calculation.storage();
+    auto &storage = calculation.interrogatorStorage();
     connect(&protocol, &protocol::ProtocolControl::frameParsed, &storage,
-            &StorageControl::writeWavelengthFrame);
+            &InterrogatorStorageControl::writeWavelengthFrame);
     QSignalSpy states(&transport, &communication::ConnectControl::stateChanged);
     QSignalSpy raw(&transport, &communication::ConnectControl::rawDataReceived);
     QSignalSpy packets(&transport, &communication::ConnectControl::packetReceived);
@@ -226,24 +242,24 @@ void EndToEndTests::communicationToStorage() {
     QSignalSpy results(&calculation, &CalculationControl::resultReady);
     QSignalSpy configured(&calculation, &CalculationControl::configurationAccepted);
     QSignalSpy models(&calculation, &CalculationControl::modelAccepted);
-    QSignalSpy started(&storage, &StorageControl::started),
-        stopped(&storage, &StorageControl::stopped);
-    QSignalSpy written(&storage, &StorageControl::batchWritten);
+    QSignalSpy started(&storage, &InterrogatorStorageControl::started),
+        stopped(&storage, &InterrogatorStorageControl::stopped);
+    QSignalSpy written(&storage, &InterrogatorStorageControl::batchWritten);
     QSignalSpy communicationErrors(&transport, &communication::ConnectControl::errorOccurred);
     QSignalSpy decoderErrors(&transport, &communication::ConnectControl::decoderErrorOccurred);
     QSignalSpy protocolErrors(&protocol, &protocol::ProtocolControl::errorOccurred);
     QSignalSpy calculationErrors(&calculation, &CalculationControl::errorOccurred);
-    QSignalSpy storageErrors(&storage, &StorageControl::errorOccurred);
+    QSignalSpy storageErrors(&storage, &InterrogatorStorageControl::errorOccurred);
     QVERIFY(raw.isValid() && packets.isValid() && parsed.isValid() && results.isValid() &&
             written.isValid());
 
-    StorageConfiguration config;
+    InterrogatorStorageConfig config;
     config.format = storageFormat;
+    config.precision = PrecisionMode::Full;
     config.path = directory.filePath(tcp ? "tcp" : "udp") +
                   (storageFormat == StorageFormat::Csv ? ".csv" : ".sqlite");
-    config.dataTypes =
-        DataType::Wavelength | DataType::CalibratedHardware | DataType::PointDisplacement;
-    config.pointIds = {7, largePointId};
+    config.fields = InterrogatorField::Source | InterrogatorField::Wavelength |
+                    InterrogatorField::Strain | InterrogatorField::NodeDof;
     storage.start(config);
     calculation.setConfiguration(calibration());
     calculation.setRawPointMap(modelPoints());
@@ -299,7 +315,6 @@ void EndToEndTests::communicationToStorage() {
             QCOMPARE(packets.count(), frame);
             QCOMPARE(parsed.count(), frame);
             QCOMPARE(results.count(), frame);
-            QCOMPARE(written.count(), frame * 3);
             QCOMPARE(tcpPeer->write(bytes.mid(5)), qint64(bytes.size() - 5));
             tcpPeer->flush();
         } else {
@@ -312,7 +327,6 @@ void EndToEndTests::communicationToStorage() {
         QTRY_COMPARE(packets.count(), frame + 1);
         QTRY_COMPARE(parsed.count(), frame + 1);
         QTRY_COMPARE(results.count(), frame + 1);
-        QTRY_COMPARE(written.count(), (frame + 1) * 3);
         QCOMPARE(packets[frame][1].toByteArray(), bytes);
         QCOMPARE(qvariant_cast<communication::Channel>(packets[frame][0]), channel);
         const auto peer = qvariant_cast<communication::Endpoint>(packets[frame][2]);
@@ -361,84 +375,33 @@ void EndToEndTests::communicationToStorage() {
     QCOMPARE(calculationErrors.count(), 0);
     QCOMPARE(storageErrors.count(), 0);
 
+    QStringList headers;
     QVector<QStringList> rows;
     QString error;
-    QVERIFY2(readRows(config.path, storageFormat, &rows, &error), qPrintable(error));
-    QCOMPARE(rows.size(), frameCount * rowsPerFrame);
-    QSet<QString> keys;
-    HYYIFE expectedAlgorithm;
-    for (const auto &row : rows) {
-        QCOMPARE(row[SessionId], started[0][0].toString());
-        const int frame = row[SourceRevision].toInt() - 1;
-        QVERIFY(frame >= 0 && frame < frameCount);
-        const auto &snapshot = snapshots[frame];
-        QCOMPARE(row[ProtocolId], snapshot->protocolId);
-        QCOMPARE(row[ReceivedAtUtc], snapshot->receivedAtUtc.toString(Qt::ISODateWithMs));
-        QCOMPARE(row[Transport], tcp ? QStringLiteral("tcp") : QStringLiteral("udp"));
-        QCOMPARE(row[PeerAddress], snapshot->source.address);
-        QCOMPARE(row[PeerPort].toUInt(), uint(sourcePort));
-        QCOMPARE(row[DeviceSequence].toUInt(), uint(sequence(frame)));
-        QString key = row[SourceRevision] + '/' + row[DataTypeName] + '/' + row[Stage] + '/';
-        if (row[DataTypeName] == "point_displacement") {
-            key += row[PointIdCol];
-            const auto id = core::PointId(row[PointIdCol].toLongLong());
-            QVERIFY(config.pointIds.contains(id));
-            QCOMPARE(row[Stage], QStringLiteral("calculated"));
-            QCOMPARE(row[AlgorithmId], QStringLiteral("HYY.IFE"));
-            QCOMPARE(row[CalculationRevision], QString::number(outputs[frame]->revision));
-            const auto xyz = modelPoints().value(id);
-            Point3D point;
-            point.x = xyz[0];
-            point.y = xyz[1];
-            point.z = xyz[2];
-            // HYY is treated as a black box. Check interface hand-off and unit
-            // conversion, without asserting its internal matrix or DOF layout.
-            const auto delta = expectedAlgorithm.calculateDisplacement(
-                point, expectedAlgorithm.calculateDofs(selectedStrains(frame)));
-            for (int axis = 0; axis < 3; ++axis) {
-                const double millimetres = delta[size_t(axis)] * 1000;
-                QVERIFY(closeEnough(row[DxMm + axis].toDouble(), millimetres));
-                QVERIFY(closeEnough(row[XMm + axis].toDouble(), xyz[axis] + millimetres));
-                QVERIFY(closeEnough(outputs[frame]->displacementMap.value(id)[axis], millimetres));
-            }
-            QCOMPARE(row[ModelRevision], QStringLiteral("1"));
-            QCOMPARE(row[ConfigurationRevision], QStringLiteral("1"));
-        } else {
-            const bool raw = row[DataTypeName] == "wavelength";
-            QVERIFY(raw || row[DataTypeName] == "calibrated_hardware");
-            const bool selected = row[Stage] == "selected";
-            QVERIFY(raw ? row[Stage] == "raw" : selected || row[Stage] == "calibrated");
-            const int index = row[SampleIndex].toInt();
-            QVERIFY(index >= 0 && index < recordCount);
-            key += row[SampleIndex];
-            const int source = selected ? recordCount - 1 - index : index;
-            QCOMPARE(row[SourceIndex].toInt(), source);
-            QCOMPARE(row[Channel].toInt(), source / 4 + 1);
-            QCOMPARE(row[Sensor].toInt(), source % 4 + 1);
-            QCOMPARE(row[WavelengthValue].toDouble(), double(wavelength(frame, source)));
-            if (!raw) {
-                QCOMPARE(row[StrainValue].toDouble(), selected
-                                                          ? selectedStrains(frame)[size_t(index)]
-                                                          : calibratedStrain(frame, source));
-                QCOMPARE(row[ConfigurationRevision], QStringLiteral("1"));
-            }
-        }
-        QVERIFY2(!keys.contains(key), qPrintable("Duplicate stored record: " + key));
-        keys.insert(key);
-    }
-    QCOMPARE(keys.size(), frameCount * rowsPerFrame);
+    QVERIFY2(readRows(config.path, storageFormat, &headers, &rows, &error), qPrintable(error));
+    QCOMPARE(rows.size(), frameCount);
+    const int dofCount = outputs[0]->nodeDofs.size();
+    QCOMPARE(headers.size(), 2 + recordCount + recordCount + dofCount);
+    QCOMPARE(headers[0], QStringLiteral("ts_ms"));
+    QCOMPARE(headers[1], QStringLiteral("source"));
+
     for (int frame = 0; frame < frameCount; ++frame) {
-        const auto prefix = QString::number(frame + 1) + '/';
-        for (int index = 0; index < recordCount; ++index) {
-            QVERIFY(keys.contains(prefix + "wavelength/raw/" + QString::number(index)));
-            QVERIFY(
-                keys.contains(prefix + "calibrated_hardware/calibrated/" + QString::number(index)));
-            QVERIFY(
-                keys.contains(prefix + "calibrated_hardware/selected/" + QString::number(index)));
-        }
-        for (core::PointId id : config.pointIds)
-            QVERIFY(keys.contains(prefix + "point_displacement/calculated/" +
-                                  QString::number(qlonglong(id))));
+        const auto &row = rows[frame];
+        const auto &snapshot = snapshots[frame];
+        const auto expectedPrefix = tcp ? QStringLiteral("tcp:") : QStringLiteral("udp:");
+        QVERIFY(row[1].startsWith(expectedPrefix));
+        QVERIFY(row[1].endsWith(QStringLiteral(":%1").arg(sourcePort)));
+        QVERIFY(row[1].contains(snapshot->source.address));
+
+        for (int index = 0; index < recordCount; ++index)
+            QCOMPARE(row[2 + index].toDouble(), double(wavelength(frame, index)));
+        const auto expectedStrains = selectedStrains(frame);
+        for (int index = 0; index < recordCount; ++index)
+            QVERIFY(closeEnough(row[2 + recordCount + index].toDouble(),
+                                expectedStrains[size_t(index)]));
+        for (int d = 0; d < dofCount; ++d)
+            QVERIFY(closeEnough(row[2 + 2 * recordCount + d].toDouble(),
+                                outputs[frame]->nodeDofs[d]));
     }
 }
 

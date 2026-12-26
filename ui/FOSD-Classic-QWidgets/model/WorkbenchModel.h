@@ -13,10 +13,19 @@ enum class DisplayState { Stopped, Running, Paused };
 enum class RecordingState { Stopped, Starting, Recording, Stopping };
 struct StoragePreferences {
     storage::StorageFormat format = storage::StorageFormat::Csv;
-    storage::DataTypes dataTypes = storage::DataType::Wavelength |
-                                   storage::DataType::CalibratedHardware |
-                                   storage::DataType::PointDisplacement |
-                                   storage::DataType::ImuQuaternion;
+    storage::PrecisionMode precision = storage::PrecisionMode::Compact;
+    storage::InterrogatorFields fields = storage::InterrogatorField::Source |
+                                         storage::InterrogatorField::Wavelength |
+                                         storage::InterrogatorField::Strain |
+                                         storage::InterrogatorField::NodeDof;
+    bool autoName = true;
+    QString directory;
+    QString customFilePath;
+};
+struct ImuStoragePreferences {
+    storage::StorageFormat format = storage::StorageFormat::Csv;
+    storage::PrecisionMode precision = storage::PrecisionMode::Compact;
+    storage::ImuFields fields = storage::ImuField::Address | storage::ImuField::Quaternion;
     bool autoName = true;
     QString directory;
     QString customFilePath;
@@ -39,6 +48,10 @@ struct WorkbenchState {
     QString recordingPath, recordingError;
     quint64 recordingRows = 0;
     qint64 recordingBytes = -1;
+    RecordingState imuRecording = RecordingState::Stopped;
+    QString imuRecordingPath, imuRecordingError;
+    quint64 imuRecordingRows = 0;
+    qint64 imuRecordingBytes = -1;
 };
 
 // GUI-thread business coordinator. No widget identifiers or presentation maps.
@@ -85,11 +98,15 @@ class WorkbenchModel final : public QObject {
     bool canStartDisplay() const;
     bool setDisplayState(DisplayState state, QString *error = nullptr);
     bool setRecording(bool enabled, const QString &path, QString *error = nullptr);
+    bool setImuRecording(bool enabled, const QString &path, QString *error = nullptr);
     StoragePreferences storagePreferences() const { return m_storagePreferences; }
     bool setStoragePreferences(const StoragePreferences &preferences, QString *error = nullptr);
+    ImuStoragePreferences imuStoragePreferences() const { return m_imuStoragePreferences; }
+    bool setImuStoragePreferences(const ImuStoragePreferences &preferences, QString *error = nullptr);
     static QString defaultDesktopDirectory();
     static QString generateTimestampFileName(storage::StorageFormat format,
-                                             const QDateTime &at = QDateTime::currentDateTime());
+                                             const QDateTime &at = QDateTime::currentDateTime(),
+                                             const QString &prefix = QStringLiteral("fosd_data"));
     bool sendSerialCommand(const QString &, QString *error = nullptr);
     void openSerial(const communication::SerialConfig &c) {
         m_protocol->communication().openSerial(c);
@@ -223,9 +240,13 @@ class WorkbenchModel final : public QObject {
     void storageError(const fosd::storage::StorageError &);
     void storageStarted(const QString &);
     void storageStopped();
+    void imuStorageError(const fosd::storage::StorageError &);
+    void imuStorageStarted(const QString &);
+    void imuStorageStopped();
 
   private:
     bool startStorage(const QString &, QString *);
+    bool startImuStorage(const QString &, QString *);
     void stopDisplayUpdates();
     void clearReconstructionResult();
     bool tryCaptureImuReferenceForModel();
@@ -261,13 +282,17 @@ class WorkbenchModel final : public QObject {
     QString m_recordingPath, m_recordingError;
     quint64 m_recordingRows = 0;
     qint64 m_recordingBytes = -1;
+    QString m_imuRecordingPath, m_imuRecordingError;
+    quint64 m_imuRecordingRows = 0;
+    qint64 m_imuRecordingBytes = -1;
     QString m_loadedModelPath;
     QElapsedTimer m_baselineClock;
     QTimer m_baselineTimer;
     quint64 m_baselineRevision = 0, m_runStartFrameRevision = 0, m_modelRevision = 0,
             m_configurationRevision = 0, m_modelGeneration = 0;
     bool m_solving = false, m_running = false, m_displayPaused = false, m_recording = false,
-         m_storagePending = false, m_modelPending = false, m_configurationPending = false;
+         m_storagePending = false, m_imuRecording = false, m_imuStoragePending = false,
+         m_modelPending = false, m_configurationPending = false;
     bool m_fbgConfigured = false, m_fbgSolving = false, m_imuConnected = false,
          m_imuReferenceReady = false, m_imuReferencePending = false, m_imuModelSupported = false;
     bool m_imuSurfaceModelSupported = false, m_imuMembraneModelSupported = false,
@@ -275,6 +300,7 @@ class WorkbenchModel final : public QObject {
     bool m_modelAutoLoaded = false, m_inManagedModelLoad = false;
     Calculation::ReconstructionMethod m_method = Calculation::ReconstructionMethod::ModelPreview;
     StoragePreferences m_storagePreferences;
+    ImuStoragePreferences m_imuStoragePreferences;
     QQueue<quint64> m_modelRequests;
     communication::ConnectionState m_states[3] = {communication::ConnectionState::Closed,
                                                   communication::ConnectionState::Closed,

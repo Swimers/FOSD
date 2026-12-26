@@ -20,7 +20,8 @@ ConfigData defaultCoreParameters() {
     defaults["calculation"] = parameterSection(Calculation::CalculationConfiguration());
     defaults["calculation.imu"] = parameterSection(Calculation::ImuMountingOrder());
     defaults["calculation.models"] = parameterSection(Calculation::ReconstructionModelSettings());
-    defaults["storage"] = parameterSection(storage::StorageConfiguration());
+    defaults["storage.interrogator"] = parameterSection(storage::InterrogatorStorageConfig());
+    defaults["storage.imu"] = parameterSection(storage::ImuStorageConfig());
     defaults["visualization.scalar"] = parameterSection(visualization::ScalarColorSettings());
     defaults["visualization.axes"] = parameterSection(visualization::AxesSettings());
     defaults["visualization.grid"] = parameterSection(visualization::GridSettings());
@@ -36,7 +37,7 @@ ConfigData defaultCoreParameters() {
 }
 
 bool validateCoreDefaults(const ConfigData &data, QString *error) {
-    if (data.size() != 18) {
+    if (data.size() != 19) {
         if (error)
             *error = "Invalid default section count";
         return false;
@@ -50,7 +51,8 @@ bool validateCoreDefaults(const ConfigData &data, QString *error) {
            validateDefaultSection<Calculation::CalculationConfiguration>(data, error) &&
            validateDefaultSection<Calculation::ImuMountingOrder>(data, error) &&
            validateDefaultSection<Calculation::ReconstructionModelSettings>(data, error) &&
-           validateDefaultSection<storage::StorageConfiguration>(data, error) &&
+           validateDefaultSection<storage::InterrogatorStorageConfig>(data, error) &&
+           validateDefaultSection<storage::ImuStorageConfig>(data, error) &&
            validateDefaultSection<visualization::ScalarColorSettings>(data, error) &&
            validateDefaultSection<visualization::AxesSettings>(data, error) &&
            validateDefaultSection<visualization::GridSettings>(data, error) &&

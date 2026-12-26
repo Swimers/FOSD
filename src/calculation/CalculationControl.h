@@ -7,7 +7,8 @@
 #include "StrainCalibration.h"
 #include "core/Datamodel/CalculationRepository.h"
 #include "core/Datamodel/FrameRepository.h"
-#include "storage/StorageControl.h"
+#include "storage/InterrogatorStorageControl.h"
+#include "storage/ImuStorageControl.h"
 #include <QObject>
 #include <QThread>
 #include <functional>
@@ -161,8 +162,11 @@ public:
     core::CalculationRepositoryPtr dataModel() const {
         return m_output;
     }
-    storage::StorageControl &storage() const {
-        return *m_storage;
+    storage::InterrogatorStorageControl &interrogatorStorage() const {
+        return *m_interrogatorStorage;
+    }
+    storage::ImuStorageControl &imuStorage() const {
+        return *m_imuStorage;
     }
 public slots:
     // Import/replace the entire original point map. Re-submit edited points
@@ -192,7 +196,8 @@ private:
     std::shared_ptr<core::CalculationRepository> m_output;
     QThread m_thread;
     detail::CalculationWorker *m_worker = nullptr;
-    std::unique_ptr<storage::StorageControl> m_storage;
+    std::unique_ptr<storage::InterrogatorStorageControl> m_interrogatorStorage;
+    std::unique_ptr<storage::ImuStorageControl> m_imuStorage;
 };
 
 } // namespace Calculation

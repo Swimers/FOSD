@@ -83,20 +83,18 @@ bool validateCoreSection(const QString &group, const ConfigSection &values, bool
         const int window = values["movingAverageWindow"].toInt();
         const double alpha = values["lowPassAlpha"].toDouble();
         ok = window >= 1 && window <= 64 && std::isfinite(alpha) && alpha > 0.0 && alpha <= 1.0;
-    } else if (group == "storage") {
-        const int flags = values["dataTypes"].toInt();
-        ok = QSet<int>{0, 1}.contains(values["format"].toInt()) && flags > 0 &&
-             !(flags & ~storage::SupportedDataTypeMask) &&
+    } else if (group == "storage.interrogator") {
+        const int flags = values["fields"].toInt();
+        ok = QSet<int>{0, 1}.contains(values["format"].toInt()) &&
+             QSet<int>{0, 1}.contains(values["precision"].toInt()) &&
+             !(flags & ~storage::SupportedInterrogatorFieldMask) &&
              (!ready || !values["path"].toString().trimmed().isEmpty());
-        const auto ids = values["pointIds"].toStringList();
-        QSet<qint64> seen;
-        for (const auto &s : ids) {
-            const auto id = s.toLongLong();
-            ok = ok && id >= 0 && !seen.contains(id);
-            seen.insert(id);
-        }
-        if (flags & int(storage::DataType::PointDisplacement))
-            ok = ok && (values["allPoints"].toBool() ? ids.isEmpty() : !ids.isEmpty());
+    } else if (group == "storage.imu") {
+        const int flags = values["fields"].toInt();
+        ok = QSet<int>{0, 1}.contains(values["format"].toInt()) &&
+             QSet<int>{0, 1}.contains(values["precision"].toInt()) &&
+             !(flags & ~storage::SupportedImuFieldMask) &&
+             (!ready || !values["path"].toString().trimmed().isEmpty());
     } else {
         for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
             if (it.key().contains("Color", Qt::CaseInsensitive) || it.key() == "color")
@@ -193,8 +191,14 @@ bool validateParameter(const protocol::ImuFilterSettings &v, bool, QString *erro
 }
 
 template <>
-bool validateParameter(const storage::StorageConfiguration &v, bool ready, QString *error) {
-    return validateCoreSection(ParameterCodec<storage::StorageConfiguration>::section(),
+bool validateParameter(const storage::InterrogatorStorageConfig &v, bool ready, QString *error) {
+    return validateCoreSection(ParameterCodec<storage::InterrogatorStorageConfig>::section(),
+                               parameterSection(v), ready, error);
+}
+
+template <>
+bool validateParameter(const storage::ImuStorageConfig &v, bool ready, QString *error) {
+    return validateCoreSection(ParameterCodec<storage::ImuStorageConfig>::section(),
                                parameterSection(v), ready, error);
 }
 

@@ -154,25 +154,38 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
         if (error.operation == QStringLiteral("imuMountingOrder"))
             imu->showMountingOrderError(error.message);
     });
+    const auto initialImuPrefs = m_model->imuStoragePreferences();
+    imu->setRecordingOptions(initialImuPrefs.format, initialImuPrefs.fields);
+    connect(imu, &ImuAcquisitionView::recordingOptionsChanged, this,
+            [this, imu](fosd::storage::StorageFormat format, fosd::storage::ImuFields fields) {
+                auto prefs = m_model->imuStoragePreferences();
+                prefs.format = format;
+                prefs.fields = fields;
+                QString error;
+                if (!m_model->setImuStoragePreferences(prefs, &error)) {
+                    imu->showRecordingError(error);
+                    m_model->notice(error);
+                }
+            });
     const auto updateImuRecording = [this, imu] {
         const auto state = m_model->state();
-        const bool recording = state.recording == RecordingState::Recording ||
-                               state.recording == RecordingState::Stopping;
-        const bool pending = state.recording == RecordingState::Starting ||
-                             state.recording == RecordingState::Stopping;
-        imu->setRecordingState(recording, pending, state.recordingPath, state.recordingError);
+        const bool recording = state.imuRecording == RecordingState::Recording ||
+                               state.imuRecording == RecordingState::Stopping;
+        const bool pending = state.imuRecording == RecordingState::Starting ||
+                             state.imuRecording == RecordingState::Stopping;
+        imu->setRecordingState(recording, pending, state.imuRecordingPath, state.imuRecordingError);
     };
     connect(m_model.get(), &WorkbenchModel::stateChanged, imu, updateImuRecording);
     updateImuRecording();
     connect(imu, &ImuAcquisitionView::recordingRequested, this, [this, imu](bool enabled) {
         QString path;
         if (enabled) {
-            path = chooseFile(true, tr("选择存储文件"), tr("CSV (*.csv);;SQLite (*.sqlite *.db)"));
+            path = chooseFile(true, tr("选择 IMU 存储文件"), tr("CSV (*.csv);;SQLite (*.sqlite *.db)"));
             if (path.isEmpty())
                 return;
         }
         QString error;
-        if (!m_model->setRecording(enabled, path, &error)) {
+        if (!m_model->setImuRecording(enabled, path, &error)) {
             imu->showRecordingError(error);
             m_model->notice(error);
         }

@@ -231,40 +231,48 @@ class WorkbenchModelTests : public QObject {
         QVERIFY(model.setCalculationRunning(true, &error));
         feed(32);
         QTRY_VERIFY(results.count() > count);
-        QSignalSpy started(&model.calculation().storage(), &storage::StorageControl::started),
-            stopped(&model.calculation().storage(), &storage::StorageControl::stopped);
-        QSignalSpy batches(&model.calculation().storage(), &storage::StorageControl::batchWritten);
-        const auto imuRows = [&batches] {
+        QSignalSpy started(&model.calculation().interrogatorStorage(),
+                           &storage::InterrogatorStorageControl::started),
+            stopped(&model.calculation().interrogatorStorage(),
+                    &storage::InterrogatorStorageControl::stopped);
+        QSignalSpy imuStarted(&model.calculation().imuStorage(),
+                              &storage::ImuStorageControl::started),
+            imuStopped(&model.calculation().imuStorage(),
+                       &storage::ImuStorageControl::stopped);
+        QSignalSpy imuBatches(&model.calculation().imuStorage(),
+                              &storage::ImuStorageControl::batchWritten);
+        const auto imuRows = [&imuBatches] {
             int count = 0;
-            for (const auto &batch : batches) {
-                if (batch[0].value<storage::DataType>() == storage::DataType::ImuQuaternion)
-                    count += batch[2].toInt();
-            }
+            for (const auto &batch : imuBatches)
+                count += batch[1].toInt();
             return count;
         };
         const auto output = dir.filePath("wavelength.csv");
+        const auto imuOutput = dir.filePath("imu.csv");
         QVERIFY(model.setRecording(true, output, &error));
         QCOMPARE(model.state().recording, application::RecordingState::Starting);
         QVERIFY(!model.setRecording(true, output, &error));
         QTRY_COMPARE(started.count(), 1);
         QCOMPARE(model.state().recording, application::RecordingState::Recording);
+        QVERIFY(model.setImuRecording(true, imuOutput, &error));
+        QTRY_COMPARE(imuStarted.count(), 1);
+        QCOMPARE(model.state().imuRecording, application::RecordingState::Recording);
+
         int previous = frames.count();
         feed(33);
         QTRY_COMPARE(frames.count(), previous + 1);
-        core::ImuFrame imu;
-        imu.sequence = 1;
-        core::FrameSnapshot imuSnapshot;
-        imuSnapshot.receivedAtUtc = QDateTime::currentDateTimeUtc();
-        for (int i = 0; i < core::ImuCount; ++i) {
-            imu.samples[i].address = quint8(core::ImuFirstAddress + i);
-            imu.samples[i].quaternionWxyz = {{1.0, 0.0, 0.0, 0.0}};
-            imu.samples[i].receivedAtUtc = imuSnapshot.receivedAtUtc;
-        }
-        imuSnapshot.data = std::make_shared<const core::ImuFrame>(imu);
-        imuSnapshot.protocolId = QStringLiteral("wit-modbus-rtu");
-        imuSnapshot.revision = 1;
-        emit model.protocol().imuFrameReady(std::make_shared<const core::FrameSnapshot>(imuSnapshot));
-        QTRY_COMPARE(imuRows(), core::ImuCount);
+        const QDateTime ts = QDateTime::currentDateTimeUtc();
+        core::ImuQuaternionSample s0;
+        s0.address = core::ImuFirstAddress;
+        s0.quaternionWxyz = {{1.0, 0.0, 0.0, 0.0}};
+        s0.receivedAtUtc = ts;
+        emit model.protocol().imuSampleReady(s0);
+        QVERIFY(model.setImuRecording(false, QString(), &error));
+        QTRY_COMPARE(imuStopped.count(), 1);
+        QCOMPARE(imuRows(), 1);
+        QVERIFY(QFileInfo(dir.filePath("imu_0x50.csv")).size() > 0);
+        QVERIFY(!QFileInfo::exists(dir.filePath("imu_0x51.csv")));
+
         QVERIFY(model.setRecording(false, QString(), &error));
         QCOMPARE(model.state().recording, application::RecordingState::Stopping);
         QTRY_COMPARE(stopped.count(), 1);

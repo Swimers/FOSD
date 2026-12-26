@@ -55,6 +55,7 @@ public:
     void showSample(quint8 address, const std::array<double, 4> &quaternion,
                     const QDateTime &receivedAtUtc);
     void setRecordingState(bool recording, bool pending, const QString &path, const QString &error);
+    void setRecordingOptions(storage::StorageFormat format, storage::ImuFields fields);
     void showRecordingError(const QString &message);
     void setMountingOrder(const MountingOrder &order);
     void setMountingOrders(const MountingOrder &bsplineOrder, const MountingOrder &membraneOrder);
@@ -72,6 +73,8 @@ signals:
     void startRequested(const QString &port, int baudRate);
     void stopRequested();
     void recordingRequested(bool enabled);
+    void recordingOptionsChanged(fosd::storage::StorageFormat format,
+                                 fosd::storage::ImuFields fields);
     void mountingOrderRequested(const MountingOrder &order);
     void mountingOrdersRequested(const MountingOrder &bsplineOrder, const MountingOrder &membraneOrder);
     void filterSettingsRequested(const FilterSettings &settings);
@@ -116,6 +119,9 @@ private:
     QPushButton *m_resetFilter;
     QPushButton *m_applyFilter;
     QLabel *m_filterStatus;
+    QComboBox *m_recordingFormat = nullptr;
+    QCheckBox *m_saveAddress = nullptr;
+    QCheckBox *m_saveQuaternion = nullptr;
     QPushButton *m_recordingButton;
     QLineEdit *m_recordingPath;
     QLabel *m_recordingStatus;

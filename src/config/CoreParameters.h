@@ -123,19 +123,43 @@ struct ImuFilterSettings {
 };
 } // namespace protocol
 namespace storage {
-using PointId = core::PointId;
 enum class StorageFormat { Csv, SQLite };
+enum class PrecisionMode { Compact, Full };
 
-enum class DataType { Wavelength = 1, CalibratedHardware = 2, PointDisplacement = 4, ImuQuaternion = 8 };
-Q_DECLARE_FLAGS(DataTypes, DataType)
-constexpr int SupportedDataTypeMask = int(DataType::Wavelength) | int(DataType::CalibratedHardware) |
-                                      int(DataType::PointDisplacement) | int(DataType::ImuQuaternion);
-struct StorageConfiguration {
-    StorageFormat format = StorageFormat::Csv;  // 写入方式
-    QString path;                               // A single append-only CSV or SQLite file.
-    DataTypes dataTypes = DataType::Wavelength; // 写入数据类型
-    QVector<PointId> pointIds;
-    bool allPoints = false;
+// Timestamp (ts_ms relative to session start, start_utc recorded in header/meta)
+// is always stored for interrogator records.
+enum class InterrogatorField {
+    Source = 1,
+    Wavelength = 2,
+    Strain = 4,
+    NodeDof = 8,
+};
+Q_DECLARE_FLAGS(InterrogatorFields, InterrogatorField)
+constexpr int SupportedInterrogatorFieldMask = int(InterrogatorField::Source) |
+                                               int(InterrogatorField::Wavelength) |
+                                               int(InterrogatorField::Strain) |
+                                               int(InterrogatorField::NodeDof);
+
+struct InterrogatorStorageConfig {
+    StorageFormat format = StorageFormat::Csv;
+    PrecisionMode precision = PrecisionMode::Compact;
+    QString path;
+    InterrogatorFields fields = InterrogatorField::Wavelength;
+};
+
+// Timestamp (ts_utc) is always stored for IMU records.
+enum class ImuField {
+    Address = 1,
+    Quaternion = 2,
+};
+Q_DECLARE_FLAGS(ImuFields, ImuField)
+constexpr int SupportedImuFieldMask = int(ImuField::Address) | int(ImuField::Quaternion);
+
+struct ImuStorageConfig {
+    StorageFormat format = StorageFormat::Csv;
+    PrecisionMode precision = PrecisionMode::Compact;
+    QString path;
+    ImuFields fields = ImuFields(ImuField::Address) | ImuField::Quaternion;
 };
 } // namespace storage
 namespace visualization {
@@ -242,3 +266,6 @@ struct SelectionStyleSettings : KeyPointStyle {
 };
 } // namespace visualization
 } // namespace fosd
+
+Q_DECLARE_OPERATORS_FOR_FLAGS(fosd::storage::InterrogatorFields)
+Q_DECLARE_OPERATORS_FOR_FLAGS(fosd::storage::ImuFields)

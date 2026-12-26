@@ -72,6 +72,9 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
       m_resetFilter(new QPushButton(tr("恢复默认"), this)),
       m_applyFilter(new QPushButton(tr("应用滤波"), this)),
       m_filterStatus(new QLabel(this)),
+      m_recordingFormat(new QComboBox(this)),
+      m_saveAddress(new QCheckBox(tr("设备地址"), this)),
+      m_saveQuaternion(new QCheckBox(tr("四元数"), this)),
       m_recordingButton(new QPushButton(this)), m_recordingPath(new QLineEdit(this)),
       m_recordingStatus(new QLabel(this)),
       m_quickScan(new QPushButton(tr("快速扫描"), this)),
@@ -92,6 +95,13 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     m_baud->setObjectName(QStringLiteral("combo_ImuBaud"));
     m_start->setObjectName(QStringLiteral("pbtn_ImuStart"));
     m_stop->setObjectName(QStringLiteral("pbtn_ImuStop"));
+    m_recordingFormat->setObjectName(QStringLiteral("cbox_ImuSaveFormat"));
+    m_recordingFormat->addItem(tr("CSV (.csv，按地址分文件)"), int(storage::StorageFormat::Csv));
+    m_recordingFormat->addItem(tr("SQLite (.sqlite，按地址分表)"), int(storage::StorageFormat::SQLite));
+    m_saveAddress->setObjectName(QStringLiteral("ckbox_ImuSaveAddress"));
+    m_saveAddress->setChecked(true);
+    m_saveQuaternion->setObjectName(QStringLiteral("ckbox_ImuSaveQuaternion"));
+    m_saveQuaternion->setChecked(true);
     m_recordingButton->setObjectName(QStringLiteral("pbtn_ImuSave"));
     m_recordingPath->setObjectName(QStringLiteral("line_ImuSavePath"));
     m_recordingStatus->setObjectName(QStringLiteral("label_ImuSaveStatus"));
@@ -299,8 +309,15 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     auto *recording = new QGroupBox(tr("数据保存"), rightPanel);
     auto *recordingLayout = new QVBoxLayout(recording);
     auto *recordingForm = new QFormLayout;
+    recordingForm->addRow(new QLabel(tr("存储格式"), recording), m_recordingFormat);
+    auto *imuFieldsRow = new QHBoxLayout;
+    auto *tsLabel = new QLabel(tr("时间戳(必选)"), recording);
+    imuFieldsRow->addWidget(tsLabel);
+    imuFieldsRow->addWidget(m_saveAddress);
+    imuFieldsRow->addWidget(m_saveQuaternion);
+    recordingForm->addRow(new QLabel(tr("存储内容"), recording), imuFieldsRow);
     m_recordingPath->setReadOnly(true);
-    m_recordingPath->setPlaceholderText(tr("开始保存时选择 CSV 或 SQLite 文件"));
+    m_recordingPath->setPlaceholderText(tr("开始保存时选择 CSV 或 SQLite 文件（按地址独立写入）"));
     recordingForm->addRow(new QLabel(tr("输出文件"), recording), m_recordingPath);
     recordingLayout->addLayout(recordingForm);
     recordingLayout->addWidget(m_recordingButton);
@@ -350,6 +367,21 @@ ImuAcquisitionView::ImuAcquisitionView(QWidget *parent)
     });
     connect(m_recordingButton, &QPushButton::clicked, this,
             [this] { emit recordingRequested(!m_recording); });
+    const auto emitRecordingOptions = [this] {
+        const auto fmt = m_recordingFormat->currentData().toInt() == int(storage::StorageFormat::SQLite)
+                             ? storage::StorageFormat::SQLite
+                             : storage::StorageFormat::Csv;
+        storage::ImuFields fields;
+        if (m_saveAddress->isChecked())
+            fields |= storage::ImuField::Address;
+        if (m_saveQuaternion->isChecked())
+            fields |= storage::ImuField::Quaternion;
+        emit recordingOptionsChanged(fmt, fields);
+    };
+    connect(m_recordingFormat, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            emitRecordingOptions);
+    connect(m_saveAddress, &QCheckBox::toggled, this, emitRecordingOptions);
+    connect(m_saveQuaternion, &QCheckBox::toggled, this, emitRecordingOptions);
     connect(m_quickScan, &QPushButton::clicked, this, [this] { emit scanRequested(false); });
     connect(m_fullScan, &QPushButton::clicked, this, [this] { emit scanRequested(true); });
     connect(m_openOrientation, &QPushButton::clicked, this,
@@ -641,9 +673,23 @@ void ImuAcquisitionView::showFilterSettingsError(const QString &message) {
                                  : tr("保存滤波配置失败：%1").arg(message));
 }
 
+void ImuAcquisitionView::setRecordingOptions(storage::StorageFormat format,
+                                             storage::ImuFields fields) {
+    const QSignalBlocker f(m_recordingFormat);
+    const QSignalBlocker a(m_saveAddress);
+    const QSignalBlocker q(m_saveQuaternion);
+    m_recordingFormat->setCurrentIndex(m_recordingFormat->findData(int(format)));
+    m_saveAddress->setChecked(fields.testFlag(storage::ImuField::Address));
+    m_saveQuaternion->setChecked(fields.testFlag(storage::ImuField::Quaternion));
+}
+
 void ImuAcquisitionView::setRecordingState(bool recording, bool pending, const QString &path,
                                           const QString &error) {
     m_recording = recording;
+    const bool editable = !recording && !pending;
+    m_recordingFormat->setEnabled(editable);
+    m_saveAddress->setEnabled(editable);
+    m_saveQuaternion->setEnabled(editable);
     m_recordingButton->setText(recording ? tr("停止保存") : tr("开始保存"));
     m_recordingButton->setEnabled(!pending);
     if (m_recordingPath->text() != path) {
