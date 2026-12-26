@@ -2,7 +2,7 @@
 #include "imu/ImuPoller.h"
 #include "imu/ModbusRtu.h"
 #include "communication/ConnectControl.h"
-#include "communication/Serialport.h"
+#include "communication/transports/Serialport.h"
 #include "config/ParameterStore.h"
 #include <QDateTime>
 #include <QElapsedTimer>

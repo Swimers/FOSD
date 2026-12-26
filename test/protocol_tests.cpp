@@ -1,7 +1,7 @@
 #include "ParameterTestIsolation.h"
 #include "communication/ConnectControl.h"
-#include "communication/PacketDecoders.h"
-#include "communication/Serialport.h"
+#include "communication/decoders/PacketDecoders.h"
+#include "communication/transports/Serialport.h"
 #include "protocol/ProtocolControl.h"
 #include "protocol/parsers/MPWavelengthParser.h"
 #include <QCoreApplication>

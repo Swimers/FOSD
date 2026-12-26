@@ -1,7 +1,7 @@
 #pragma once
 
-#include "IPacketDecoder.h"
-#include "ITransportTypes.h"
+#include "communication/interfaces/IPacketDecoder.h"
+#include "communication/interfaces/ITransportTypes.h"
 
 #include <QObject>
 #include <QThread>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ITransport.h"
+#include "communication/interfaces/ITransport.h"
 
 #include <QSerialPort>
 

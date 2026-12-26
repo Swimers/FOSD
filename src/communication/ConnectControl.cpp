@@ -2,11 +2,11 @@
 #include "config/ParameterStore.h"
 #include <QDebug>
 
-#include "ITransport.h"
-#include "PacketDecoders.h"
-#include "Tcp.h"
-#include "Udp.h"
-#include "Serialport.h"
+#include "communication/interfaces/ITransport.h"
+#include "communication/decoders/PacketDecoders.h"
+#include "communication/transports/Tcp.h"
+#include "communication/transports/Udp.h"
+#include "communication/transports/Serialport.h"
 
 #include <QMetaObject>
 

@@ -1,19 +1,19 @@
 add_library(fosd_communication STATIC
     ConnectControl.cpp
     ConnectControl.h
-    ITransport.h
-    IPacketDecoder.h
-    PacketDecoders.cpp
-    PacketDecoders.h
-    ITransportTypes.h
-    Tcp.cpp
-    Tcp.h
-    Udp.cpp
-    Udp.h
-    Usart.cpp
-    Usart.h
-    Serialport.cpp
-    Serialport.h
+    interfaces/ITransport.h
+    interfaces/ITransportTypes.h
+    interfaces/IPacketDecoder.h
+    decoders/PacketDecoders.cpp
+    decoders/PacketDecoders.h
+    transports/Tcp.cpp
+    transports/Tcp.h
+    transports/Udp.cpp
+    transports/Udp.h
+    transports/Usart.cpp
+    transports/Usart.h
+    transports/Serialport.cpp
+    transports/Serialport.h
 )
 
 # Consumers include these headers as "communication/ConnectControl.h", so the

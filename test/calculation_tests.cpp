@@ -4,7 +4,7 @@
 #include "calculation/fbg/Wing3FbgIFE.h"
 #include "protocol/ProtocolControl.h"
 #include "protocol/parsers/MPWavelengthParser.h"
-#include "communication/PacketDecoders.h"
+#include "communication/decoders/PacketDecoders.h"
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonArray>

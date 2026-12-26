@@ -1,5 +1,5 @@
 #include "calculation/CalculationControl.h"
-#include "communication/PacketDecoders.h"
+#include "communication/decoders/PacketDecoders.h"
 #include "protocol/ProtocolControl.h"
 #include "protocol/parsers/SerialWavelengthParser.h"
 #include <QSignalSpy>

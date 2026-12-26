@@ -1,6 +1,6 @@
 #include "ParameterTestIsolation.h"
 #include "communication/ConnectControl.h"
-#include "communication/PacketDecoders.h"
+#include "communication/decoders/PacketDecoders.h"
 
 #include <QCoreApplication>
 #include <QSignalSpy>

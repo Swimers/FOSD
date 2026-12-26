@@ -1,6 +1,6 @@
 #pragma once
 
-#include "IPacketDecoder.h"
+#include "communication/interfaces/IPacketDecoder.h"
 
 #include <functional>
 #include <memory>

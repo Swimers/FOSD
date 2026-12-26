@@ -1,4 +1,4 @@
-#include "communication/PacketDecoders.h"
+#include "communication/decoders/PacketDecoders.h"
 #include "protocol/parsers/SerialWavelengthParser.h"
 
 #include <QCommandLineParser>

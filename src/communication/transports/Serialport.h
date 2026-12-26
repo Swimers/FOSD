@@ -5,7 +5,7 @@
 
 #include <QSerialPort>
 
-#include "ITransport.h"
+#include "communication/interfaces/ITransport.h"
 
 namespace fosd {
 namespace communication {

@@ -1,4 +1,4 @@
-#include "communication/PacketDecoders.h"
+#include "communication/decoders/PacketDecoders.h"
 
 #include <QtEndian>
 #include <QtTest>
