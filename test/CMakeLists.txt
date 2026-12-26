@@ -55,6 +55,9 @@ target_compile_definitions(test_imu_membrane PRIVATE FOSD_MEMBRANE_STL_PATH="${P
 fosd_add_test(test_storage fast storage_tests.cpp)
 target_link_libraries(test_storage PRIVATE fosd_calculation fosd_protocol)
 
+fosd_add_test(test_replay fast replay_tests.cpp)
+target_link_libraries(test_replay PRIVATE fosd_replay fosd_calculation fosd_protocol)
+
 # Real loopback UDP/TCP -> decoder -> MP parser -> calibration/HYY -> storage.
 fosd_add_test(test_end_to_end integration end_to_end_tests.cpp)
 target_link_libraries(test_end_to_end PRIVATE fosd_calculation fosd_protocol)

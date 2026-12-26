@@ -54,7 +54,8 @@ public:
     void showError(quint8 address, const QString &message);
     void showSample(quint8 address, const std::array<double, 4> &quaternion,
                     const QDateTime &receivedAtUtc);
-    void setRecordingState(bool recording, bool pending, const QString &path, const QString &error);
+    void setRecordingState(bool recording, bool pending, const QString &path, const QString &error,
+                           bool blockedByReplay = false);
     void setRecordingOptions(storage::StorageFormat format, storage::ImuFields fields);
     void showRecordingError(const QString &message);
     void setMountingOrder(const MountingOrder &order);

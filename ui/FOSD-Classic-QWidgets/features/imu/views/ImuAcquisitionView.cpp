@@ -684,14 +684,14 @@ void ImuAcquisitionView::setRecordingOptions(storage::StorageFormat format,
 }
 
 void ImuAcquisitionView::setRecordingState(bool recording, bool pending, const QString &path,
-                                          const QString &error) {
+                                          const QString &error, bool blockedByReplay) {
     m_recording = recording;
-    const bool editable = !recording && !pending;
+    const bool editable = !recording && !pending && !blockedByReplay;
     m_recordingFormat->setEnabled(editable);
     m_saveAddress->setEnabled(editable);
     m_saveQuaternion->setEnabled(editable);
     m_recordingButton->setText(recording ? tr("停止保存") : tr("开始保存"));
-    m_recordingButton->setEnabled(!pending);
+    m_recordingButton->setEnabled(!pending && (recording || !blockedByReplay));
     if (m_recordingPath->text() != path) {
         m_recordingPath->setText(path);
         m_recordingPath->setToolTip(path);
@@ -702,6 +702,8 @@ void ImuAcquisitionView::setRecordingState(bool recording, bool pending, const Q
         m_recordingStatus->setText(recording ? tr("正在停止保存…") : tr("正在打开保存文件…"));
     else if (recording)
         m_recordingStatus->setText(tr("保存中"));
+    else if (blockedByReplay)
+        m_recordingStatus->setText(tr("回放期间禁止录制"));
     else
         m_recordingStatus->setText(path.isEmpty() ? tr("未保存") : tr("已停止保存"));
 }

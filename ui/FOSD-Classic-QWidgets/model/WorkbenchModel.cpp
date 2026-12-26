@@ -28,8 +28,18 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
     : QObject(parent), m_protocol(new protocol::ProtocolControl),
       m_calculation(new Calculation::CalculationControl(m_protocol->dataModel(), nullptr, {}, {},
                                                         m_protocol->imuDataModel())),
+      m_replay(new replay::ReplayControl(m_calculation.get())),
       m_visualization(new visualization::VisualizationControl) {
-    connect(&m_yzxTimer, &QTimer::timeout, this, &WorkbenchModel::nextYzxFrame);
+    connect(m_replay.get(), &replay::ReplayControl::imuSampleReplayed, this,
+            &WorkbenchModel::replayImuSample);
+    connect(m_replay.get(), &replay::ReplayControl::statusChanged, this, [this] {
+        emit stateChanged();
+        emit dataChanged();
+    });
+    connect(m_replay.get(), &replay::ReplayControl::errorOccurred, this,
+            [this](const replay::ReplayError &e) {
+                notice(tr("回放失败（%1）：%2").arg(e.operation, e.message));
+            });
     auto &c = m_protocol->communication();
     connect(&c, &communication::ConnectControl::stateChanged, this,
             &WorkbenchModel::transportState);
@@ -225,6 +235,7 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
 }
 WorkbenchModel::~WorkbenchModel() {
     m_baselineTimer.stop();
+    m_replay.reset();
     m_visualization->detach();
     m_calculation.reset();
     m_protocol.reset();
@@ -383,7 +394,8 @@ WorkbenchState WorkbenchModel::state() const {
     s.yzxHasFileReference = m_yzx && !m_yzxFileZero.empty();
     s.fbgConfigured = m_method == ReconstructionMethod::YzxFiveIfe
                           ? m_yzx && !m_yzxZero.empty() : m_fbgConfigured;
-    s.yzxReplaying = m_yzxTimer.isActive();
+    s.replay = m_replay ? m_replay->status() : replay::ReplayStatus();
+    s.replaying = m_replay && m_replay->isActive();
     s.imuConnected = m_imuConnected;
     s.imuFrameAvailable = bool(m_imuFrame);
     s.imuReferenceReady = m_imuReferenceReady;
@@ -561,13 +573,17 @@ void WorkbenchModel::resultReady(const core::CalculationResultPtr &result) {
         result->sourceFrame->revision > m_runStartFrameRevision &&
         result->modelRevision == m_modelRevision &&
         result->configurationRevision == m_configurationRevision) {
-        const bool imu = bool(std::dynamic_pointer_cast<const core::ImuFrame>(result->sourceFrame->data));
+        const bool isReplayFrame =
+            result->sourceFrame->protocolId.startsWith(QStringLiteral("fosd.replay."));
         const bool surface = result->geometrySource == core::GeometrySource::SurfacePositions;
-        if (imu != Calculation::isImuMethod(m_method) ||
-            surface != (m_method == ReconstructionMethod::ImuBSplineSurface))
+        if (!isReplayFrame) {
+            const bool imu =
+                bool(std::dynamic_pointer_cast<const core::ImuFrame>(result->sourceFrame->data));
+            if (imu != Calculation::isImuMethod(m_method))
+                return;
+        }
+        if (surface != (m_method == ReconstructionMethod::ImuBSplineSurface))
             return;
-        if (m_method == ReconstructionMethod::YzxFiveIfe && m_yzxTimer.isActive())
-            m_yzxBusy = false;
         m_result = result;
         if (m_running)
             m_visualization->setResultRepository(m_calculation->dataModel());
@@ -577,7 +593,8 @@ void WorkbenchModel::resultReady(const core::CalculationResultPtr &result) {
 void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
     if (m_method == ReconstructionMethod::YzxFiveIfe) {
         m_baselineClock.invalidate();
-        stopYzxReplay();
+        if (m_replay && m_replay->isActive())
+            m_replay->stop();
         m_solving = false;
         m_calculation->setRunning(false);
         m_yzx.reset();
@@ -733,8 +750,12 @@ bool WorkbenchModel::applyCalibration(const Calculation::CalculationConfiguratio
 }
 
 bool WorkbenchModel::baseline(QString *error) {
-    if (m_method == ReconstructionMethod::YzxFiveIfe && (!m_yzx || m_yzxTimer.isActive())) {
-        if (error) *error = tr("请加载匹配的五梁模型并停止回放后再置零");
+    if (m_replay && m_replay->isActive()) {
+        if (error) *error = tr("请先停止回放后再置零");
+        return false;
+    }
+    if (m_method == ReconstructionMethod::YzxFiveIfe && !m_yzx) {
+        if (error) *error = tr("请加载匹配的五梁模型后再置零");
         return false;
     }
     if (!Calculation::isFbgMethod(m_method)) {
@@ -780,8 +801,9 @@ bool WorkbenchModel::baseline(QString *error) {
 }
 
 void WorkbenchModel::calculationError(const Calculation::CalculationError &error) {
-    if (m_yzxTimer.isActive() && error.sourceRevision && error.operation != "configuration") {
-        stopYzxReplay();
+    if (m_replay && m_replay->isPlaying() && error.operation == QStringLiteral("replay")) {
+        m_replay->pause();
+        stopDisplayUpdates();
     }
     if (error.operation == "configuration") {
         m_configurationPending = false;
@@ -929,6 +951,11 @@ bool WorkbenchModel::setImuStoragePreferences(const ImuStoragePreferences &prefe
 }
 
 bool WorkbenchModel::startStorage(const QString &path, QString *error) {
+    if (m_replay && m_replay->isActive()) {
+        if (error)
+            *error = tr("回放期间禁止开启存储录制");
+        return false;
+    }
     if (m_recording || m_storagePending) {
         if (error)
             *error = tr("已有解调仪存储会话正在运行");
@@ -979,6 +1006,11 @@ bool WorkbenchModel::startStorage(const QString &path, QString *error) {
 }
 
 bool WorkbenchModel::startImuStorage(const QString &path, QString *error) {
+    if (m_replay && m_replay->isActive()) {
+        if (error)
+            *error = tr("回放期间禁止开启存储录制");
+        return false;
+    }
     if (m_imuRecording || m_imuStoragePending) {
         if (error)
             *error = tr("已有 IMU 存储会话正在运行");
@@ -1069,8 +1101,9 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
     }
     m_baselineClock.invalidate();
     m_calculation->setRunning(false);
+    if (m_replay && m_replay->isActive())
+        m_replay->stop();
     if (m_method == ReconstructionMethod::YzxFiveIfe) {
-        stopYzxReplay();
         m_yzx.reset();
         m_calculation->setYzxProfile({}, {});
     }
@@ -1140,7 +1173,7 @@ bool WorkbenchModel::setWavelengthSource(protocol::WavelengthSource source, QStr
     }
     m_protocol->setWavelengthSource(source);
     m_frame.reset();
-    if (Calculation::isFbgMethod(m_method) && !m_yzxTimer.isActive())
+    if (Calculation::isFbgMethod(m_method) && !(m_replay && m_replay->isActive()))
         clearReconstructionResult();
     emit stateChanged();
     emit dataChanged();
@@ -1183,7 +1216,8 @@ bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
                          : tr("请先完成置零或读取有效配置");
         return false;
     }
-    stopYzxReplay();
+    if (m_replay && m_replay->isActive())
+        m_replay->stop();
     m_solving = enabled;
     if (Calculation::isFbgMethod(m_method) && m_method != ReconstructionMethod::YzxFiveIfe)
         m_fbgSolving = enabled;
@@ -1200,11 +1234,24 @@ bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
     return true;
 }
 bool WorkbenchModel::canStartDisplay() const {
+    if (m_replay && m_replay->isLoaded() && originalModel() && !m_modelPending &&
+        !m_configurationPending)
+        return true;
     return m_solving && originalModel() && !m_modelPending && !m_configurationPending &&
            (!Calculation::isImuMethod(m_method) || (m_imuFrame && canSolveImu()));
 }
 
 bool WorkbenchModel::setDisplayState(DisplayState state, QString *error) {
+    if (m_replay && m_replay->isActive()) {
+        if (state == DisplayState::Running)
+            return playReplay(error);
+        if (state == DisplayState::Paused) {
+            pauseReplay();
+            return true;
+        }
+        stopReplay();
+        return true;
+    }
     if (state != DisplayState::Stopped && m_method == ReconstructionMethod::ModelPreview) {
         if (error)
             *error = tr("模型预览仅显示原始模型");
@@ -1230,7 +1277,6 @@ bool WorkbenchModel::setDisplayState(DisplayState state, QString *error) {
     }
     if (state == DisplayState::Paused && !m_running)
         return false;
-    if (state == DisplayState::Stopped) stopYzxReplay();
     m_running = state == DisplayState::Running;
     m_displayPaused = state == DisplayState::Paused;
     m_visualization->setResultRepository(m_running && !m_modelPending && !m_configurationPending &&
@@ -1239,6 +1285,164 @@ bool WorkbenchModel::setDisplayState(DisplayState state, QString *error) {
                                              : nullptr);
     emit stateChanged();
     return true;
+}
+
+bool WorkbenchModel::loadReplay(const QString &path, QString *error) {
+    if (m_recording || m_storagePending || m_imuRecording || m_imuStoragePending) {
+        if (error)
+            *error = tr("请先停止存储录制后再启动回放");
+        return false;
+    }
+    if (m_baselineClock.isValid()) {
+        m_baselineClock.invalidate();
+        notice(tr("已取消置零并打开回放文件"));
+    }
+    if (!m_replay->load(path, error))
+        return false;
+    const auto &meta = m_replay->meta();
+    m_calculation->setRunning(false);
+    m_runStartFrameRevision = 0;
+    m_solving = true;
+    if (meta.kind == replay::ReplaySourceKind::Imu &&
+        Calculation::isImuDisplacementMethod(m_method) && !m_imuReferenceReady) {
+        notice(tr("提示：当前 IMU 位移算法尚未设置参考帧，将仅回放姿态标记；如需无参考曲面重构请切换至 IMU B-Spline 曲面"));
+    } else if (meta.kind == replay::ReplaySourceKind::Interrogator &&
+               !meta.algorithmId.isEmpty() &&
+               !m_calculation->activeAlgorithmId().isEmpty() &&
+               meta.algorithmId != m_calculation->activeAlgorithmId() &&
+               !meta.hasStrain && !meta.hasWavelength) {
+        notice(tr("提示：回放文件仅含节点自由度（%1），请切换到对应预设后再播放")
+                   .arg(meta.algorithmId));
+    }
+    if (originalModel() && !m_modelPending) {
+        m_running = true;
+        m_displayPaused = false;
+        m_replay->dispatchCurrentFrame();
+    }
+    emit stateChanged();
+    emit dataChanged();
+    return true;
+}
+
+void WorkbenchModel::unloadReplay() {
+    if (!m_replay)
+        return;
+    m_replay->unload();
+    m_solving = false;
+    stopDisplayUpdates();
+    clearReconstructionResult();
+    emit stateChanged();
+}
+
+bool WorkbenchModel::playReplay(QString *error) {
+    if (m_recording || m_storagePending || m_imuRecording || m_imuStoragePending) {
+        if (error)
+            *error = tr("请先停止存储录制后再启动回放");
+        return false;
+    }
+    if (!m_replay || !m_replay->isLoaded()) {
+        if (error)
+            *error = tr("请先打开回放文件");
+        return false;
+    }
+    m_calculation->setRunning(false);
+    m_runStartFrameRevision = 0;
+    m_solving = true;
+    if (originalModel() && !m_modelPending) {
+        m_running = true;
+        m_displayPaused = false;
+    }
+    const bool ok = m_replay->play(error);
+    if (!ok) {
+        m_solving = false;
+        stopDisplayUpdates();
+    }
+    emit stateChanged();
+    return ok;
+}
+
+void WorkbenchModel::pauseReplay() {
+    if (!m_replay)
+        return;
+    m_replay->pause();
+    m_running = false;
+    m_displayPaused = true;
+    emit stateChanged();
+}
+
+bool WorkbenchModel::toggleReplayPlayPause(QString *error) {
+    if (m_replay && m_replay->isPlaying()) {
+        pauseReplay();
+        return true;
+    }
+    return playReplay(error);
+}
+
+void WorkbenchModel::stopReplay() {
+    if (!m_replay)
+        return;
+    m_replay->stop();
+    m_solving = false;
+    stopDisplayUpdates();
+    clearReconstructionResult();
+    emit stateChanged();
+}
+
+bool WorkbenchModel::stepReplay(qint64 deltaFrames, QString *error) {
+    if (m_recording || m_storagePending || m_imuRecording || m_imuStoragePending) {
+        if (error)
+            *error = tr("请先停止存储录制后再启动回放");
+        return false;
+    }
+    if (!m_replay || !m_replay->isLoaded()) {
+        if (error)
+            *error = tr("请先打开回放文件");
+        return false;
+    }
+    m_calculation->setRunning(false);
+    m_runStartFrameRevision = 0;
+    m_solving = true;
+    if (originalModel() && !m_modelPending) {
+        m_running = true;
+        m_displayPaused = false;
+    }
+    return m_replay->stepBy(deltaFrames, error);
+}
+
+bool WorkbenchModel::seekReplayFrame(qint64 index, QString *error) {
+    if (m_recording || m_storagePending || m_imuRecording || m_imuStoragePending) {
+        if (error)
+            *error = tr("请先停止存储录制后再启动回放");
+        return false;
+    }
+    if (!m_replay || !m_replay->isLoaded()) {
+        if (error)
+            *error = tr("请先打开回放文件");
+        return false;
+    }
+    m_calculation->setRunning(false);
+    m_runStartFrameRevision = 0;
+    m_solving = true;
+    if (originalModel() && !m_modelPending) {
+        m_running = true;
+        m_displayPaused = false;
+    }
+    return m_replay->seekToFrame(index, error);
+}
+
+void WorkbenchModel::setReplayMode(replay::ReplayMode mode) {
+    if (m_replay)
+        m_replay->setMode(mode);
+}
+
+void WorkbenchModel::setReplaySpeed(double speed) {
+    if (m_replay)
+        m_replay->setSpeed(speed);
+}
+
+void WorkbenchModel::setReplayLoop(bool loop) {
+    if (m_replay)
+        m_replay->setLoop(loop);
 }
 
 void WorkbenchModel::stopDisplayUpdates() {
@@ -1254,8 +1458,8 @@ void WorkbenchModel::clearReconstructionResult() {
     emit dataChanged();
 }
 bool WorkbenchModel::setRecording(bool enabled, const QString &path, QString *error) {
-    if (enabled && m_yzxTimer.isActive()) {
-        if (error) *error = tr("请先停止五梁回放");
+    if (enabled && m_replay && m_replay->isActive()) {
+        if (error) *error = tr("回放期间禁止开启存储录制");
         return false;
     }
     if (m_storagePending) {
@@ -1274,6 +1478,10 @@ bool WorkbenchModel::setRecording(bool enabled, const QString &path, QString *er
 }
 
 bool WorkbenchModel::setImuRecording(bool enabled, const QString &path, QString *error) {
+    if (enabled && m_replay && m_replay->isActive()) {
+        if (error) *error = tr("回放期间禁止开启存储录制");
+        return false;
+    }
     if (m_imuStoragePending) {
         if (error)
             *error = tr("请等待 IMU 保存操作完成");
@@ -1289,8 +1497,9 @@ bool WorkbenchModel::setImuRecording(bool enabled, const QString &path, QString 
     return true;
 }
 void WorkbenchModel::clearModel() {
+    if (m_replay && m_replay->isActive())
+        m_replay->stop();
     if (m_method == ReconstructionMethod::YzxFiveIfe) {
-        stopYzxReplay();
         m_calculation->setRunning(false);
         m_solving = false;
         m_yzx.reset();

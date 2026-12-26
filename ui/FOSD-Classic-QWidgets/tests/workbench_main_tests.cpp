@@ -245,7 +245,7 @@ private slots:
         QVERIFY(parsed < warmup);
     }
     panel->findChild<QPushButton *>("pbtn_CalculationStart")->click();
-    QTRY_VERIFY(model.state().solving && !model.state().yzxReplaying);
+    QTRY_VERIFY(model.state().solving && !model.state().replaying);
     w.findChild<QAction *>("actionStart")->trigger();
     QTRY_COMPARE(model.state().display,application::DisplayState::Running);
     QTRY_COMPARE_WITH_TIMEOUT(sender.state(),QProcess::NotRunning,(warmup+count)*interval+15000);
@@ -253,7 +253,7 @@ private slots:
     QVERIFY2(sender.exitStatus()==QProcess::NormalExit && sender.exitCode()==0,log.constData());
     QTRY_COMPARE(parsed,warmup+count);
     QTRY_COMPARE(last,parsed);
-    QVERIFY(!model.state().yzxReplaying);
+    QVERIFY(!model.state().replaying);
     for (const auto &sample : samples) QVERIFY(!sample.isNull());
     QVERIFY(samples[0]!=samples[1] && samples[1]!=samples[2] && samples[0]!=samples[2]);
     QVERIFY(maxUy-minUy>5.);
@@ -263,107 +263,89 @@ private slots:
            <<"median/p95 ms to mesh update"<<latency[latency.size()/2]<<latency[latency.size()*95/100];
  }
 #endif
- void yzxReplay() {
+ void universalReplayAndMutualExclusion() {
     using namespace fosd;
-    if (!qEnvironmentVariableIsSet("YZX_MODEL_ROOT"))
-        QSKIP("Run tools/yzx/prepare.py and set YZX_MODEL_ROOT");
     ParameterTestIsolation settings;
     settings.reset();
-    const auto old=qgetenv("FOSD_MODEL_ROOT");
-    qputenv("FOSD_MODEL_ROOT",qgetenv("YZX_MODEL_ROOT"));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString csvPath = dir.filePath(QStringLiteral("sample_interrogator.csv"));
+    QFile csv(csvPath);
+    QVERIFY(csv.open(QIODevice::WriteOnly));
+    csv.write("# schema=fosd.interrogator.v2 session_id=test start_utc=2026-12-26T00:00:00.000Z alg=HYY.IFE\n");
+    csv.write("ts_ms,wl_c0s0,wl_c0s1,wl_c0s2,wl_c0s3,wl_c0s4,wl_c0s5,wl_c0s6,wl_c0s7,wl_c0s8,wl_c0s9,wl_c0s10,wl_c0s11");
+    for (int i = 0; i < 12; ++i)
+        csv.write(QStringLiteral(",eps_%1").arg(i).toUtf8());
+    csv.write("\n");
+    for (int r = 0; r < 6; ++r) {
+        QStringList cols{QString::number(r * 100)};
+        for (int i = 0; i < 12; ++i)
+            cols.append(QString::number(1550.0 + r * 0.05 + i * 0.01, 'f', 4));
+        for (int i = 0; i < 12; ++i)
+            cols.append(QString::number(r * 10.0 + i, 'f', 2));
+        csv.write((cols.join(',') + '\n').toUtf8());
+    }
+    csv.close();
+
     ClassicWorkbench w;
     w.show();
     w.selectPage(1);
     QVERIFY(QTest::qWaitForWindowExposed(&w));
-    auto &model=w.model();
-    auto *page=w.panelWidget(ui::classic::PanelId::Visualization);
-    auto *methods=page->findChild<QComboBox *>("cbox_ReconstructionMethod");
-    auto *panel=w.panelWidget(ui::classic::PanelId::ReplayPanel);
-    auto *replay=panel->findChild<QPushButton *>("pbtn_YzxReplay");
-    auto *progress=panel->findChild<QLabel *>("label_ReplayFrame");
-    auto *status=panel->findChild<QLabel *>("label_ReplayStatus");
-    auto *open=page->findChild<QAction *>("actionReplayDock");
-    auto *dock=qobject_cast<QDockWidget *>(panel->parentWidget());
-    QVERIFY(methods && replay && progress && status && open && dock);
-    QCOMPARE(page->findChildren<QPushButton *>("pbtn_YzxReplay").size(),1);
-    QVERIFY(!replay->isVisible());
-    dock->close();
-    open->trigger();
-    QTRY_VERIFY(!dock->visibleRegion().isEmpty());
-    QVERIFY(!replay->isVisible());
-    methods->setCurrentIndex(3);
-    QVERIFY(QMetaObject::invokeMethod(methods, "activated", Q_ARG(int, 3)));
-    if (old.isNull()) qunsetenv("FOSD_MODEL_ROOT"); else qputenv("FOSD_MODEL_ROOT",old);
-    QCOMPARE(model.state().reconstructionMethod,Calculation::ReconstructionMethod::YzxFiveIfe);
-    QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
-    QTRY_VERIFY(replay->isEnabled() && replay->isVisible());
-    // The original detailed mesh is retained for repeatable A/B measurements.
-    const bool detailed=qEnvironmentVariableIsSet("YZX_DETAILED");
-    if (detailed) {
-        QCOMPARE(model.modelPolygonCount(),qint64(260600));
-    } else {
-        QVERIFY(model.modelPolygonCount()>0 && model.modelPolygonCount()<30000);
-        QVERIFY(model.originalModel()->size()<18000);
-    }
-    model.setDeformationScale(20.);
-    visualization::ScalarColorSettings colors;
-    colors.enabled=true;
-    colors.rangeMode=visualization::ColorRangeMode::Automatic;
-    QVERIFY(model.setScalarColorSettings(colors));
-    QVector<qint64> latency;
-    quint64 lastFrame=0;
-    QTimer monitor;
-    connect(&monitor,&QTimer::timeout,&w,[&] {
-        const auto frame=model.displayedResult();
-        if (!frame || frame->sourceFrame->revision==lastFrame) return;
-        lastFrame=frame->sourceFrame->revision;
-        latency.append(frame->sourceFrame->receivedAtUtc.msecsTo(QDateTime::currentDateTimeUtc()));
-    });
-    monitor.start(5);
-    replay->click();
-    QTRY_VERIFY(model.state().yzxReplaying && model.displayedResult());
-    const auto a=model.displayedResult();
-    QCOMPARE(a->algorithmId,QStringLiteral("YZX.Five.IFE"));
-    QCOMPARE(a->nodeDofs.size(),46);
-    QCOMPARE(a->strains.size(),30);
-    QCOMPARE(a->displacementMap.size(),model.originalModel()->size());
-    QTRY_VERIFY(model.displayedResult() && model.displayedResult()->sourceFrame->revision>=
-                a->sourceFrame->revision+5);
-    QTRY_VERIFY_WITH_TIMEOUT(latency.size()>=13,15000);
-    monitor.stop();
-    latency.removeFirst(); // Exclude the first render.
-    std::sort(latency.begin(),latency.end());
-    qInfo()<<"YZX triangles, median replay-to-display ms"<<model.modelPolygonCount()
-           <<latency[latency.size()/2];
-    const auto b=model.displayedResult();
-    QVERIFY(a->nodeDofs!=b->nodeDofs);
-    qInfo()<<"YZX points, frames, first and last UY3 (mm)"<<a->displacementMap.size()
-           <<a->sourceFrame->revision<<b->sourceFrame->revision<<a->nodeDofs[13]<<b->nodeDofs[13];
-    if (qEnvironmentVariableIsSet("YZX_SCREENSHOT")) {
-        auto *vtk=page->findChild<QVTKOpenGLNativeWidget *>();
-        QVERIFY(vtk);
-        QVERIFY(vtk->grabFramebuffer().save(qEnvironmentVariable("YZX_SCREENSHOT")));
-    }
-    QTRY_VERIFY(progress->text().contains("/ 417"));
-    if (qEnvironmentVariableIsSet("YZX_WINDOW_SCREENSHOT"))
-        QVERIFY(w.grab().save(qEnvironmentVariable("YZX_WINDOW_SCREENSHOT")));
-    page->findChild<QAction *>("actionPause")->trigger();
-    QCOMPARE(model.state().display,application::DisplayState::Paused);
-    QCOMPARE(status->text(),QString::fromUtf8("已暂停"));
-    const auto paused=model.displayedResult();
-    QTest::qWait(250);
-    QCOMPARE(model.displayedResult().get(),paused.get());
-    page->findChild<QAction *>("actionStart")->trigger();
-    QCOMPARE(model.state().display,application::DisplayState::Running);
-    QTRY_VERIFY(model.displayedResult() && model.displayedResult()->sourceFrame->revision>
-                b->sourceFrame->revision);
-    replay->click();
-    QVERIFY(!model.state().yzxReplaying && !model.state().solving);
-    QVERIFY(!model.result());
-    QVERIFY(model.setReconstructionMethod(Calculation::ReconstructionMethod::ModelPreview));
-    QVERIFY(!model.originalModel());
-    QVERIFY(progress->text().isEmpty());
-    QVERIFY(!replay->isVisible());
+    auto &model = w.model();
+    auto *panel = w.panelWidget(ui::classic::PanelId::ReplayPanel);
+    QVERIFY(panel);
+    QVERIFY(!panel->findChild<QPushButton *>("pbtn_YzxReplay"));
+    auto *openBtn = panel->findChild<QPushButton *>("pbtn_ReplayOpen");
+    auto *closeBtn = panel->findChild<QPushButton *>("pbtn_ReplayClose");
+    auto *playBtn = panel->findChild<QPushButton *>("pbtn_ReplayPlayPause");
+    auto *stopBtn = panel->findChild<QPushButton *>("pbtn_ReplayStop");
+    auto *prevBtn = panel->findChild<QPushButton *>("pbtn_ReplayPrev");
+    auto *nextBtn = panel->findChild<QPushButton *>("pbtn_ReplayNext");
+    auto *slider = panel->findChild<QSlider *>("slider_ReplayProgress");
+    auto *status = panel->findChild<QLabel *>("label_ReplayStatus");
+    auto *frameLabel = panel->findChild<QLabel *>("label_ReplayFrame");
+    auto *saveDynamic = w.panelWidget(ui::classic::PanelId::Connection)
+                            ->findChild<QPushButton *>("pbtn_SaveDynamic");
+    auto *imuSave = w.findChild<QPushButton *>("pbtn_ImuSave");
+    QVERIFY(openBtn && closeBtn && playBtn && stopBtn && prevBtn && nextBtn && slider && status &&
+            frameLabel && saveDynamic && imuSave);
+
+    QVERIFY(model.setReconstructionMethod(Calculation::ReconstructionMethod::HyyIfe));
+    QString err;
+    QVERIFY2(model.loadReplay(csvPath, &err), qPrintable(err));
+    QCOMPARE(model.replay().meta().frameCount, qint64(6));
+    QTRY_COMPARE(slider->maximum(), 5);
+    QTRY_VERIFY(frameLabel->text().contains(QStringLiteral("1 / 6")));
+    QVERIFY(playBtn->isEnabled() && nextBtn->isEnabled() && !prevBtn->isEnabled());
+
+    // Step forward enters active (Paused) replay state and blocks recording.
+    nextBtn->click();
+    QTRY_VERIFY(model.state().replaying);
+    QTRY_COMPARE(model.replay().frameIndex(), qint64(1));
+    QVERIFY(prevBtn->isEnabled() && stopBtn->isEnabled());
+    QVERIFY(!saveDynamic->isEnabled());
+    QVERIFY(!imuSave->isEnabled());
+    QVERIFY(!model.setRecording(true, dir.filePath(QStringLiteral("blocked.csv")), &err));
+    QVERIFY(err.contains(QString::fromUtf8("回放期间禁止开启存储录制")));
+    QVERIFY(!model.setImuRecording(true, dir.filePath(QStringLiteral("blocked_imu.csv")), &err));
+    QVERIFY(err.contains(QString::fromUtf8("回放期间禁止开启存储录制")));
+
+    // Seek via slider.
+    slider->setValue(4);
+    QTRY_COMPARE(model.replay().frameIndex(), qint64(4));
+
+    // Play and stop releases recording lock.
+    playBtn->click();
+    QTRY_VERIFY(model.replay().isPlaying());
+    QCOMPARE(playBtn->text(), QString::fromUtf8("暂停"));
+    stopBtn->click();
+    QTRY_VERIFY(!model.state().replaying);
+    QTRY_VERIFY(saveDynamic->isEnabled());
+    QTRY_VERIFY(imuSave->isEnabled());
+
+    closeBtn->click();
+    QTRY_VERIFY(!model.replay().isLoaded());
+    QCOMPARE(status->text(), QString::fromUtf8("未加载"));
  }
  void switchReconstructionMethod() {
     using namespace fosd;

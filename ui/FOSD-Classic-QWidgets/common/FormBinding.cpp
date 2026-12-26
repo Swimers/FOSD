@@ -142,7 +142,8 @@ void FormBinding::applyFields(const QVariantMap &fields) {
         }
         const bool enabledProperty = it.key().endsWith(".enabled");
         const bool visibleProperty = it.key().endsWith(".visible");
-        const QString objectName = enabledProperty || visibleProperty
+        const bool maxProperty = it.key().endsWith(".maximum");
+        const QString objectName = enabledProperty || visibleProperty || maxProperty
                                        ? it.key().left(it.key().lastIndexOf('.'))
                                        : it.key();
         QObject *object = nullptr;
@@ -155,6 +156,11 @@ void FormBinding::applyFields(const QVariantMap &fields) {
             continue;
         if (enabledProperty || visibleProperty) {
             object->setProperty(enabledProperty ? "enabled" : "visible", it.value().toBool());
+            continue;
+        }
+        if (maxProperty) {
+            QSignalBlocker block(object);
+            object->setProperty("maximum", it.value().toInt());
             continue;
         }
         QSignalBlocker block(object);

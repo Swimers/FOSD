@@ -70,6 +70,7 @@ void CalculationWorker::setRunning(bool enabled) { m_running = enabled; m_seenFr
 
 quint64 CalculationWorker::selectReconstructionMethod(ReconstructionMethod method) {
     m_method = method;
+    m_methodCode.store(int(method), std::memory_order_relaxed);
     m_output->clear();
     m_seenFrame.reset();
     return ++m_configurationRevision;
@@ -115,6 +116,7 @@ void CalculationWorker::configure(const CalculationConfiguration &configuration)
     if (!config::ParameterStore().write(configuration, true, &persistError)) { reportError("configuration", persistError); return; }
     if (isImuMethod(m_method)) {
         m_method = ReconstructionMethod::HyyIfe;
+        m_methodCode.store(int(m_method), std::memory_order_relaxed);
         m_output->clear();
     }
     m_algorithm = std::move(algorithm);
@@ -242,6 +244,146 @@ void CalculationWorker::setExternalPoints(const core::PointMap &points) {
 }
 
 void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
+    processFrameInternal(snapshot, false);
+}
+
+void CalculationWorker::processReplayFrame(const core::FrameSnapshotPtr &snapshot) {
+    processFrameInternal(snapshot, true);
+}
+
+const IFrameIFE *CalculationWorker::resolveReplayAlgorithm(const QString &algorithmId,
+                                                           bool allowCreate) {
+    const QString targetId =
+        algorithmId.isEmpty() ? algorithmIdForMethod(m_method) : algorithmId;
+    if (targetId == QStringLiteral("YZX.Five.IFE"))
+        return m_yzx.get();
+    if (targetId == QStringLiteral("HYY.IFE")) {
+        if (m_algorithm)
+            return m_algorithm.get();
+        if (allowCreate && m_factory) {
+            if (m_replayAlgorithmCacheId != targetId || !m_replayAlgorithmCache) {
+                m_replayAlgorithmCache = m_factory();
+                m_replayAlgorithmCacheId = m_replayAlgorithmCache ? targetId : QString();
+            }
+            return m_replayAlgorithmCache.get();
+        }
+        return nullptr;
+    }
+    if (targetId == QStringLiteral("FBG.Wing3")) {
+        if (m_wing3Algorithm)
+            return m_wing3Algorithm.get();
+        if (allowCreate) {
+            if (m_replayAlgorithmCacheId != targetId || !m_replayAlgorithmCache) {
+                m_replayAlgorithmCache.reset(new Wing3FbgIFE);
+                m_replayAlgorithmCacheId = targetId;
+            }
+            return m_replayAlgorithmCache.get();
+        }
+        return nullptr;
+    }
+    if (targetId == QStringLiteral("IMU.BSpline")) {
+        if (m_imuDisplacementAlgorithm)
+            return m_imuDisplacementAlgorithm.get();
+        if (allowCreate) {
+            if (m_replayAlgorithmCacheId != targetId || !m_replayAlgorithmCache) {
+                m_replayAlgorithmCache.reset(new ImuBSplineIFE);
+                m_replayAlgorithmCacheId = targetId;
+            }
+            return m_replayAlgorithmCache.get();
+        }
+        return nullptr;
+    }
+    if (targetId == QStringLiteral("IMU.Lagrange1m") ||
+        targetId == QStringLiteral("IMU.Q81m")) {
+        if (m_imuMembraneAlgorithm && m_imuMembraneAlgorithm->IFEId() == targetId)
+            return m_imuMembraneAlgorithm.get();
+        if (allowCreate) {
+            if (m_replayAlgorithmCacheId != targetId || !m_replayAlgorithmCache) {
+                const auto type = targetId == QStringLiteral("IMU.Q81m")
+                                      ? ImuMembraneIFE::SurfaceType::Q8
+                                      : ImuMembraneIFE::SurfaceType::Lagrange;
+                m_replayAlgorithmCache.reset(new ImuMembraneIFE(type));
+                m_replayAlgorithmCacheId = targetId;
+            }
+            return m_replayAlgorithmCache.get();
+        }
+        return nullptr;
+    }
+    return nullptr;
+}
+
+void CalculationWorker::processReplayStrain(const core::FrameSnapshotPtr &sourceFrame,
+                                            const QVector<double> &strain) {
+    if (m_stopping || m_method == ReconstructionMethod::ModelPreview)
+        return;
+    const quint64 revision = sourceFrame ? sourceFrame->revision : 0;
+    if (!isFbgMethod(m_method)) {
+        reportError(QStringLiteral("replay"),
+                    QStringLiteral("Strain replay requires an FBG reconstruction method"),
+                    revision);
+        return;
+    }
+    const IFrameIFE *activeAlgorithm =
+        resolveReplayAlgorithm(algorithmIdForMethod(m_method), true);
+    if (!activeAlgorithm) {
+        reportError(QStringLiteral("replay"),
+                    QStringLiteral("No active FBG algorithm available for strain replay"),
+                    revision);
+        return;
+    }
+    m_seenFrame = sourceFrame;
+    Strain eps(strain.cbegin(), strain.cend());
+    const auto dofs = activeAlgorithm->calculateDofs(eps);
+    if (dofs.empty()) {
+        reportError(QStringLiteral("replay"),
+                    QStringLiteral("Strain replay failed for %1").arg(activeAlgorithm->IFEId()),
+                    revision);
+        return;
+    }
+    core::CalibratedData data;
+    data.sourceFrame = sourceFrame;
+    data.configurationRevision = m_configurationRevision;
+    data.selectedStrains = strain;
+    emit calibratedReady(std::make_shared<const core::CalibratedData>(std::move(data)));
+    if (m_model)
+        publishResult(sourceFrame, *activeAlgorithm, dofs, eps, true);
+}
+
+void CalculationWorker::processReplayDofs(const core::FrameSnapshotPtr &sourceFrame,
+                                          const QString &algorithmId,
+                                          const QVector<double> &dofs) {
+    if (m_stopping || m_method == ReconstructionMethod::ModelPreview)
+        return;
+    const quint64 revision = sourceFrame ? sourceFrame->revision : 0;
+    const QString activeId = algorithmIdForMethod(m_method);
+    const QString resolvedId = algorithmId.isEmpty() ? activeId : algorithmId;
+    if (!algorithmId.isEmpty() && !activeId.isEmpty() && algorithmId != activeId) {
+        reportError(QStringLiteral("replay"),
+                    QStringLiteral("Recorded algorithm '%1' does not match active method '%2'")
+                        .arg(algorithmId, activeId),
+                    revision);
+        return;
+    }
+    if (!m_model)
+        return;
+    m_seenFrame = sourceFrame;
+    if (resolvedId == QStringLiteral("IMU.BSpline.Surface")) {
+        publishSurfaceHeights(sourceFrame, dofs, true);
+        return;
+    }
+    const IFrameIFE *activeAlgorithm = resolveReplayAlgorithm(resolvedId, true);
+    if (!activeAlgorithm) {
+        reportError(QStringLiteral("replay"),
+                    QStringLiteral("No interpolation algorithm available for '%1'").arg(resolvedId),
+                    revision);
+        return;
+    }
+    NodeDofs vec(dofs.cbegin(), dofs.cend());
+    publishResult(sourceFrame, *activeAlgorithm, vec, {}, true);
+}
+
+void CalculationWorker::processFrameInternal(const core::FrameSnapshotPtr &snapshot,
+                                             bool isReplay) {
     if (m_stopping || m_method == ReconstructionMethod::ModelPreview)
         return;
     const quint64 revision = snapshot ? snapshot->revision : 0;
@@ -253,7 +395,8 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         const bool direct = m_method == ReconstructionMethod::ImuBSplineSurface;
         const bool membrane = isImuMembraneMethod(m_method);
         if (!direct && (membrane ? !m_imuMembraneAlgorithm : !m_imuDisplacementAlgorithm)) {
-            reportError(QStringLiteral("solve"), QStringLiteral("Set an IMU reference first"), revision);
+            if (!isReplay)
+                reportError(QStringLiteral("solve"), QStringLiteral("Set an IMU reference first"), revision);
             return;
         }
         m_seenFrame = snapshot;
@@ -267,7 +410,7 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         if (!m_model)
             return;
         if (direct) {
-            publishSurfaceResult(snapshot, *imu);
+            publishSurfaceResult(snapshot, *imu, isReplay);
             return;
         }
         if (membrane) {
@@ -277,7 +420,7 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
                             revision);
                 return;
             }
-            publishResult(snapshot, *m_imuMembraneAlgorithm, dofs);
+            publishResult(snapshot, *m_imuMembraneAlgorithm, dofs, {}, isReplay);
             return;
         }
         const auto dofs = m_imuDisplacementAlgorithm->calculateFrameDofs(*imu);
@@ -286,7 +429,7 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
                         revision);
             return;
         }
-        publishResult(snapshot, *m_imuDisplacementAlgorithm, dofs);
+        publishResult(snapshot, *m_imuDisplacementAlgorithm, dofs, {}, isReplay);
         return;
     }
     const IFrameIFE *activeAlgorithm = fbgAlgorithm();
@@ -330,8 +473,11 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         data.calibratedStrains.fill(std::numeric_limits<double>::quiet_NaN(), wavelength->records.size());
         for (int i = 0; i < data.sourceIndices.size(); ++i)
             data.calibratedStrains[data.sourceIndices[i]] = data.selectedStrains[i];
-        emit calibratedReady(std::make_shared<const core::CalibratedData>(std::move(data)));
-        if (m_model) publishResult(snapshot, *activeAlgorithm, dofs, eps);
+        const auto calPtr = std::make_shared<const core::CalibratedData>(std::move(data));
+        emit calibratedReady(calPtr);
+        if (!isReplay)
+            emit liveCalibratedReady(calPtr);
+        if (m_model) publishResult(snapshot, *activeAlgorithm, dofs, eps, isReplay);
         return;
     }
     Wavelength values;
@@ -364,7 +510,10 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
         const auto &indices = m_calibration->getCalibrationChannelData().channelIndices;
         hardware.sourceIndices = QVector<int>(indices.cbegin(), indices.cend());
     }
-    emit calibratedReady(std::make_shared<const core::CalibratedData>(std::move(hardware)));
+    const auto hwPtr = std::make_shared<const core::CalibratedData>(std::move(hardware));
+    emit calibratedReady(hwPtr);
+    if (!isReplay)
+        emit liveCalibratedReady(hwPtr);
 
     // Hardware calibration does not require an imported geometric model.
     if (!m_model)
@@ -377,12 +526,12 @@ void CalculationWorker::processFrame(const core::FrameSnapshotPtr &snapshot) {
                     revision);
         return;
     }
-    publishResult(snapshot, *activeAlgorithm, dofs, strains);
+    publishResult(snapshot, *activeAlgorithm, dofs, strains, isReplay);
 }
 
 void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
                                       const IFrameIFE &algorithm, const NodeDofs &dofs,
-                                      const Strain &strains) {  //计算发布位移数据
+                                      const Strain &strains, bool isReplay) {  //计算发布位移数据
     core::CalculationResult result;
     result.sourceFrame = snapshot;
     result.algorithmId = algorithm.IFEId();
@@ -438,31 +587,49 @@ void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
     // Publish only after every point succeeded. Never deform the previous result.
     const auto published = m_output->publish(std::move(result));
     emit resultReady(published);
+    if (!isReplay)
+        emit liveResultReady(published);
 }
 
 void CalculationWorker::publishSurfaceResult(const core::FrameSnapshotPtr &snapshot,
-                                             const core::ImuFrame &frame) {
+                                             const core::ImuFrame &frame, bool isReplay) {
     ImuBSplineSurface::ControlHeights heights;
     if (!ImuBSplineSurface::fit(frame, heights, m_imuMountingOrder)) {
         reportError(QStringLiteral("solve"), QStringLiteral("Could not solve the IMU surface"),
                     snapshot->revision);
         return;
     }
+    QVector<double> nodeDofs(int(heights.size()));
+    std::copy(heights.begin(), heights.end(), nodeDofs.begin());
+    publishSurfaceHeights(snapshot, nodeDofs, isReplay);
+}
+
+void CalculationWorker::publishSurfaceHeights(const core::FrameSnapshotPtr &snapshot,
+                                              const QVector<double> &heightsVec, bool isReplay) {
+    ImuBSplineSurface::ControlHeights heights;
+    if (size_t(heightsVec.size()) != heights.size()) {
+        reportError(QStringLiteral("replay"),
+                    QStringLiteral("Expected %1 surface control heights, got %2")
+                        .arg(int(heights.size()))
+                        .arg(heightsVec.size()),
+                    snapshot ? snapshot->revision : 0);
+        return;
+    }
+    std::copy(heightsVec.cbegin(), heightsVec.cend(), heights.begin());
     core::CalculationResult result;
     result.sourceFrame = snapshot;
     result.algorithmId = QStringLiteral("IMU.BSpline.Surface");
     result.modelRevision = m_modelRevision;
     result.configurationRevision = m_configurationRevision;
     result.geometrySource = core::GeometrySource::SurfacePositions;
-    result.nodeDofs.resize(int(heights.size()));
-    std::copy(heights.begin(), heights.end(), result.nodeDofs.begin());
+    result.nodeDofs = heightsVec;
     for (auto point = m_model->constBegin(); point != m_model->constEnd(); ++point) {
         const auto &xyz = point.value();
         const double z = ImuBSplineSurface::heightMm(xyz[0], xyz[1], heights);
         if (!std::isfinite(z)) {
             reportError(QStringLiteral("interpolation"),
                         QStringLiteral("Invalid surface height at point %1").arg(point.key()),
-                        snapshot->revision);
+                        snapshot ? snapshot->revision : 0);
             return;
         }
         result.deformedModel.insert(point.key(), {xyz[0], xyz[1], z});
@@ -474,7 +641,10 @@ void CalculationWorker::publishSurfaceResult(const core::FrameSnapshotPtr &snaps
         if (std::isfinite(z))
             result.externalDeformedModel.insert(point.key(), {xyz[0], xyz[1], z});
     }
-    emit resultReady(m_output->publish(std::move(result)));
+    const auto published = m_output->publish(std::move(result));
+    emit resultReady(published);
+    if (!isReplay)
+        emit liveResultReady(published);
 }
 
 void CalculationWorker::reportError(const QString &operation, const QString &message,
@@ -528,6 +698,12 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
             &detail::CalculationWorker::setExternalPoints, Qt::QueuedConnection);
     connect(this, &CalculationControl::requestFrame, m_worker,
             &detail::CalculationWorker::processFrame, Qt::QueuedConnection);
+    connect(this, &CalculationControl::requestReplayFrame, m_worker,
+            &detail::CalculationWorker::processReplayFrame, Qt::QueuedConnection);
+    connect(this, &CalculationControl::requestReplayStrain, m_worker,
+            &detail::CalculationWorker::processReplayStrain, Qt::QueuedConnection);
+    connect(this, &CalculationControl::requestReplayDofs, m_worker,
+            &detail::CalculationWorker::processReplayDofs, Qt::QueuedConnection);
 
     connect(m_worker, &detail::CalculationWorker::resultReady, this,
             &CalculationControl::resultReady);
@@ -535,10 +711,11 @@ CalculationControl::CalculationControl(core::FrameRepositoryPtr input, QObject *
             &CalculationControl::calibratedReady);
 
     // Both receivers live on this same thread; no UI-thread relay or extra queue.
-    connect(m_worker, &detail::CalculationWorker::calibratedReady,
+    // Replay frames emit only resultReady/calibratedReady, never live*Ready.
+    connect(m_worker, &detail::CalculationWorker::liveCalibratedReady,
             m_interrogatorStorage->m_worker.data(),
             &storage::detail::InterrogatorStorageWorker::writeCalibratedData, Qt::DirectConnection);
-    connect(m_worker, &detail::CalculationWorker::resultReady,
+    connect(m_worker, &detail::CalculationWorker::liveResultReady,
             m_interrogatorStorage->m_worker.data(),
             &storage::detail::InterrogatorStorageWorker::writeResult, Qt::DirectConnection);
 
@@ -624,6 +801,25 @@ void CalculationControl::submitFrame(const core::FrameSnapshotPtr &snapshot) {
     else
         m_interrogatorStorage->writeWavelengthFrame(snapshot);
     emit requestFrame(snapshot);
+}
+
+void CalculationControl::submitReplayFrame(const core::FrameSnapshotPtr &snapshot) {
+    emit requestReplayFrame(snapshot);
+}
+
+void CalculationControl::submitReplayStrain(const core::FrameSnapshotPtr &sourceFrame,
+                                            const QVector<double> &strain) {
+    emit requestReplayStrain(sourceFrame, strain);
+}
+
+void CalculationControl::submitReplayDofs(const core::FrameSnapshotPtr &sourceFrame,
+                                          const QString &algorithmId,
+                                          const QVector<double> &dofs) {
+    emit requestReplayDofs(sourceFrame, algorithmId, dofs);
+}
+
+QString CalculationControl::activeAlgorithmId() const {
+    return algorithmIdForMethod(ReconstructionMethod(m_worker->methodCode()));
 }
 } // namespace Calculation
 } // namespace fosd

@@ -1,6 +1,7 @@
 #pragma once
 #include "protocol/ProtocolControl.h"
 #include "calculation/CalculationControl.h"
+#include "replay/ReplayControl.h"
 #include "visualization/VisualizationControl.h"
 #include "config/ParameterStore.h"
 #include <QDateTime>
@@ -39,8 +40,9 @@ struct DisplayedPointImportResult {
 struct WorkbenchState {
     bool hasModel = false, solving = false, configurationPending = false, modelPending = false;
     bool fbgConfigured = false, imuConnected = false, imuFrameAvailable = false, imuReferenceReady = false;
-    bool imuModelSupported = false, yzxReplaying = false;
+    bool imuModelSupported = false, replaying = false;
     bool yzxProfileLoaded = false, yzxHasFileReference = false;
+    replay::ReplayStatus replay;
     Calculation::ReconstructionMethod reconstructionMethod = Calculation::ReconstructionMethod::ModelPreview;
     protocol::WavelengthSource wavelengthSource = protocol::WavelengthSource::Network;
     DisplayState display = DisplayState::Stopped;
@@ -92,8 +94,19 @@ class WorkbenchModel final : public QObject {
     protocol::WavelengthSource wavelengthSource() const {
         return m_protocol->wavelengthSource();
     }
-    int yzxReplayFrameCount() const { return m_yzxTimer.isActive() ? m_yzxFrames.size() : 0; }
-    bool toggleYzxReplay(QString *message);
+    replay::ReplayControl &replay() { return *m_replay; }
+    const replay::ReplayControl &replay() const { return *m_replay; }
+    bool loadReplay(const QString &path, QString *error = nullptr);
+    void unloadReplay();
+    bool playReplay(QString *error = nullptr);
+    void pauseReplay();
+    bool toggleReplayPlayPause(QString *error = nullptr);
+    void stopReplay();
+    bool stepReplay(qint64 deltaFrames, QString *error = nullptr);
+    bool seekReplayFrame(qint64 index, QString *error = nullptr);
+    void setReplayMode(replay::ReplayMode mode);
+    void setReplaySpeed(double speed);
+    void setReplayLoop(bool loop);
     bool captureImuReference(QString *error = nullptr);
     bool canStartDisplay() const;
     bool setDisplayState(DisplayState state, QString *error = nullptr);
@@ -228,6 +241,7 @@ class WorkbenchModel final : public QObject {
     void frameReceived(const fosd::core::FrameSnapshotPtr &);
     void imuFrameReceived(const fosd::core::FrameSnapshotPtr &);
     void imuMarkerSampleReceived(const fosd::core::ImuQuaternionSample &sample);
+    void replayImuSample(const fosd::core::ImuQuaternionSample &sample);
     void imuTransportState(fosd::communication::ConnectionState);
     void hardwareReady(const fosd::core::CalibratedDataPtr &);
     void resultReady(const fosd::core::CalculationResultPtr &);
@@ -257,6 +271,7 @@ class WorkbenchModel final : public QObject {
     bool syncModelForMethod(Calculation::ReconstructionMethod method);
     std::unique_ptr<protocol::ProtocolControl> m_protocol;
     std::unique_ptr<Calculation::CalculationControl> m_calculation;
+    std::unique_ptr<replay::ReplayControl> m_replay;
     std::unique_ptr<visualization::VisualizationControl> m_visualization;
     Calculation::CalculationConfiguration m_configuration, m_pendingConfiguration;
     core::FrameSnapshotPtr m_frame;
@@ -264,14 +279,8 @@ class WorkbenchModel final : public QObject {
     core::PointMap m_syncedExternalPoints;
     QHash<quint8, visualization::KeyPointOrientation> m_imuMarkerOrientations;
     void loadYzxProfile();
-    void stopYzxReplay();
-    void nextYzxFrame();
-    QTimer m_yzxTimer;
-    QVector<Calculation::Strain> m_yzxFrames;
     std::shared_ptr<const Calculation::YzxFiveIFE> m_yzx;
     Calculation::Strain m_yzxZero, m_yzxFileZero;
-    quint64 m_yzxIndex = 0;
-    bool m_yzxBusy = false;
     QTimer m_imuMarkerTimer;
     core::CalibratedDataPtr m_hardware;
     core::CalculationResultPtr m_result;

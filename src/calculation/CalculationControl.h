@@ -11,6 +11,7 @@
 #include "storage/ImuStorageControl.h"
 #include <QObject>
 #include <QThread>
+#include <atomic>
 #include <functional>
 
 namespace fosd {
@@ -67,6 +68,20 @@ inline ImuMountingScheme imuSchemeForMethod(ReconstructionMethod method) {
                                        : ImuMountingScheme::BSpline800x400;
 }
 
+inline QString algorithmIdForMethod(ReconstructionMethod method) {
+    switch (method) {
+    case ReconstructionMethod::HyyIfe: return QStringLiteral("HYY.IFE");
+    case ReconstructionMethod::Wing3FbgIfe: return QStringLiteral("FBG.Wing3");
+    case ReconstructionMethod::YzxFiveIfe: return QStringLiteral("YZX.Five.IFE");
+    case ReconstructionMethod::ImuBSpline: return QStringLiteral("IMU.BSpline");
+    case ReconstructionMethod::ImuBSplineSurface: return QStringLiteral("IMU.BSpline.Surface");
+    case ReconstructionMethod::ImuLagrange1m: return QStringLiteral("IMU.Lagrange1m");
+    case ReconstructionMethod::ImuQ81m: return QStringLiteral("IMU.Q81m");
+    case ReconstructionMethod::ModelPreview: return QString();
+    }
+    return QString();
+}
+
 namespace detail {
 class CalculationWorker final : public QObject {
     Q_OBJECT
@@ -75,6 +90,7 @@ public:
                       std::shared_ptr<core::CalculationRepository> output, IFEFactory factory,
                       core::FrameRepositoryPtr imuInput);
     quint64 selectReconstructionMethod(ReconstructionMethod method);
+    int methodCode() const { return m_methodCode.load(std::memory_order_relaxed); }
     quint64 setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm, const Strain &reference);
 public slots:
     void initialize();
@@ -87,11 +103,18 @@ public slots:
     void clearModel();
     void setExternalPoints(const fosd::core::PointMap &points);
     void processFrame(const fosd::core::FrameSnapshotPtr &snapshot);
+    void processReplayFrame(const fosd::core::FrameSnapshotPtr &snapshot);
+    void processReplayStrain(const fosd::core::FrameSnapshotPtr &sourceFrame,
+                             const QVector<double> &strain);
+    void processReplayDofs(const fosd::core::FrameSnapshotPtr &sourceFrame,
+                           const QString &algorithmId, const QVector<double> &dofs);
 private slots:
     void pollLatest();
 signals:
     void calibratedReady(const fosd::core::CalibratedDataPtr &data);
     void resultReady(const fosd::core::CalculationResultPtr &result);
+    void liveCalibratedReady(const fosd::core::CalibratedDataPtr &data);
+    void liveResultReady(const fosd::core::CalculationResultPtr &result);
     void errorOccurred(const fosd::Calculation::CalculationError &error);
     void modelAccepted(quint64 revision);
     void configurationAccepted(quint64 revision);
@@ -99,9 +122,14 @@ signals:
     void imuMountingOrderAccepted(quint64 revision, bool changed);
 
 private:
+    void processFrameInternal(const core::FrameSnapshotPtr &snapshot, bool isReplay);
     void publishResult(const core::FrameSnapshotPtr &snapshot, const IFrameIFE &algorithm,
-                       const NodeDofs &dofs, const Strain &strains = {});
-    void publishSurfaceResult(const core::FrameSnapshotPtr &snapshot, const core::ImuFrame &frame);
+                       const NodeDofs &dofs, const Strain &strains = {}, bool isReplay = false);
+    void publishSurfaceResult(const core::FrameSnapshotPtr &snapshot, const core::ImuFrame &frame,
+                              bool isReplay = false);
+    void publishSurfaceHeights(const core::FrameSnapshotPtr &snapshot,
+                               const QVector<double> &heights, bool isReplay);
+    const IFrameIFE *resolveReplayAlgorithm(const QString &algorithmId, bool allowCreate);
     void reportError(const QString &operation, const QString &message, quint64 revision = 0);
     core::FrameRepositoryPtr m_input;
     core::FrameRepositoryPtr m_imuInput;
@@ -114,7 +142,10 @@ private:
     Strain m_yzxReference;
     std::unique_ptr<ImuBSplineIFE> m_imuDisplacementAlgorithm;
     std::unique_ptr<ImuMembraneIFE> m_imuMembraneAlgorithm;
+    std::unique_ptr<IFrameIFE> m_replayAlgorithmCache;
+    QString m_replayAlgorithmCacheId;
     ImuMountingOrder m_imuMountingOrder;
+    std::atomic<int> m_methodCode{int(ReconstructionMethod::HyyIfe)};
     ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;
     StrainCalibration *m_calibration = nullptr;
     core::ModelDataPtr m_model;
@@ -159,6 +190,13 @@ public:
     // Replay/manual input when constructed without a repository. Complete,
     // immutable snapshots only; do not combine replay with automatic polling.
     void submitFrame(const core::FrameSnapshotPtr &snapshot);
+    // Isolated replay injection hooks: bypass live storage writers.
+    void submitReplayFrame(const core::FrameSnapshotPtr &snapshot);
+    void submitReplayStrain(const core::FrameSnapshotPtr &sourceFrame,
+                            const QVector<double> &strain);
+    void submitReplayDofs(const core::FrameSnapshotPtr &sourceFrame, const QString &algorithmId,
+                          const QVector<double> &dofs);
+    QString activeAlgorithmId() const;
     core::CalculationRepositoryPtr dataModel() const {
         return m_output;
     }
@@ -191,6 +229,11 @@ signals:
     void requestRunning(bool enabled);
     void runningChanged(bool enabled);
     void requestFrame(const fosd::core::FrameSnapshotPtr &snapshot);
+    void requestReplayFrame(const fosd::core::FrameSnapshotPtr &snapshot);
+    void requestReplayStrain(const fosd::core::FrameSnapshotPtr &sourceFrame,
+                             const QVector<double> &strain);
+    void requestReplayDofs(const fosd::core::FrameSnapshotPtr &sourceFrame,
+                           const QString &algorithmId, const QVector<double> &dofs);
 
 private:
     std::shared_ptr<core::CalculationRepository> m_output;

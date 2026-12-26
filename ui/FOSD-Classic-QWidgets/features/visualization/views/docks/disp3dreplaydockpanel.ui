@@ -4,44 +4,143 @@
   <widget class="QWidget" name="Disp3DReplayDockPanel">
     <layout class="QVBoxLayout" name="layout_Replay">
       <item>
-        <widget class="QLabel" name="label_ReplayHint">
-          <property name="text"><string>请选择“FBG · YZX 五梁 30 点 IFE”预设以回放实测数据。</string></property>
-          <property name="wordWrap"><bool>true</bool></property>
-        </widget>
-      </item>
-      <item>
-        <widget class="QGroupBox" name="group_YzxReplay">
-          <property name="title"><string>YZX 五梁 · 30 点 FBG</string></property>
-          <layout class="QVBoxLayout" name="layout_YzxReplay">
-            <property name="spacing"><number>10</number></property>
+        <widget class="QGroupBox" name="group_ReplayFile">
+          <property name="title"><string>回放数据源</string></property>
+          <layout class="QVBoxLayout" name="layout_ReplayFile">
+            <property name="spacing"><number>8</number></property>
             <item>
-              <widget class="QLabel" name="label_ReplaySource">
-                <property name="wordWrap"><bool>true</bool></property>
-              </widget>
-            </item>
-            <item>
-              <layout class="QHBoxLayout" name="layout_ReplayProgress">
-                <item><widget class="QLabel" name="label_ReplayStatus"/></item>
+              <layout class="QHBoxLayout" name="layout_ReplayFileButtons">
                 <item>
-                  <widget class="QLabel" name="label_ReplayFrame">
-                    <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                  <widget class="QPushButton" name="pbtn_ReplayOpen">
+                    <property name="text"><string>打开回放…</string></property>
+                    <property name="toolTip"><string>打开 fosd.interrogator.v2 或 fosd.imu.v2 格式的 .csv / .sqlite / .db 文件</string></property>
+                  </widget>
+                </item>
+                <item>
+                  <widget class="QPushButton" name="pbtn_ReplayClose">
+                    <property name="text"><string>关闭</string></property>
                   </widget>
                 </item>
               </layout>
             </item>
             <item>
-              <widget class="QPushButton" name="pbtn_YzxReplay">
-                <property name="text"><string>实测回放</string></property>
-                <property name="toolTip"><string>循环读取模型同目录的实测数据。回放期间关闭实时解算。</string></property>
+              <widget class="QLabel" name="label_ReplaySource">
+                <property name="text"><string>未加载回放文件</string></property>
+                <property name="wordWrap"><bool>true</bool></property>
               </widget>
             </item>
             <item>
-              <widget class="QLabel" name="label_ReplayHelp">
-                <property name="text"><string>循环播放，最高 10 帧/秒。&#10;工具栏可暂停或继续回放。</string></property>
+              <widget class="QLabel" name="label_ReplayMeta">
+                <property name="text"><string/></property>
                 <property name="wordWrap"><bool>true</bool></property>
               </widget>
             </item>
           </layout>
+        </widget>
+      </item>
+      <item>
+        <widget class="QGroupBox" name="group_ReplaySettings">
+          <property name="title"><string>回放配置</string></property>
+          <layout class="QFormLayout" name="layout_ReplaySettings">
+            <item row="0" column="0">
+              <widget class="QLabel" name="label_ReplayModeTitle">
+                <property name="text"><string>注入路径</string></property>
+              </widget>
+            </item>
+            <item row="0" column="1">
+              <widget class="QComboBox" name="cbox_ReplayMode">
+                <item><property name="text"><string>自动（优先节点自由度）</string></property></item>
+                <item><property name="text"><string>节点自由度（快速）</string></property></item>
+                <item><property name="text"><string>应变（跳过标定）</string></property></item>
+                <item><property name="text"><string>波长（完整链路）</string></property></item>
+              </widget>
+            </item>
+            <item row="1" column="0">
+              <widget class="QLabel" name="label_ReplaySpeedTitle">
+                <property name="text"><string>倍速</string></property>
+              </widget>
+            </item>
+            <item row="1" column="1">
+              <widget class="QComboBox" name="cbox_ReplaySpeed">
+                <item><property name="text"><string>0.25x</string></property></item>
+                <item><property name="text"><string>0.5x</string></property></item>
+                <item><property name="text"><string>1x</string></property></item>
+                <item><property name="text"><string>2x</string></property></item>
+                <item><property name="text"><string>4x</string></property></item>
+              </widget>
+            </item>
+            <item row="2" column="0" colspan="2">
+              <widget class="QCheckBox" name="ckbox_ReplayLoop">
+                <property name="text"><string>循环播放</string></property>
+              </widget>
+            </item>
+          </layout>
+        </widget>
+      </item>
+      <item>
+        <widget class="QGroupBox" name="group_ReplayTransport">
+          <property name="title"><string>播放控制</string></property>
+          <layout class="QVBoxLayout" name="layout_ReplayTransport">
+            <property name="spacing"><number>8</number></property>
+            <item>
+              <widget class="QSlider" name="slider_ReplayProgress">
+                <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                <property name="minimum"><number>0</number></property>
+                <property name="maximum"><number>0</number></property>
+              </widget>
+            </item>
+            <item>
+              <layout class="QHBoxLayout" name="layout_ReplayProgressInfo">
+                <item>
+                  <widget class="QLabel" name="label_ReplayTime">
+                    <property name="text"><string>00:00.0 / 00:00.0</string></property>
+                  </widget>
+                </item>
+                <item>
+                  <widget class="QLabel" name="label_ReplayFrame">
+                    <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+                    <property name="text"><string>0 / 0 帧</string></property>
+                  </widget>
+                </item>
+              </layout>
+            </item>
+            <item>
+              <layout class="QHBoxLayout" name="layout_ReplayButtons">
+                <item>
+                  <widget class="QPushButton" name="pbtn_ReplayPrev">
+                    <property name="text"><string>上一帧</string></property>
+                  </widget>
+                </item>
+                <item>
+                  <widget class="QPushButton" name="pbtn_ReplayPlayPause">
+                    <property name="text"><string>播放</string></property>
+                  </widget>
+                </item>
+                <item>
+                  <widget class="QPushButton" name="pbtn_ReplayStop">
+                    <property name="text"><string>停止</string></property>
+                  </widget>
+                </item>
+                <item>
+                  <widget class="QPushButton" name="pbtn_ReplayNext">
+                    <property name="text"><string>下一帧</string></property>
+                  </widget>
+                </item>
+              </layout>
+            </item>
+            <item>
+              <widget class="QLabel" name="label_ReplayStatus">
+                <property name="text"><string>未加载</string></property>
+                <property name="wordWrap"><bool>true</bool></property>
+              </widget>
+            </item>
+          </layout>
+        </widget>
+      </item>
+      <item>
+        <widget class="QLabel" name="label_ReplayHelp">
+          <property name="text"><string>支持 fosd.interrogator.v2 与 fosd.imu.v2 格式（.csv / .sqlite / .db）。IMU 异步流采用 ZOH（零阶保持）对齐。回放期间默认禁止开启存储录制。</string></property>
+          <property name="wordWrap"><bool>true</bool></property>
         </widget>
       </item>
       <item>

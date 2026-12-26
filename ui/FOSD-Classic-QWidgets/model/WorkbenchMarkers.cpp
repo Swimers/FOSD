@@ -706,6 +706,18 @@ void WorkbenchModel::imuMarkerSampleReceived(const core::ImuQuaternionSample &sa
         m_imuMarkerTimer.start();
 }
 
+void WorkbenchModel::replayImuSample(const core::ImuQuaternionSample &sample) {
+    if (sample.address < core::ImuFirstAddress || sample.address > core::ImuLastAddress)
+        return;
+    KeyPointOrientation orientation;
+    orientation.quaternionWxyz = sample.quaternionWxyz;
+    if (!orientation.isValid())
+        return;
+    m_imuMarkerOrientations.insert(sample.address, orientation);
+    if (!m_imuMarkerTimer.isActive() && !displayedPoints().isEmpty())
+        m_imuMarkerTimer.start();
+}
+
 void WorkbenchModel::refreshImuMarkerOrientations() {
     QHash<vtkIdType, KeyPointOrientation> updates;
     for (const auto &point : displayedPoints()) {

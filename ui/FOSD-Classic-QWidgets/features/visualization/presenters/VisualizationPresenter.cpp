@@ -25,6 +25,59 @@ constexpr const char *MarkerAxisControls[] = {
     "ckbox_MarkerAxisX", "ckbox_MarkerAxisY", "ckbox_MarkerAxisZ"};
 constexpr const char *MarkerAngleControls[] = {
     "spin_MarkerRoll", "spin_MarkerPitch", "spin_MarkerYaw"};
+constexpr double ReplaySpeeds[] = {0.25, 0.5, 1.0, 2.0, 4.0};
+
+QString formatReplayTime(qint64 ms) {
+    const qint64 clamped = qMax<qint64>(0, ms);
+    const qint64 totalTenths = clamped / 100;
+    const qint64 tenths = totalTenths % 10;
+    const qint64 totalSeconds = totalTenths / 10;
+    const qint64 seconds = totalSeconds % 60;
+    const qint64 minutes = totalSeconds / 60;
+    return QStringLiteral("%1:%2.%3")
+        .arg(minutes, 2, 10, QLatin1Char('0'))
+        .arg(seconds, 2, 10, QLatin1Char('0'))
+        .arg(tenths);
+}
+
+int replaySpeedIndex(double speed) {
+    int best = 2;
+    double bestDiff = 1e9;
+    for (int i = 0; i < 5; ++i) {
+        const double d = std::abs(ReplaySpeeds[i] - speed);
+        if (d < bestDiff) {
+            bestDiff = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+QString replayMetaSummary(const replay::ReplayMeta &meta) {
+    if (meta.kind == replay::ReplaySourceKind::None)
+        return {};
+    if (meta.kind == replay::ReplaySourceKind::Imu) {
+        QStringList addrs;
+        for (quint8 addr : meta.imuAddresses)
+            addrs.append(QStringLiteral("0x%1").arg(addr, 2, 16, QLatin1Char('0')));
+        return QObject::tr("类型：IMU v2（ZOH 对齐）\n地址：%1\n帧数：%2  时长：%3")
+            .arg(addrs.isEmpty() ? QStringLiteral("--") : addrs.join(QStringLiteral(", ")))
+            .arg(meta.frameCount)
+            .arg(formatReplayTime(meta.durationMs));
+    }
+    QStringList fields;
+    if (meta.hasWavelength)
+        fields.append(QObject::tr("波长(%1)").arg(meta.wavelengthCount));
+    if (meta.hasStrain)
+        fields.append(QObject::tr("应变(%1)").arg(meta.strainCount));
+    if (meta.hasNodeDof)
+        fields.append(QObject::tr("自由度(%1)").arg(meta.dofCount));
+    return QObject::tr("类型：解调仪 v2  算法：%1\n字段：%2\n帧数：%3  时长：%4")
+        .arg(meta.algorithmId.isEmpty() ? QStringLiteral("--") : meta.algorithmId)
+        .arg(fields.isEmpty() ? QStringLiteral("--") : fields.join(QStringLiteral(" / ")))
+        .arg(meta.frameCount)
+        .arg(formatReplayTime(meta.durationMs));
+}
 } // namespace
 
 VisualizationPresenter::VisualizationPresenter(PanelId panel, IView *view, IWorkbenchView *host,
@@ -44,6 +97,19 @@ bool VisualizationPresenter::localAction(const QString &action, const QVariantMa
 }
 
 bool VisualizationPresenter::prepareAction(const QString &action, QVariantMap &fields) {
+    if (m_panel == PanelId::ReplayPanel && action == "pbtn_ReplayOpen") {
+        if (!text(fields, "filePath").isEmpty())
+            return true;
+        if (!m_host)
+            return true;
+        const QString path = m_host->chooseFile(
+            false, tr("打开回放文件"),
+            tr("回放数据 (*.csv *.sqlite *.db);;CSV 文件 (*.csv);;SQLite 数据库 (*.sqlite *.db);;所有文件 (*)"));
+        if (path.isEmpty())
+            return false;
+        fields["filePath"] = path;
+        return true;
+    }
     if (m_panel == PanelId::ScenePanel &&
         (action == "pbtn_ModelColor" || action == "pbtn_BackgroundBottomColor" ||
          action == "pbtn_BackgroundTopColor")) {
@@ -63,8 +129,79 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
     const auto &a = action;
     const auto &f = fields;
     auto &view = *m_model;
-    if (m_panel == PanelId::ReplayPanel)
-        return a == "pbtn_YzxReplay" && view.toggleYzxReplay(&message);
+    if (m_panel == PanelId::ReplayPanel) {
+        if (a == "pbtn_ReplayOpen") {
+            const QString path = text(f, "filePath");
+            if (path.isEmpty()) {
+                message = tr("请选择回放文件");
+                return false;
+            }
+            const bool ok = view.loadReplay(path, &message);
+            if (ok)
+                message = tr("已加载回放：%1").arg(QFileInfo(path).fileName());
+            refresh();
+            return ok;
+        }
+        if (a == "pbtn_ReplayClose") {
+            view.unloadReplay();
+            message = tr("已关闭回放文件");
+            refresh();
+            return true;
+        }
+        if (a == "pbtn_ReplayPlayPause") {
+            const bool ok = view.toggleReplayPlayPause(&message);
+            if (ok)
+                message = view.replay().isPlaying() ? tr("正在回放") : tr("已暂停回放");
+            refresh();
+            return ok;
+        }
+        if (a == "pbtn_ReplayStop") {
+            view.stopReplay();
+            message = tr("已停止回放");
+            refresh();
+            return true;
+        }
+        if (a == "pbtn_ReplayPrev") {
+            const bool ok = view.stepReplay(-1, &message);
+            refresh();
+            return ok;
+        }
+        if (a == "pbtn_ReplayNext") {
+            const bool ok = view.stepReplay(1, &message);
+            refresh();
+            return ok;
+        }
+        if (a == "slider_ReplayProgress") {
+            bool ok = false;
+            const int target = f.value(a).toInt(&ok);
+            if (!ok)
+                return false;
+            const bool seeked = view.seekReplayFrame(target, &message);
+            refresh();
+            return seeked;
+        }
+        if (a == "cbox_ReplayMode") {
+            const int idx = index(f, a);
+            if (idx < 0 || idx > 3)
+                return false;
+            view.setReplayMode(replay::ReplayMode(idx));
+            refresh();
+            return true;
+        }
+        if (a == "cbox_ReplaySpeed") {
+            const int idx = index(f, a);
+            if (idx < 0 || idx >= 5)
+                return false;
+            view.setReplaySpeed(ReplaySpeeds[idx]);
+            refresh();
+            return true;
+        }
+        if (a == "ckbox_ReplayLoop") {
+            view.setReplayLoop(f.value(a).toBool());
+            return true;
+        }
+        return false;
+    }
     if (m_panel == PanelId::Visualization) {
         if (a == "cbox_ReconstructionMethod") {
             const int selected = index(f, a);
@@ -98,8 +235,10 @@ bool VisualizationPresenter::handleAction(const QString &action, const QVariantM
                                                 : application::DisplayState::Stopped;
         success = view.setDisplayState(state, &message);
         if (success) {
-            if (view.state().yzxReplaying) {
-                message = a == "actionStart" ? tr("已继续五梁回放") : tr("已暂停五梁回放");
+            if (view.state().replaying) {
+                message = a == "actionStart" ? tr("已继续回放")
+                          : a == "actionPause" ? tr("已暂停回放")
+                                               : tr("已停止回放");
                 return true;
             }
             message = a == "actionStart" ? tr("已开始实时重构显示")
@@ -242,9 +381,9 @@ void VisualizationPresenter::refresh() {
         QString status;
         if (yzx)
             status = !s.yzxProfileLoaded ? tr("请载入 YZX5.stl 和同名 JSON")
+                     : s.replaying && !running ? tr("实测回放已暂停")
+                     : s.replaying ? tr("实测回放中 · 覆膜插值")
                      : !s.fbgConfigured ? tr("请在无载状态下采集波长并置零")
-                     : s.yzxReplaying && !running ? tr("实测回放已暂停")
-                     : s.yzxReplaying ? tr("实测回放中 · 覆膜插值")
                      : !s.solving ? tr("请在解调仪采集页开始解算")
                      : tr("CH0/2/4/6/8 各 6 点 · 覆膜插值");
         else if (preview)
@@ -286,23 +425,60 @@ void VisualizationPresenter::refresh() {
              {"actionReset.enabled", !preview && s.hasModel}});
         selectionChanged(m_model->selectedPoint());
     } else if (m_panel == PanelId::ReplayPanel) {
-        const bool yzx = s.reconstructionMethod == ReconstructionMethod::YzxFiveIfe;
-        const bool ready = yzx && s.yzxProfileLoaded && s.hasModel && !s.modelPending;
-        const bool recording = s.recording != application::RecordingState::Stopped;
-        const QString source = ready ? QFileInfo(m_model->loadedModelPath()).completeBaseName() +
-                                           QStringLiteral(".replay.json")
-                                     : tr("请载入五梁 STL 和同名 JSON");
-        const QString status = s.yzxReplaying
-            ? (s.display == application::DisplayState::Paused ? tr("已暂停") : tr("回放中"))
-            : s.modelPending ? tr("载入中") : !ready ? tr("等待模型")
-            : !s.yzxHasFileReference ? tr("回放需要含参考波长的 JSON")
-            : recording ? tr("请先停止录制") : tr("待回放");
-        present(m_panel, {{"label_ReplayHint.visible", !yzx},
-                          {"group_YzxReplay.visible", yzx},
-                          {"label_ReplaySource", source},
-                          {"label_ReplayStatus", status},
-                          {"pbtn_YzxReplay.enabled", s.yzxReplaying || (ready && s.yzxHasFileReference && !recording)},
-                          {"pbtn_YzxReplay", s.yzxReplaying ? tr("停止回放") : tr("实测回放")}});
+        const auto &rs = s.replay;
+        const bool loaded = rs.state != replay::PlaybackState::Unloaded;
+        const bool playing = rs.state == replay::PlaybackState::Playing;
+        const bool paused = rs.state == replay::PlaybackState::Paused;
+        const bool recording = s.recording != application::RecordingState::Stopped ||
+                               s.imuRecording != application::RecordingState::Stopped;
+        const bool isImu = rs.meta.kind == replay::ReplaySourceKind::Imu;
+        const QString source = loaded ? QFileInfo(rs.meta.path).fileName() : tr("未加载回放文件");
+        QString statusText;
+        if (!loaded)
+            statusText = recording ? tr("录制中，禁止启动回放") : tr("未加载");
+        else if (!rs.error.isEmpty())
+            statusText = tr("回放错误：%1").arg(rs.error);
+        else if (playing)
+            statusText = tr("回放中（回放期间禁止录制）");
+        else if (paused)
+            statusText = tr("已暂停（回放期间禁止录制）");
+        else if (recording)
+            statusText = tr("录制中，停止录制后方可回放");
+        else
+            statusText = tr("已就绪");
+
+        QStringList modeItems{tr("自动（优先节点自由度）"), tr("节点自由度（快速）"),
+                              tr("应变（跳过标定）"), tr("波长（完整链路）")};
+        const int maxFrame = loaded ? int(qMax<qint64>(0, rs.meta.frameCount - 1)) : 0;
+        const int curFrame =
+            loaded ? int(qBound<qint64>(0, rs.frameIndex, qint64(maxFrame))) : 0;
+        present(m_panel,
+                {{"pbtn_ReplayOpen.enabled", !recording},
+                 {"pbtn_ReplayClose.enabled", loaded},
+                 {"label_ReplaySource", source},
+                 {"label_ReplayMeta", replayMetaSummary(rs.meta)},
+                 {"cbox_ReplayMode", QVariantMap{{"items", modeItems}, {"index", int(rs.mode)}}},
+                 {"cbox_ReplayMode.enabled", loaded && !isImu},
+                 {"cbox_ReplaySpeed", QVariantMap{{"index", replaySpeedIndex(rs.speed)}}},
+                 {"cbox_ReplaySpeed.enabled", loaded},
+                 {"ckbox_ReplayLoop", rs.loop},
+                 {"ckbox_ReplayLoop.enabled", loaded},
+                 {"slider_ReplayProgress.maximum", maxFrame},
+                 {"slider_ReplayProgress", curFrame},
+                 {"slider_ReplayProgress.enabled", loaded && !recording && maxFrame > 0},
+                 {"pbtn_ReplayPrev.enabled", loaded && !recording && rs.frameIndex > 0},
+                 {"pbtn_ReplayNext.enabled",
+                  loaded && !recording && rs.frameIndex < rs.meta.frameCount - 1},
+                 {"pbtn_ReplayPlayPause", playing ? tr("暂停") : tr("播放")},
+                 {"pbtn_ReplayPlayPause.enabled", loaded && !recording},
+                 {"pbtn_ReplayStop.enabled", playing || paused},
+                 {"label_ReplayTime",
+                  QStringLiteral("%1 / %2").arg(formatReplayTime(rs.positionMs),
+                                                formatReplayTime(rs.meta.durationMs))},
+                 {"label_ReplayFrame",
+                  loaded ? tr("%1 / %2 帧").arg(rs.frameIndex + 1).arg(rs.meta.frameCount)
+                         : tr("0 / 0 帧")},
+                 {"label_ReplayStatus", statusText}});
         poll();
     } else if (m_panel == PanelId::InfoPanel) {
         const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
@@ -319,16 +495,23 @@ void VisualizationPresenter::poll() {
     if (!m_model)
         return;
     if (m_panel == PanelId::ReplayPanel) {
-        const int total = m_model->yzxReplayFrameCount();
-        const auto result = m_model->displayedResult();
-        const auto frame = result ? result->sourceFrame : nullptr;
-        const quint64 revision = total && frame && frame->protocolId == QStringLiteral("YZX.Replay")
-                                     ? frame->revision : 0;
-        if (revision != m_presentedResult) {
-            m_presentedResult = revision;
-            const QString progress = revision ? tr("%1 / %2 帧").arg((revision - 1) % total + 1).arg(total)
-                                              : QString();
-            present(m_panel, {{"label_ReplayFrame", progress}});
+        const auto &rs = m_model->replay();
+        const bool loaded = rs.isLoaded();
+        const qint64 key = loaded ? (rs.frameIndex() * 1000000LL + rs.positionMs()) : -1;
+        if (key != qint64(m_presentedResult)) {
+            m_presentedResult = quint64(key);
+            const auto &meta = rs.meta();
+            const int maxFrame = loaded ? int(qMax<qint64>(0, meta.frameCount - 1)) : 0;
+            const int curFrame =
+                loaded ? int(qBound<qint64>(0, rs.frameIndex(), qint64(maxFrame))) : 0;
+            present(m_panel,
+                    {{"slider_ReplayProgress", curFrame},
+                     {"label_ReplayTime",
+                      QStringLiteral("%1 / %2").arg(formatReplayTime(rs.positionMs()),
+                                                    formatReplayTime(meta.durationMs))},
+                     {"label_ReplayFrame",
+                      loaded ? tr("%1 / %2 帧").arg(rs.frameIndex() + 1).arg(meta.frameCount)
+                             : tr("0 / 0 帧")}});
         }
         return;
     }

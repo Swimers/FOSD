@@ -8,7 +8,7 @@ target_link_libraries(fosd_classic_contracts PUBLIC Qt6::Core)
 
 add_library(fosd_classic_model STATIC model/WorkbenchModel.h model/WorkbenchModel.cpp model/WorkbenchMarkers.cpp model/WorkbenchYzx.cpp)
 target_include_directories(fosd_classic_model PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_link_libraries(fosd_classic_model PUBLIC fosd_protocol fosd_calculation fosd_visualization)
+target_link_libraries(fosd_classic_model PUBLIC fosd_protocol fosd_calculation fosd_visualization fosd_replay)
 set_target_properties(fosd_classic_contracts PROPERTIES LINKER_LANGUAGE CXX)
 
 add_library(fosd_classic_presenters STATIC

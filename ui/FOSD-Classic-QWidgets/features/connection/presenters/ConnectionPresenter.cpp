@@ -280,10 +280,10 @@ void ConnectionPresenter::refresh() {
                              ? tr("打开")
                              : tr("关闭")},
         {"pbtn_SaveDynamic", recording},
-        {"pbtn_SaveDynamic.enabled", !pending},
+        {"pbtn_SaveDynamic.enabled", !pending && (!s.replaying || recording)},
         {"pbtn_CalculationStart.enabled", fbg && !s.solving && s.fbgConfigured && !s.configurationPending},
         {"pbtn_CalculationStop.enabled", fbg && s.solving},
-        {"pbtn_WaveLengthReset.enabled", fbg && !s.yzxReplaying && !s.configurationPending},
+        {"pbtn_WaveLengthReset.enabled", fbg && !s.replaying && !s.configurationPending},
         {"pbtn_ConfigRead.enabled", fbg && !yzx && !s.configurationPending},
         {"pbtn_ParaSet.enabled", fbg && !yzx && !s.configurationPending},
         {"pbtn_ParaRest.enabled", fbg && !yzx && !s.configurationPending},
@@ -313,8 +313,8 @@ void ConnectionPresenter::publishRuntimeStatus(const application::WorkbenchState
         solveStatus = tr("未启动");
     else if (!state.hasModel || state.modelPending)
         solveStatus = tr("等待模型就绪");
-    else if (state.yzxReplaying)
-        solveStatus = state.display == application::DisplayState::Paused ? tr("回放暂停") : tr("正在回放");
+    else if (state.replaying)
+        solveStatus = state.replay.state == replay::PlaybackState::Paused ? tr("回放暂停") : tr("正在回放");
     else
         solveStatus = result ? tr("解算运行中") : tr("等待首个结果");
 

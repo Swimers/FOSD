@@ -173,7 +173,8 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
                                state.imuRecording == RecordingState::Stopping;
         const bool pending = state.imuRecording == RecordingState::Starting ||
                              state.imuRecording == RecordingState::Stopping;
-        imu->setRecordingState(recording, pending, state.imuRecordingPath, state.imuRecordingError);
+        imu->setRecordingState(recording, pending, state.imuRecordingPath, state.imuRecordingError,
+                               state.replaying);
     };
     connect(m_model.get(), &WorkbenchModel::stateChanged, imu, updateImuRecording);
     updateImuRecording();
