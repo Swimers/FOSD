@@ -41,3 +41,14 @@ lib/VTK/VTK-9.7.3-Qt6-Win-x64/bin/
 /[Bb][Uu][Ll][Ii][Dd]/
 /[Rr]elease/FOSD-*.[Zz][Ii][Pp]
 /[Rr]elease/FOSD-*.[Zz][Ii][Pp].sha256
+/[Rr]elease/FOSD-*.[Ee][Xx][Ee]
+/[Rr]elease/FOSD-*.[Ee][Xx][Ee].sha256
+
+# Installer staging artifacts and generated setup binaries.
+/[Ii]nstaller/packages/*/data/
+/[Ii]nstaller/staging/
+/[Ii]nstaller/output/
+/[Ii]nstaller/build/
+/[Ii]nstaller/*.[Ee][Xx][Ee]
+/[Ii]nstaller/*.[Ee][Xx][Ee].sha256
+/[Ii]nstaller/*.[7][Zz]

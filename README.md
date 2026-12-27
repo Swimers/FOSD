@@ -70,6 +70,7 @@ FOSD-ReArc/
 │   └── logging/                 # 预留日志模块
 ├── test/                        # 单元测试、集成测试与可视化测试
 ├── tools/                       # 模拟器、格式化与公开数据检查脚本
+├── Installer/                   # Windows 安装器脚本与打包工具（Inno Setup）
 ├── Updater/                     # Windows 更新客户端与发布脚本
 ├── Release/                     # 发行说明与打包说明
 ├── doc/                         # 架构文档、用户指南与参考资料
@@ -165,6 +166,7 @@ git ls-files data
 | [用户指南目录](doc/user-guides/README.md) | 操作流程与使用指南 |
 | [构建预设说明](doc/user-guides/build-presets.md) | 构建预设与调试说明 |
 | [模拟器工具](tools/mp-wavelength-simulator/README.md) | [MP](tools/mp-wavelength-simulator/README.md) · [串口](tools/serial-wavelength-simulator/README.md) · [Wing3](tools/wing3-fbg-simulator/README.md) · [YZX](tools/yzx/README.md) |
+| [Windows 安装器](Installer/README.md) | Inno Setup 6 离线安装包脚本与构建说明 |
 | [Windows 更新组件](Updater/README.md) | 更新客户端、打包与发布脚本 |
 | [发行说明](Release/README.md) | 发行包与打包流程 |
 | [私有数据边界](doc/architecture/private-data-boundary.md) | 公开源码与工程数据隔离说明 |
