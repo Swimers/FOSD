@@ -49,8 +49,18 @@ core::CompiledDeformationModelPtr compileWeights(
             return nullptr;
         table->contiguousPointIds &= it.key() == core::PointId(table->pointIds.size());
         table->pointIds.push_back(it.key());
-        table->spans.push_back({start, uint32_t(table->entries.size()) - start});
+        const uint32_t rowCount = uint32_t(table->entries.size()) - start;
+        table->spans.push_back({start, rowCount});
         table->constOffset.push_back(offset);
+        double rowL1 = 0.0;
+        for (uint32_t k = 0; k < rowCount; ++k) {
+            const auto &e = table->entries[size_t(start) + k];
+            rowL1 += std::max({std::abs(e.wx), std::abs(e.wy), std::abs(e.wz)});
+        }
+        table->maxRowWeightL1 = std::max(table->maxRowWeightL1, rowL1);
+        table->maxConstOffset = std::max(
+            table->maxConstOffset,
+            std::max({std::abs(offset[0]), std::abs(offset[1]), std::abs(offset[2])}));
     }
     return table;
 }

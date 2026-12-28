@@ -37,6 +37,10 @@ void DeformationRenderer::setOriginalMesh(const vtkPolyData *mesh) {
     m_mapper = vtkSmartPointer<DeformationPolyDataMapper>::New();
     m_mapper->SetInputData(m_displayMesh);
     m_mapper->ScalarVisibilityOff();
+    const bool active = m_gpuPreferred &&
+                        m_gpuCapabilities.tier != GpuAccelerationTier::CpuFallback &&
+                        !m_gpuCapabilities.isSoftwareRenderer;
+    m_mapper->SetGpuEnabled(active);
 
     m_actor = vtkSmartPointer<vtkActor>::New();
     m_actor->SetMapper(m_mapper);
@@ -65,10 +69,10 @@ void DeformationRenderer::applyResult(const core::CalculationResultPtr &input) {
         m_mapper->SetDofs(result->nodeDofs);
         m_mapper->SetDeformationScale(m_scale);
         m_mapper->SetGeometryMode(result->geometrySource);
-        double padding = 0.0;
-        for (double dof : result->nodeDofs)
-            if (std::isfinite(dof)) padding = std::max(padding, std::abs(dof));
-        m_mapper->SetBoundsPadding(padding * std::max(1.0, std::abs(m_scale)));
+        const std::vector<double> dofs(result->nodeDofs.cbegin(), result->nodeDofs.cend());
+        const double maxDispMm =
+            result->compiledModel->estimateMaxDisplacementBoundMm(dofs.data(), dofs.size());
+        m_mapper->SetBoundsPadding(maxDispMm * std::max(1.0, std::abs(m_scale)));
         return;
     }
 
@@ -125,8 +129,12 @@ void DeformationRenderer::applyResult(const core::CalculationResultPtr &input) {
 
 void DeformationRenderer::setDeformationScale(double scale) {
     m_scale = scale;
-    if (isGpuDeformationActive() && m_result && m_result->gpuDeferredPoints) {
+    if (isGpuDeformationActive() && m_result && m_result->gpuDeferredPoints && m_result->compiledModel) {
         m_mapper->SetDeformationScale(scale);
+        const std::vector<double> dofs(m_result->nodeDofs.cbegin(), m_result->nodeDofs.cend());
+        const double maxDispMm =
+            m_result->compiledModel->estimateMaxDisplacementBoundMm(dofs.data(), dofs.size());
+        m_mapper->SetBoundsPadding(maxDispMm * std::max(1.0, std::abs(m_scale)));
         return;
     }
     applyResult(m_result);

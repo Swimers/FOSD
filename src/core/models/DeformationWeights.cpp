@@ -112,4 +112,32 @@ std::vector<float> CompiledDeformationModel::packGpuConstOffsets() const {
     return packed;
 }
 
+double CompiledDeformationModel::estimateMaxDisplacementBoundMm(const double *dofs,
+                                                                size_t count) const {
+    if (!dofs || count == 0)
+        return 0.0;
+    double maxAbsDof = 0.0;
+    for (size_t i = 0; i < count; ++i) {
+        if (std::isfinite(dofs[i]))
+            maxAbsDof = std::max(maxAbsDof, std::abs(dofs[i]));
+    }
+    double l1 = maxRowWeightL1;
+    double cMax = maxConstOffset;
+    if (l1 == 0.0 && !entries.empty() && !spans.empty()) {
+        // Handle manually constructed models in tests that did not go through compileWeights().
+        for (const auto &s : spans) {
+            double rowL1 = 0.0;
+            for (size_t k = s.offset, end = std::min(entries.size(), size_t(s.offset) + s.count);
+                 k < end; ++k) {
+                const auto &e = entries[k];
+                rowL1 += std::max({std::abs(e.wx), std::abs(e.wy), std::abs(e.wz)});
+            }
+            l1 = std::max(l1, rowL1);
+        }
+        for (const auto &o : constOffset)
+            cMax = std::max(cMax, std::max({std::abs(o[0]), std::abs(o[1]), std::abs(o[2])}));
+    }
+    return cMax + l1 * maxAbsDof;
+}
+
 } // namespace fosd::core

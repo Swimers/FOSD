@@ -3,19 +3,21 @@
 #include <vtkOpenGLPolyDataMapper.h>
 #include <vtkSmartPointer.h>
 #include <QVector>
-#include <array>
 #include <algorithm>
+#include <array>
 class vtkRenderWindow;
 class vtkPolyData;
 class vtkOpenGLBufferObject;
 class vtkTextureObject;
 class vtkOpenGLRenderWindow;
 class vtkLookupTable;
+
 namespace fosd::visualization {
 class DeformationPolyDataMapper final : public vtkOpenGLPolyDataMapper {
 public:
     static DeformationPolyDataMapper *New();
     vtkTypeMacro(DeformationPolyDataMapper, vtkOpenGLPolyDataMapper);
+
     void SetCompiledModel(core::CompiledDeformationModelPtr model);
     void SetDofs(const QVector<double> &dofs);
     void SetDeformationScale(double scale);
@@ -28,20 +30,27 @@ public:
     void SetScalarValueMode(int mode);
     void SetScalarRange(double minimum, double maximum);
     void SetScalarLookupTable(vtkLookupTable *table);
-    void SetBoundsPadding(double paddingMm) { m_boundsPadding = std::max(0.0, paddingMm); this->Modified(); }
+    void SetBoundsPadding(double paddingMm) { m_boundsPadding = std::max(0.0, paddingMm); }
     double *GetBounds() override;
     bool GetGpuEnabled() const { return m_gpuEnabled; }
+    bool GetScalarColorEnabled() const { return m_scalarColorEnabled; }
     bool GetShaderFaulted() const { return m_shaderFaulted; }
     void ReleaseGraphicsResources(vtkWindow *window) override;
     void RenderPieceStart(vtkRenderer *ren, vtkActor *act) override;
     void RenderPieceFinish(vtkRenderer *ren, vtkActor *act) override;
+
 protected:
     DeformationPolyDataMapper();
     ~DeformationPolyDataMapper() override;
-    void ReplaceShaderValues(std::map<vtkShader::Type, vtkShader *> shaders,
+    void ReplaceShaderPositionVC(std::map<vtkShader::Type, vtkShader *> shaders,
+                                 vtkRenderer *ren, vtkActor *act) override;
+    void ReplaceShaderNormal(std::map<vtkShader::Type, vtkShader *> shaders,
                              vtkRenderer *ren, vtkActor *act) override;
+    void ReplaceShaderColor(std::map<vtkShader::Type, vtkShader *> shaders,
+                            vtkRenderer *ren, vtkActor *act) override;
     void SetMapperShaderParameters(vtkOpenGLHelper &cellBO, vtkRenderer *ren,
                                    vtkActor *act) override;
+
 private:
     core::CompiledDeformationModelPtr m_model;
     QVector<double> m_dofs;
@@ -66,4 +75,4 @@ private:
     double m_boundsPadding = 0.0;
     double m_paddedBounds[6]{};
 };
-}
+} // namespace fosd::visualization

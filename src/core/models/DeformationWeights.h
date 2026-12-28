@@ -35,10 +35,14 @@ struct CompiledDeformationModel {
     uint32_t dofCount = 0;
     uint32_t vertexCount = 0;
     bool contiguousPointIds = true;
+    double maxRowWeightL1 = 0.0; // Conservative upper bound on sum_k max(|wx|,|wy|,|wz|) per vertex (mm / dof-unit).
+    double maxConstOffset = 0.0; // Conservative upper bound on max(|cx|,|cy|,|cz|) across vertices (mm).
     std::vector<PointId> pointIds; // Sorted in ModelData order, including sparse IDs.
     std::vector<VertexWeightSpan> spans;
     std::vector<WeightEntry> entries;
     std::vector<std::array<double, 3>> constOffset;
+
+    double estimateMaxDisplacementBoundMm(const double *dofs, size_t count) const;
 
     bool evaluatePointMm(uint32_t vertexIndex, const double *dofs, size_t count,
                          std::array<double, 3> &outMm) const;

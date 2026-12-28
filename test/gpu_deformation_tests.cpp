@@ -170,12 +170,32 @@ private slots:
             window->Render();
             return std::make_pair(capture(window), renderer.displayMesh()->GetPoint(0)[0]);
         };
+        auto renderUndeformed = []() {
+            DeformationRenderer renderer;
+            renderer.setOriginalMesh(mesh());
+            vtkNew<vtkRenderWindow> window;
+            window->OffScreenRenderingOn();
+            window->SetSize(96, 96);
+            vtkNew<vtkRenderer> view;
+            view->AddActor(renderer.actor());
+            window->AddRenderer(view);
+            window->Render();
+            return capture(window);
+        };
+        const auto undeformed = renderUndeformed();
         const auto gpu = render(true);
         const auto cpu = render(false);
         QVERIFY(!gpu.first.empty());
         QVERIFY(gpu.second == 0.0);
         QVERIFY(cpu.second == 2.0);
         QVERIFY(gpu.first.size() == cpu.first.size());
+        size_t diffFromUndeformed = 0;
+        for (size_t i = 0; i < gpu.first.size(); ++i) {
+            if (std::abs(int(gpu.first[i]) - int(undeformed[i])) > 2)
+                ++diffFromUndeformed;
+        }
+        qInfo() << "GPU deformed vs undeformed changed channels:" << diffFromUndeformed;
+        QVERIFY2(diffFromUndeformed > 10, "GPU deformation did not visually move the rendered mesh");
         unsigned int maxDiff = 0;
         double sumSq = 0.0;
         for (size_t i = 0; i < gpu.first.size(); ++i) {

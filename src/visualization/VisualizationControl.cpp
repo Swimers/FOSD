@@ -277,6 +277,11 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
         result->revision <= m_lastResultRevision)
         return;
 
+    if (m_renderWindow && m_deformation &&
+        m_deformation->gpuCapabilities().fallbackReason ==
+            QStringLiteral("OpenGL context is not ready yet"))
+        updateAccelerationPolicy();
+
     const bool deferred = result->gpuDeferredPoints;
     if (deferred && (!result->compiledModel || result->nodeDofs.isEmpty())) {
         emit errorOccurred(QStringLiteral("Deferred result lacks compiled deformation data"));
@@ -310,6 +315,8 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
     updateScalarColors();
     m_lastResultRevision = result->revision;
     emit displayedPointsUpdated();
+    if (m_renderer && isGpuDeformationActive())
+        m_renderer->ResetCameraClippingRange();
     if (m_renderWindow)
         m_renderWindow->Render();
 }
@@ -330,12 +337,25 @@ void VisualizationControl::setDeformationScale(double scale) {
     m_keyPoints->updatePositions();
     m_picker->refreshSelection();
     emit displayedPointsUpdated();
+    if (m_renderer && isGpuDeformationActive())
+        m_renderer->ResetCameraClippingRange();
     if (m_renderWindow)
         m_renderWindow->Render();
 }
 
 QString VisualizationControl::accelerationStatusText() const {
-    return isGpuDeformationActive() ? QStringLiteral("GPU") : QStringLiteral("CPU");
+    if (!m_deformation)
+        return QStringLiteral("CPU");
+    const auto &caps = m_deformation->gpuCapabilities();
+    if (isGpuDeformationActive()) {
+        return QStringLiteral("GPU (OpenGL %1.%2 · %3)")
+            .arg(caps.glMajor)
+            .arg(caps.glMinor)
+            .arg(caps.renderer.isEmpty() ? QStringLiteral("OpenGL") : caps.renderer);
+    }
+    if (!caps.fallbackReason.isEmpty())
+        return QStringLiteral("CPU (%1)").arg(caps.fallbackReason);
+    return QStringLiteral("CPU (%1)").arg(m_accelerationMode);
 }
 bool VisualizationControl::isGpuDeformationActive() const {
     return m_deformation && m_deformation->isGpuDeformationActive();
@@ -343,10 +363,16 @@ bool VisualizationControl::isGpuDeformationActive() const {
 void VisualizationControl::setAccelerationMode(const QString &mode) {
     if (mode != QStringLiteral("auto") && mode != QStringLiteral("gpu") && mode != QStringLiteral("cpu"))
         return;
-    VisualizationRuntimeSettings settings; settings.accelerationMode = mode; settings.gpuMinVertexThreshold = m_gpuMinVertexThreshold;
+    VisualizationRuntimeSettings settings;
+    QString error;
+    config::ParameterStore store;
+    if (!store.initialize(&settings, &error)) { emit errorOccurred(error); return; }
+    settings.accelerationMode = mode;
+    settings.gpuMinVertexThreshold = m_gpuMinVertexThreshold;
     settings.deformationScale = m_deformation->deformationScale();
-    QString error; if (!config::ParameterStore().write(settings, true, &error)) { emit errorOccurred(error); return; }
-    m_accelerationMode = mode; updateAccelerationPolicy();
+    if (!store.write(settings, true, &error)) { emit errorOccurred(error); return; }
+    m_accelerationMode = mode;
+    updateAccelerationPolicy();
 }
 void VisualizationControl::updateAccelerationPolicy() {
     if (!m_deformation || !m_renderWindow)

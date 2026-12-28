@@ -1,4 +1,5 @@
 #include "GpuCapabilityProbe.h"
+#include <vtkGenericOpenGLRenderWindow.h>
 #include <vtkOpenGLRenderWindow.h>
 #include <vtkRenderWindow.h>
 #include <vtk_glad.h>
@@ -38,7 +39,30 @@ GpuCapabilities GpuCapabilityProbe::probe(vtkRenderWindow *window) {
         result.fallbackReason = QStringLiteral("Render window is not an OpenGL window");
         return result;
     }
-    glWindow->GetOpenGLVersion(result.glMajor, result.glMinor);
+    auto *genericWindow = vtkGenericOpenGLRenderWindow::SafeDownCast(glWindow);
+    if (genericWindow) {
+        if (!genericWindow->GetReadyForRendering()) {
+            result.fallbackReason = QStringLiteral("OpenGL context is not ready yet");
+            return result;
+        }
+    } else if (!glWindow->GetGenericContext()) {
+        glWindow->Initialize();
+    }
+    glWindow->MakeCurrent();
+    if (!glWindow->IsCurrent() || !glGetString || !glGetIntegerv) {
+        result.fallbackReason = QStringLiteral("OpenGL context is not ready yet");
+        return result;
+    }
+    GLint glMajor = 0;
+    GLint glMinor = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &glMajor);
+    glGetIntegerv(GL_MINOR_VERSION, &glMinor);
+    if (glMajor > 0) {
+        result.glMajor = glMajor;
+        result.glMinor = glMinor;
+    } else {
+        glWindow->GetOpenGLVersion(result.glMajor, result.glMinor);
+    }
     const auto *vendor = reinterpret_cast<const char *>(glGetString(GL_VENDOR));
     const auto *renderer = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
     const auto *version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
