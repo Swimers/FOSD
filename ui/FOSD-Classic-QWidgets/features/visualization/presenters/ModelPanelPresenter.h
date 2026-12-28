@@ -25,6 +25,9 @@ class ModelPanelPresenter final : public PanelPresenter {
     void publishScalar();
     void presentScalar(const QVariantMap &fields);
     bool m_originalKeyCoordinates = true;
+    bool m_markersPopulated = false;
+    qsizetype m_lastModelPointCount = -1;
+    QVector<vtkIdType> m_lastKeyIds;
     QVariantMap m_lastScalar;
 };
 } // namespace classic

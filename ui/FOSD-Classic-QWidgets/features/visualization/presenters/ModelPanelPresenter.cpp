@@ -336,19 +336,41 @@ bool ModelPanelPresenter::markerAction(const QString &action, const QVariantMap 
 void ModelPanelPresenter::publishMarkers() {
     const auto model = m_model->originalModel();
     const auto keys = m_model->keyPoints();
-    QStringList ids;
-    for (const auto &key : keys)
-        ids.append(QString::number(qlonglong(key.pointId)));
-    const auto count = QString::number(model ? model->size() : 0);
-    const auto keyCount = QString::number(keys.size());
-    presentOwn(PanelId::KeyPointEdit, {{"cbox_IDKeyPoint", QVariantMap{{"items", ids}}},
-                                       {"lab_NumPoint", count},
-                                       {"lab_NumKeyPoint", keyCount}});
-    presentOwn(PanelId::KeyPointSelect, {{"cbox_KeyPointID", QVariantMap{{"items", ids}}},
-                                         {"lab_NumPoints", count},
-                                         {"lab_NumKeyPoints", keyCount},
-                                         {"radioButton", !m_originalKeyCoordinates},
-                                         {"radioButton_2", m_originalKeyCoordinates}});
+    const qsizetype modelCount = model ? model->size() : 0;
+    bool keysChanged = !m_markersPopulated || modelCount != m_lastModelPointCount ||
+                       keys.size() != m_lastKeyIds.size();
+    if (!keysChanged) {
+        for (int i = 0; i < keys.size(); ++i) {
+            if (keys[i].pointId != m_lastKeyIds[i]) {
+                keysChanged = true;
+                break;
+            }
+        }
+    }
+    if (keysChanged) {
+        m_lastKeyIds.resize(keys.size());
+        QStringList ids;
+        ids.reserve(keys.size());
+        for (int i = 0; i < keys.size(); ++i) {
+            m_lastKeyIds[i] = keys[i].pointId;
+            ids.append(QString::number(qlonglong(keys[i].pointId)));
+        }
+        m_lastModelPointCount = modelCount;
+        m_markersPopulated = true;
+        const auto count = QString::number(modelCount);
+        const auto keyCount = QString::number(keys.size());
+        presentOwn(PanelId::KeyPointEdit, {{"cbox_IDKeyPoint", QVariantMap{{"items", ids}}},
+                                           {"lab_NumPoint", count},
+                                           {"lab_NumKeyPoint", keyCount}});
+        presentOwn(PanelId::KeyPointSelect, {{"cbox_KeyPointID", QVariantMap{{"items", ids}}},
+                                             {"lab_NumPoints", count},
+                                             {"lab_NumKeyPoints", keyCount},
+                                             {"radioButton", !m_originalKeyCoordinates},
+                                             {"radioButton_2", m_originalKeyCoordinates}});
+    } else {
+        presentOwn(PanelId::KeyPointSelect, {{"radioButton", !m_originalKeyCoordinates},
+                                             {"radioButton_2", m_originalKeyCoordinates}});
+    }
     publishDisplayedPoints();
 }
 void ModelPanelPresenter::publishDisplayedPoints() {

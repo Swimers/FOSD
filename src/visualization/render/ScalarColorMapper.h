@@ -52,6 +52,12 @@ private:
     ScalarColorSettings m_settings;
     ScalarColorRange m_range;
     std::unique_ptr<GpuScalarReducer> m_reducer;
+    bool m_gpuLutValid = false;
+    const void *m_gpuLutMapper = nullptr;
+    double m_gpuLutHueStart = 0.0;
+    double m_gpuLutHueEnd = 0.0;
+    double m_gpuLutMin = 0.0;
+    double m_gpuLutMax = 0.0;
 };
 } // namespace visualization
 } // namespace fosd

@@ -82,15 +82,19 @@ void DeformationPolyDataMapper::SetScalarLookupTable(vtkLookupTable *table) {
     if (!table)
         return;
     table->Build();
+    std::array<unsigned char, 256 * 4> nextBytes{};
     double rgba[4];
     for (int i = 0; i < 256; ++i) {
         table->GetTableValue(i, rgba);
         for (int c = 0; c < 4; ++c) {
-            m_lutBytes[size_t(i * 4 + c)] =
+            nextBytes[size_t(i * 4 + c)] =
                 static_cast<unsigned char>(std::clamp(rgba[c], 0.0, 1.0) * 255.0 + 0.5);
         }
     }
-    m_lutDirty = true;
+    if (nextBytes != m_lutBytes) {
+        m_lutBytes = nextBytes;
+        m_lutDirty = true;
+    }
 }
 
 void DeformationPolyDataMapper::SetGpuEnabled(bool enabled) {

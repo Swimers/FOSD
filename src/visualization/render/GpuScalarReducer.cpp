@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <vector>
+#include <vtkGenericOpenGLRenderWindow.h>
 #include <vtkOpenGLRenderWindow.h>
 #include <vtkPolyData.h>
 #include <vtkWindow.h>
@@ -64,8 +65,14 @@ bool finitePair(double a, double b) {
 
 bool makeContextCurrent(vtkRenderWindow *window) {
     auto *glWindow = vtkOpenGLRenderWindow::SafeDownCast(window);
-    if (!glWindow || !glWindow->GetGenericContext())
+    if (!glWindow)
         return false;
+    if (auto *genericWindow = vtkGenericOpenGLRenderWindow::SafeDownCast(glWindow)) {
+        if (!genericWindow->GetReadyForRendering())
+            return false;
+    } else if (!glWindow->GetGenericContext()) {
+        return false;
+    }
     glWindow->MakeCurrent();
     return glWindow->IsCurrent();
 }

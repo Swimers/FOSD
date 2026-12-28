@@ -186,11 +186,24 @@ bool ScalarColorMapper::applyGpuResult(const core::CalculationResultPtr &result,
         shaderMin = range.lookupMinimum;
         shaderMax = range.lookupMaximum;
     }
-    m_lookupTable->SetNumberOfTableValues(256);
-    m_lookupTable->SetHueRange(m_settings.hueStart, m_settings.hueEnd);
-    m_lookupTable->SetTableRange(range.lookupMinimum, range.lookupMaximum);
-    m_lookupTable->ForceBuild();
-    mapper->SetScalarLookupTable(m_lookupTable);
+    const bool lutChanged = !m_gpuLutValid || m_gpuLutMapper != mapper ||
+                            m_gpuLutHueStart != m_settings.hueStart ||
+                            m_gpuLutHueEnd != m_settings.hueEnd ||
+                            m_gpuLutMin != range.lookupMinimum ||
+                            m_gpuLutMax != range.lookupMaximum;
+    if (lutChanged) {
+        m_lookupTable->SetNumberOfTableValues(256);
+        m_lookupTable->SetHueRange(m_settings.hueStart, m_settings.hueEnd);
+        m_lookupTable->SetTableRange(range.lookupMinimum, range.lookupMaximum);
+        m_lookupTable->ForceBuild();
+        mapper->SetScalarLookupTable(m_lookupTable);
+        m_gpuLutValid = true;
+        m_gpuLutMapper = mapper;
+        m_gpuLutHueStart = m_settings.hueStart;
+        m_gpuLutHueEnd = m_settings.hueEnd;
+        m_gpuLutMin = range.lookupMinimum;
+        m_gpuLutMax = range.lookupMaximum;
+    }
     mapper->SetScalarField(int(m_settings.field));
     mapper->SetScalarValueMode(m_settings.valueMode == ScalarValueMode::Absolute ? 1 : 0);
     mapper->SetScalarRange(shaderMin, shaderMax);
@@ -340,6 +353,8 @@ void ScalarColorMapper::clear(vtkPolyData *mesh, vtkPolyDataMapper *mapper) {
     m_scalars = nullptr;
     m_rawScalars = nullptr;
     m_range = ScalarColorRange();
+    m_gpuLutValid = false;
+    m_gpuLutMapper = nullptr;
 }
 } // namespace visualization
 } // namespace fosd

@@ -169,8 +169,20 @@ void FormBinding::applyFields(const QVariantMap &fields) {
             const auto data = value.toMap();
             const auto previous = combo->currentText();
             if (data.contains("items")) {
-                combo->clear();
-                combo->addItems(data["items"].toStringList());
+                const auto newItems = data["items"].toStringList();
+                bool itemsChanged = combo->count() != newItems.size();
+                if (!itemsChanged) {
+                    for (int i = 0; i < newItems.size(); ++i) {
+                        if (combo->itemText(i) != newItems[i]) {
+                            itemsChanged = true;
+                            break;
+                        }
+                    }
+                }
+                if (itemsChanged) {
+                    combo->clear();
+                    combo->addItems(newItems);
+                }
                 const auto itemData = data.value("data").toList();
                 for (int i = 0; i < itemData.size() && i < combo->count(); ++i)
                     combo->setItemData(i, itemData[i]);
