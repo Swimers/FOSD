@@ -75,6 +75,18 @@ void KeyPointManager::setModel(core::ModelDataPtr model, vtkPolyData *displayMes
 
 std::array<double, 3> KeyPointManager::position(vtkIdType id) const {
     std::array<double, 3> xyz{{0, 0, 0}};
+    if (m_result && m_result->gpuDeferredPoints && m_result->compiledModel && m_model && m_model->contains(id)) {
+        const auto raw = m_model->value(id);
+        const std::vector<double> dofs(m_result->nodeDofs.cbegin(), m_result->nodeDofs.cend());
+        std::array<double, 3> value{};
+        if (raw.size() == 3 && m_result->compiledModel->evaluatePointByIdMm(
+                core::PointId(id), dofs.data(), dofs.size(), value)) {
+            if (m_result->geometrySource == core::GeometrySource::SurfacePositions)
+                return value;
+            return {{raw[0] + m_deformationScale * value[0], raw[1] + m_deformationScale * value[1],
+                     raw[2] + m_deformationScale * value[2]}};
+        }
+    }
     if (m_displayMesh && id >= 0 && id < m_displayMesh->GetNumberOfPoints())
         m_displayMesh->GetPoint(id, xyz.data());
     return xyz;

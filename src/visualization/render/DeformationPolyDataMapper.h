@@ -4,6 +4,7 @@
 #include <vtkSmartPointer.h>
 #include <QVector>
 #include <array>
+#include <algorithm>
 class vtkRenderWindow;
 class vtkPolyData;
 class vtkOpenGLBufferObject;
@@ -27,6 +28,8 @@ public:
     void SetScalarValueMode(int mode);
     void SetScalarRange(double minimum, double maximum);
     void SetScalarLookupTable(vtkLookupTable *table);
+    void SetBoundsPadding(double paddingMm) { m_boundsPadding = std::max(0.0, paddingMm); this->Modified(); }
+    double *GetBounds() override;
     bool GetGpuEnabled() const { return m_gpuEnabled; }
     bool GetShaderFaulted() const { return m_shaderFaulted; }
     void ReleaseGraphicsResources(vtkWindow *window) override;
@@ -60,5 +63,7 @@ private:
     double m_scalarMaximum = 1.0;
     const void *m_attributeModel = nullptr;
     vtkOpenGLRenderWindow *m_contextWindow = nullptr;
+    double m_boundsPadding = 0.0;
+    double m_paddedBounds[6]{};
 };
 }

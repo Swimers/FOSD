@@ -47,6 +47,10 @@ void PointPicker::setMesh(vtkPolyData *mesh, core::ModelDataPtr originalModel, v
 void PointPicker::setResult(core::CalculationResultPtr result) {
     m_result = std::move(result);
 }
+void PointPicker::setDeformationScale(double scale) {
+    if (std::isfinite(scale))
+        m_deformationScale = scale;
+}
 
 bool PointPicker::setSettings(const PickingSettings &settings, QString *error) {
     if (error)
@@ -84,6 +88,24 @@ PickedPointInfo PointPicker::selection() const {
         info.originalPositionMm[axis] = raw[axis];
     m_displayMesh->GetPoint(m_selectedId, info.displayPositionMm.data());
     if (m_result) {
+        if (m_result->gpuDeferredPoints && m_result->compiledModel) {
+            const std::vector<double> dofs(m_result->nodeDofs.cbegin(), m_result->nodeDofs.cend());
+            std::array<double, 3> rawPosition{};
+            const auto point = m_result->compiledModel->evaluatePointByIdMm(
+                core::PointId(m_selectedId), dofs.data(), dofs.size(), rawPosition);
+            if (point) {
+                if (m_result->geometrySource == core::GeometrySource::SurfacePositions) {
+                    info.displayPositionMm = rawPosition;
+                    info.displacementMm = {{0.0, 0.0, rawPosition[2] - raw[2]}};
+                } else {
+                    info.displacementMm = rawPosition;
+                    for (int axis = 0; axis < 3; ++axis)
+                        info.displayPositionMm[axis] = raw[axis] + m_deformationScale * rawPosition[axis];
+                }
+                info.valid = true;
+                return info;
+            }
+        }
         const auto displacement = m_result->displacementMap.value(m_selectedId);
         if (displacement.size() == 3)
             for (int axis = 0; axis < 3; ++axis)

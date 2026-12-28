@@ -131,6 +131,8 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
             });
     connect(m_visualization.get(), &visualization::VisualizationControl::modelLoaded, this,
             &WorkbenchModel::modelLoaded);
+    connect(m_visualization.get(), &visualization::VisualizationControl::gpuDeformationActiveChanged,
+            m_calculation.get(), &Calculation::CalculationControl::setGpuDeformationEnabled);
     connect(m_visualization.get(), &visualization::VisualizationControl::selectionUpdated, this,
             [this](const visualization::PickedPointInfo &) { emit dataChanged(); });
     connect(m_visualization.get(), &visualization::VisualizationControl::pointPicked, this,

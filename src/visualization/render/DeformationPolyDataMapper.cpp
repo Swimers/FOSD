@@ -22,6 +22,17 @@ vtkStandardNewMacro(DeformationPolyDataMapper);
 DeformationPolyDataMapper::DeformationPolyDataMapper() = default;
 DeformationPolyDataMapper::~DeformationPolyDataMapper() = default;
 
+double *DeformationPolyDataMapper::GetBounds() {
+    double *bounds = vtkOpenGLPolyDataMapper::GetBounds();
+    if (!m_gpuEnabled || m_boundsPadding <= 0.0 || !bounds)
+        return bounds;
+    for (int axis = 0; axis < 3; ++axis) {
+        m_paddedBounds[axis * 2] = bounds[axis * 2] - m_boundsPadding;
+        m_paddedBounds[axis * 2 + 1] = bounds[axis * 2 + 1] + m_boundsPadding;
+    }
+    return m_paddedBounds;
+}
+
 void DeformationPolyDataMapper::SetCompiledModel(core::CompiledDeformationModelPtr model) {
     if (m_model == model)
         return;

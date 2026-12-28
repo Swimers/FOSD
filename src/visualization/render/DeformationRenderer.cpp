@@ -65,10 +65,16 @@ void DeformationRenderer::applyResult(const core::CalculationResultPtr &input) {
         m_mapper->SetDofs(result->nodeDofs);
         m_mapper->SetDeformationScale(m_scale);
         m_mapper->SetGeometryMode(result->geometrySource);
+        double padding = 0.0;
+        for (double dof : result->nodeDofs)
+            if (std::isfinite(dof)) padding = std::max(padding, std::abs(dof));
+        m_mapper->SetBoundsPadding(padding * std::max(1.0, std::abs(m_scale)));
         return;
     }
 
     const vtkIdType pointCount = m_originalMesh->GetNumberOfPoints();
+    if (m_mapper)
+        m_mapper->SetBoundsPadding(0.0);
     const bool flat = result && result->flatDisplacementsMm.size() == size_t(pointCount) * 3;
     if (flat) {
         auto points = m_displayMesh->GetPoints();

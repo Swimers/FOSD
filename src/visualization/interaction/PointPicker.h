@@ -22,7 +22,8 @@ public:
                  core::ModelDataPtr originalModel,                
                  vtkActor *actor = nullptr);
 
-    void setResult(core::CalculationResultPtr result);            // 保存最新计算结果，提供未缩放的位移值
+    void setResult(core::CalculationResultPtr result);
+    void setDeformationScale(double scale);            // 保存最新计算结果，提供未缩放的位移值
 
     bool setSettings(const PickingSettings &settings, QString *error = nullptr); // 校验并应用拾取设置，失败回填 error
     PickingSettings settings() const { return m_settings; }       // 读取当前拾取设置
@@ -56,6 +57,7 @@ private:
     core::CalculationResultPtr m_result;
     PickingSettings m_settings;
     vtkIdType m_selectedId = -1;
+    double m_deformationScale = 1.0;
 };
 } // namespace visualization
 } // namespace fosd

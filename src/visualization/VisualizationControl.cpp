@@ -65,6 +65,11 @@ VisualizationControl::VisualizationControl(QObject *parent, vtkRenderWindow *ren
     BackgroundSettings saved3;
     if (!parameters.initialize(&saved3, &parameterError) || !m_scene->setBackgroundSettings(saved3, &parameterError))
         QMetaObject::invokeMethod(this, "errorOccurred", Qt::QueuedConnection, Q_ARG(QString, parameterError));
+    VisualizationRuntimeSettings savedRuntime;
+    if (parameters.initialize(&savedRuntime, &parameterError)) {
+        m_accelerationMode = savedRuntime.accelerationMode;
+        m_gpuMinVertexThreshold = savedRuntime.gpuMinVertexThreshold;
+    }
     WorldSettings saved4;
     if (!parameters.initialize(&saved4, &parameterError) || !m_scene->setWorldSettings(saved4, &parameterError))
         QMetaObject::invokeMethod(this, "errorOccurred", Qt::QueuedConnection, Q_ARG(QString, parameterError));
@@ -130,6 +135,8 @@ bool VisualizationControl::attach(vtkRenderWindow *window) {
 
     m_renderWindow = window;
     m_renderWindow->AddRenderer(m_renderer);
+    m_renderWindow->Render();
+    updateAccelerationPolicy();
 
     // 绑定交互器
     vtkRenderWindowInteractor *interactor = m_renderWindow->GetInteractor();
@@ -192,6 +199,7 @@ bool VisualizationControl::loadModel(const QString &path) {
     m_colorResult.reset();
     m_customField = PointScalarField();
     m_deformation->setOriginalMesh(m_mesh->originalMesh());
+    updateAccelerationPolicy();
     m_deformation->actor()->GetProperty()->SetColor(m_modelColor.data());
     m_renderer->AddActor(m_deformation->actor());
     m_keyPoints->setModel(originalModel(), m_deformation->displayMesh());
@@ -293,6 +301,7 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
         }
     }
     m_deformation->applyResult(result);
+    m_picker->setDeformationScale(m_deformation->deformationScale());
     m_picker->setResult(result);
     m_keyPoints->setResult(result);
     m_keyPoints->updatePositions();
@@ -316,12 +325,40 @@ void VisualizationControl::setDeformationScale(double scale) {
     if (!std::isfinite(scale))
         return;
     m_deformation->setDeformationScale(scale);
+    m_picker->setDeformationScale(scale);
     m_keyPoints->setDeformationScale(scale);
     m_keyPoints->updatePositions();
     m_picker->refreshSelection();
     emit displayedPointsUpdated();
     if (m_renderWindow)
         m_renderWindow->Render();
+}
+
+QString VisualizationControl::accelerationStatusText() const {
+    return isGpuDeformationActive() ? QStringLiteral("GPU") : QStringLiteral("CPU");
+}
+bool VisualizationControl::isGpuDeformationActive() const {
+    return m_deformation && m_deformation->isGpuDeformationActive();
+}
+void VisualizationControl::setAccelerationMode(const QString &mode) {
+    if (mode != QStringLiteral("auto") && mode != QStringLiteral("gpu") && mode != QStringLiteral("cpu"))
+        return;
+    VisualizationRuntimeSettings settings; settings.accelerationMode = mode; settings.gpuMinVertexThreshold = m_gpuMinVertexThreshold;
+    settings.deformationScale = m_deformation->deformationScale();
+    QString error; if (!config::ParameterStore().write(settings, true, &error)) { emit errorOccurred(error); return; }
+    m_accelerationMode = mode; updateAccelerationPolicy();
+}
+void VisualizationControl::updateAccelerationPolicy() {
+    if (!m_deformation || !m_renderWindow)
+        return;
+    m_deformation->probeGpuCapabilities(m_renderWindow);
+    const auto model = originalModel();
+    const bool capable = m_deformation->gpuCapabilities().tier != GpuAccelerationTier::CpuFallback;
+    const bool active = capable && m_accelerationMode != QStringLiteral("cpu") &&
+        (m_accelerationMode == QStringLiteral("gpu") || (model && model->size() >= m_gpuMinVertexThreshold));
+    m_deformation->setGpuPreferred(active);
+    const bool now = m_deformation->isGpuDeformationActive();
+    if (now != m_lastGpuActive) { m_lastGpuActive = now; emit gpuDeformationActiveChanged(now); }
 }
 
 void VisualizationControl::resetDeformation() {
@@ -587,6 +624,23 @@ QVector<PickedPointInfo> VisualizationControl::displayedPointInfos() const {
                 info.originalPositionMm[axis] = raw[axis];
             mesh->GetPoint(point.pointId, info.displayPositionMm.data());
             if (m_colorResult) {
+                if (m_colorResult->gpuDeferredPoints && m_colorResult->compiledModel) {
+                    const std::vector<double> dofs(m_colorResult->nodeDofs.cbegin(), m_colorResult->nodeDofs.cend());
+                    std::array<double, 3> value{};
+                    if (m_colorResult->compiledModel->evaluatePointByIdMm(core::PointId(point.pointId), dofs.data(), dofs.size(), value)) {
+                        if (m_colorResult->geometrySource == core::GeometrySource::SurfacePositions) {
+                            info.displayPositionMm = value;
+                            info.displacementMm = {{0.0, 0.0, value[2] - raw[2]}};
+                        } else {
+                            info.displacementMm = value;
+                            for (int axis = 0; axis < 3; ++axis)
+                                info.displayPositionMm[axis] = raw[axis] + m_deformation->deformationScale() * value[axis];
+                        }
+                    }
+                    info.valid = true;
+                    result.append(info);
+                    continue;
+                }
                 const auto delta = m_colorResult->displacementMap.value(point.pointId);
                 if (delta.size() == 3)
                     for (int axis = 0; axis < 3; ++axis)
