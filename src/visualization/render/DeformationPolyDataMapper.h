@@ -9,6 +9,7 @@ class vtkPolyData;
 class vtkOpenGLBufferObject;
 class vtkTextureObject;
 class vtkOpenGLRenderWindow;
+class vtkLookupTable;
 namespace fosd::visualization {
 class DeformationPolyDataMapper final : public vtkOpenGLPolyDataMapper {
 public:
@@ -21,6 +22,11 @@ public:
     void SetDeformationMode(int mode) { m_modeValue = mode; }
     void SetGpuEnabled(bool enabled);
     void AttachPointAttributes(vtkPolyData *mesh);
+    void SetScalarColorEnabled(bool enabled);
+    void SetScalarField(int field);
+    void SetScalarValueMode(int mode);
+    void SetScalarRange(double minimum, double maximum);
+    void SetScalarLookupTable(vtkLookupTable *table);
     bool GetGpuEnabled() const { return m_gpuEnabled; }
     bool GetShaderFaulted() const { return m_shaderFaulted; }
     void ReleaseGraphicsResources(vtkWindow *window) override;
@@ -44,6 +50,14 @@ private:
     int m_modeValue = 0;
     vtkSmartPointer<vtkOpenGLBufferObject> m_weightBuffer;
     vtkSmartPointer<vtkTextureObject> m_weightTexture;
+    vtkSmartPointer<vtkTextureObject> m_lutTexture;
+    std::array<unsigned char, 256 * 4> m_lutBytes{};
+    bool m_lutDirty = true;
+    bool m_scalarColorEnabled = false;
+    int m_scalarField = 3;
+    int m_scalarValueMode = 0;
+    double m_scalarMinimum = 0.0;
+    double m_scalarMaximum = 1.0;
     const void *m_attributeModel = nullptr;
     vtkOpenGLRenderWindow *m_contextWindow = nullptr;
 };

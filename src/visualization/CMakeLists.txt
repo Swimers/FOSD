@@ -8,6 +8,8 @@ add_library(fosd_visualization STATIC
     render/DeformationRenderer.cpp
     render/GpuCapabilityProbe.h
     render/GpuCapabilityProbe.cpp
+    render/GpuScalarReducer.h
+    render/GpuScalarReducer.cpp
     render/DeformationPolyDataMapper.h
     render/DeformationPolyDataMapper.cpp
     render/ScalarColorMapper.h 

@@ -4,6 +4,7 @@
 
 #include "mesh/MeshManager.h"
 #include "render/DeformationRenderer.h"
+#include "render/DeformationPolyDataMapper.h"
 #include "render/ScalarColorMapper.h"
 #include "marker/KeyPointManager.h"
 #include "interaction/PointPicker.h"
@@ -449,14 +450,22 @@ void VisualizationControl::updateScalarColors() {
         return;
     const auto settings = m_colors->settings();
     const bool hasDisplacements = m_colorResult &&
-        m_colorResult->geometrySource == core::GeometrySource::Displacement;
+        (m_colorResult->geometrySource == core::GeometrySource::Displacement ||
+         m_colorResult->gpuDeferredPoints);
     if (!settings.enabled || (settings.field != ScalarField::Custom && !hasDisplacements) ||
         (settings.field == ScalarField::Custom && m_customField.id.isEmpty())) {
         m_colors->clear(mesh, mapper);
         return;
     }
     QString error;
-    const bool ok = settings.field == ScalarField::Custom
+    auto *deformationMapper = dynamic_cast<DeformationPolyDataMapper *>(mapper);
+    const bool gpuDeferred = m_colorResult && m_colorResult->gpuDeferredPoints &&
+        m_deformation->isGpuDeformationActive() && settings.field != ScalarField::Custom &&
+        deformationMapper;
+    const bool ok = gpuDeferred
+                        ? m_colors->applyGpuResult(m_colorResult, mesh, deformationMapper,
+                                                   m_renderWindow, m_deformation->gpuCapabilities().tier, &error)
+                        : settings.field == ScalarField::Custom
                         ? m_colors->applyField(m_customField, mesh, mapper, &error)
                         : m_colors->applyResult(m_colorResult, mesh, mapper, &error);
     if (!ok)

@@ -9,6 +9,7 @@
 #include <vtkPointData.h>
 #include <vtkRenderer.h>
 #include <vtkPolyData.h>
+#include <vtkLookupTable.h>
 #include <vtkShader.h>
 #include <vtkShaderProgram.h>
 #include <vtkTextureObject.h>
@@ -41,6 +42,37 @@ void DeformationPolyDataMapper::SetDeformationScale(double scale) {
 void DeformationPolyDataMapper::SetGeometryMode(core::GeometrySource mode) {
     m_mode = mode;
     m_modeValue = mode == core::GeometrySource::SurfacePositions ? 2 : 1;
+}
+
+void DeformationPolyDataMapper::SetScalarColorEnabled(bool enabled) {
+    m_scalarColorEnabled = enabled;
+    this->Modified();
+}
+void DeformationPolyDataMapper::SetScalarField(int field) {
+    m_scalarField = field;
+    this->Modified();
+}
+void DeformationPolyDataMapper::SetScalarValueMode(int mode) {
+    m_scalarValueMode = mode;
+    this->Modified();
+}
+void DeformationPolyDataMapper::SetScalarRange(double minimum, double maximum) {
+    m_scalarMinimum = minimum;
+    m_scalarMaximum = maximum;
+    this->Modified();
+}
+void DeformationPolyDataMapper::SetScalarLookupTable(vtkLookupTable *table) {
+    if (!table)
+        return;
+    table->Build();
+    double rgba[4];
+    for (int i = 0; i < 256; ++i) {
+        table->GetTableValue(i, rgba);
+        for (int c = 0; c < 4; ++c)
+            m_lutBytes[size_t(i * 4 + c)] = static_cast<unsigned char>(std::clamp(rgba[c], 0.0, 1.0) * 255.0 + 0.5);
+    }
+    m_lutDirty = true;
+    this->Modified();
 }
 
 void DeformationPolyDataMapper::SetGpuEnabled(bool enabled) {
@@ -96,6 +128,7 @@ void DeformationPolyDataMapper::RenderPieceStart(vtkRenderer *ren, vtkActor *act
             if (m_contextWindow != window) {
                 m_contextWindow = window;
                 m_tboDirty = true;
+                m_lutDirty = true;
             }
             if (m_tboDirty) {
                 if (!m_weightBuffer)
@@ -122,6 +155,25 @@ void DeformationPolyDataMapper::RenderPieceStart(vtkRenderer *ren, vtkActor *act
             }
             if (m_gpuEnabled && m_weightTexture)
                 m_weightTexture->Activate();
+            if (m_scalarColorEnabled) {
+                if (!m_lutTexture)
+                    m_lutTexture = vtkSmartPointer<vtkTextureObject>::New();
+                if (m_lutDirty) {
+                    m_lutTexture->SetContext(window);
+                    if (!m_lutTexture->Create2DFromRaw(256, 1, 4, VTK_UNSIGNED_CHAR,
+                                                       m_lutBytes.data())) {
+                        m_shaderFaulted = true;
+                    } else {
+                        m_lutTexture->SetWrapS(vtkTextureObject::ClampToEdge);
+                        m_lutTexture->SetWrapT(vtkTextureObject::ClampToEdge);
+                        m_lutTexture->SetLinearMagnification(true);
+                        m_lutTexture->SetMinificationFilter(vtkTextureObject::Linear);
+                        m_lutDirty = false;
+                    }
+                }
+                if (m_lutTexture && !m_shaderFaulted)
+                    m_lutTexture->Activate();
+            }
         }
     }
     vtkOpenGLPolyDataMapper::RenderPieceStart(ren, act);
@@ -130,18 +182,24 @@ void DeformationPolyDataMapper::RenderPieceStart(vtkRenderer *ren, vtkActor *act
 void DeformationPolyDataMapper::RenderPieceFinish(vtkRenderer *ren, vtkActor *act) {
     if (m_weightTexture && m_weightTexture->IsBound())
         m_weightTexture->Deactivate();
+    if (m_lutTexture && m_lutTexture->IsBound())
+        m_lutTexture->Deactivate();
     vtkOpenGLPolyDataMapper::RenderPieceFinish(ren, act);
 }
 
 void DeformationPolyDataMapper::ReleaseGraphicsResources(vtkWindow *window) {
     if (m_weightTexture)
         m_weightTexture->ReleaseGraphicsResources(window);
+    if (m_lutTexture)
+        m_lutTexture->ReleaseGraphicsResources(window);
     if (m_weightBuffer)
         m_weightBuffer->ReleaseGraphicsResources();
     m_weightTexture = nullptr;
     m_weightBuffer = nullptr;
+    m_lutTexture = nullptr;
     m_contextWindow = nullptr;
     m_tboDirty = true;
+    m_lutDirty = true;
     vtkOpenGLPolyDataMapper::ReleaseGraphicsResources(window);
 }
 
@@ -161,7 +219,9 @@ void DeformationPolyDataMapper::ReplaceShaderValues(
         "in vec3 aFosdSpan; in vec3 aFosdConstOffset;\n"
         "uniform samplerBuffer uFosdWeightTbo;\n"
         "uniform int uFosdMode; uniform float uFosdScale;\n"
-        "uniform int uFosdDofCount; uniform float uFosdDofs[64];\n";
+        "uniform int uFosdDofCount; uniform float uFosdDofs[64];\n"
+        "uniform int uFosdColorEnabled; uniform int uFosdScalarField;\n"
+        "uniform int uFosdValueMode; out float vFosdScalarVSOutput;\n";
     auto dec = source.find("//VTK::PositionVC::Dec");
     if (dec == std::string::npos) {
         const auto vertexDecl = source.find("in vec4 vertexMC;");
@@ -170,8 +230,14 @@ void DeformationPolyDataMapper::ReplaceShaderValues(
     }
     auto impl = source.find("//VTK::PositionVC::Impl");
     bool hasPositionMarker = impl != std::string::npos;
-    if (!hasPositionMarker)
+    bool hasVertexTransform = true;
+    if (!hasPositionMarker) {
         impl = source.find("vertexVCVSOutput = MCVCMatrix * vertexMC;");
+        if (impl == std::string::npos) {
+            impl = source.find("gl_Position = MCDCMatrix * vertexMC;");
+            hasVertexTransform = false;
+        }
+    }
     if (dec == std::string::npos || impl == std::string::npos) {
         m_shaderFaulted = true;
         return;
@@ -180,7 +246,8 @@ void DeformationPolyDataMapper::ReplaceShaderValues(
     if (hasPositionMarker)
         impl = source.find("//VTK::PositionVC::Impl");
     else
-        impl = source.find("vertexVCVSOutput = MCVCMatrix * vertexMC;");
+        impl = source.find(hasVertexTransform ? "vertexVCVSOutput = MCVCMatrix * vertexMC;"
+                                             : "gl_Position = MCDCMatrix * vertexMC;");
     const std::string body =
         "//VTK::PositionVC::Impl\n"
         "vec3 fosdAcc = aFosdConstOffset;\n"
@@ -196,7 +263,10 @@ void DeformationPolyDataMapper::ReplaceShaderValues(
         "}\n"
         "vec4 fosdVertexMC = vertexMC;\n"
         "if (uFosdMode == 1) fosdVertexMC = vec4(vertexMC.xyz + uFosdScale * fosdAcc, vertexMC.w);\n"
-        "else if (uFosdMode == 2) fosdVertexMC = vec4(vertexMC.x, vertexMC.y, fosdAcc.z, vertexMC.w);\n";
+        "else if (uFosdMode == 2) fosdVertexMC = vec4(vertexMC.x, vertexMC.y, fosdAcc.z, vertexMC.w);\n"
+        "vec3 fosdDispMm = (uFosdMode == 2) ? vec3(0.0, 0.0, fosdAcc.z - vertexMC.z) : fosdAcc;\n"
+        "float fosdScalar = (uFosdScalarField == 0) ? fosdDispMm.x : ((uFosdScalarField == 1) ? fosdDispMm.y : ((uFosdScalarField == 2) ? fosdDispMm.z : length(fosdDispMm)));\n"
+        "vFosdScalarVSOutput = (uFosdValueMode == 1) ? abs(fosdScalar) : fosdScalar;\n";
     if (hasPositionMarker)
         source.replace(impl, std::string("//VTK::PositionVC::Impl").size(), body);
     else
@@ -218,6 +288,11 @@ void DeformationPolyDataMapper::ReplaceShaderValues(
             const auto normalDec = fragment.find("//VTK::Normal::Dec");
             if (normalDec != std::string::npos && fragment.find("uniform int uFosdMode") == std::string::npos)
                 fragment.insert(normalDec, "uniform int uFosdMode;\n");
+            const auto fragmentDec = fragment.find("//VTK::Color::Dec");
+            if (fragmentDec != std::string::npos && fragment.find("uFosdLutTex") == std::string::npos)
+                fragment.insert(fragmentDec,
+                    "uniform int uFosdColorEnabled; uniform float uFosdScalarMin; uniform float uFosdScalarMax;\n"
+                    "uniform sampler2D uFosdLutTex; in float vFosdScalarVSOutput;\n");
             const auto normalInit = fragment.find("vec3 normalVCVSOutput = normalize(cross(fdx,fdy));");
             if (normalInit != std::string::npos) {
                 const std::string normal =
@@ -234,6 +309,17 @@ void DeformationPolyDataMapper::ReplaceShaderValues(
                     "}\n";
                 fragment.insert(normalInit + std::string("vec3 normalVCVSOutput = normalize(cross(fdx,fdy));").size(), normal);
             }
+            const auto colorImpl = fragment.find("//VTK::Color::Impl");
+            if (colorImpl != std::string::npos) {
+                const std::string colorCode =
+                    "// FOSD scalar LUT\n"
+                    "if (uFosdColorEnabled == 1) {\n"
+                    "  float fosdDen = max(uFosdScalarMax - uFosdScalarMin, 1e-12);\n"
+                    "  float fosdT = (uFosdScalarMax - uFosdScalarMin < 1e-12) ? 0.0 : clamp((vFosdScalarVSOutput - uFosdScalarMin) / fosdDen, 0.0, 1.0);\n"
+                    "  diffuseColor = texture(uFosdLutTex, vec2(fosdT, 0.5)).rgb;\n"
+                    "}\n";
+                fragment.insert(colorImpl + std::string("//VTK::Color::Impl").size(), colorCode);
+            }
             fragmentIt->second->SetSource(fragment);
         }
     }
@@ -249,6 +335,13 @@ void DeformationPolyDataMapper::SetMapperShaderParameters(vtkOpenGLHelper &cellB
     cellBO.Program->SetUniformf("uFosdScale", float(m_scale));
     const int count = std::min(64, int(m_dofs.size()));
     cellBO.Program->SetUniformi("uFosdDofCount", count);
+    cellBO.Program->SetUniformi("uFosdColorEnabled", m_scalarColorEnabled && m_lutTexture ? 1 : 0);
+    cellBO.Program->SetUniformi("uFosdScalarField", m_scalarField);
+    cellBO.Program->SetUniformi("uFosdValueMode", m_scalarValueMode);
+    cellBO.Program->SetUniformf("uFosdScalarMin", float(m_scalarMinimum));
+    cellBO.Program->SetUniformf("uFosdScalarMax", float(m_scalarMaximum));
+    if (m_scalarColorEnabled && m_lutTexture)
+        cellBO.Program->SetUniformi("uFosdLutTex", m_lutTexture->GetTextureUnit());
     if (count > 0) {
         std::vector<float> dofs;
         dofs.reserve(size_t(count));
