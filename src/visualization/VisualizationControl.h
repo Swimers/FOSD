@@ -60,6 +60,9 @@ public:
     void setScalarColoringEnabled(bool enabled);
     void setScalarMappingMode(ScalarMappingMode mode);
     void setScalarValueMode(ScalarValueMode mode);
+    QString accelerationStatusText() const;
+    bool isGpuDeformationActive() const;
+    void setAccelerationMode(const QString &mode);
     // For future nodal strain/temperature/etc. Hardware strain arrays must be
     // interpolated to model point IDs before passing through this generic port.
     bool setPointScalarField(const PointScalarField &field);
@@ -125,6 +128,7 @@ signals:
     void keyPointAxesSettingsChanged(const fosd::visualization::KeyPointAxesSettings &settings);
     void errorOccurred(const QString &message);
     void scalarColorSettingsChanged(const fosd::visualization::ScalarColorSettings &settings);
+    void gpuDeformationActiveChanged(bool active);
 
 private slots:
     void refreshResult();
@@ -132,6 +136,7 @@ private slots:
 
 private:
     void updateScalarColors();
+    void updateAccelerationPolicy();
     vtkRenderWindow *m_renderWindow = nullptr; // Borrowed; detach before host destroys it.
     vtkSmartPointer<vtkRenderer> m_renderer;
     std::unique_ptr<MeshManager> m_mesh;
@@ -149,6 +154,9 @@ private:
     QTimer *m_refreshTimer = nullptr; // GUI polls the latest result at 30 Hz.
     quint64 m_expectedModelRevision = 0;
     quint64 m_lastResultRevision = 0;
+    QString m_accelerationMode = QStringLiteral("auto");
+    int m_gpuMinVertexThreshold = 5000;
+    bool m_lastGpuActive = false;
 };
 
 } // namespace visualization

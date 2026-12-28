@@ -1,4 +1,6 @@
 #include "ScalarColorMapper.h"
+#include "DeformationPolyDataMapper.h"
+#include "GpuScalarReducer.h"
 #include <vtkDoubleArray.h>
 #include <vtkLookupTable.h>
 #include <vtkPointData.h>
@@ -29,10 +31,13 @@ bool validField(ScalarField field) {
 }
 } // namespace
 
-ScalarColorMapper::ScalarColorMapper() : m_lookupTable(vtkSmartPointer<vtkLookupTable>::New()) {
+ScalarColorMapper::ScalarColorMapper() : m_lookupTable(vtkSmartPointer<vtkLookupTable>::New()), m_reducer(std::make_unique<GpuScalarReducer>()) {
 }
 
 ScalarColorMapper::~ScalarColorMapper() = default;
+bool ScalarColorMapper::lastReductionUsedGpuCompute() const {
+    return m_reducer && m_reducer->lastReductionUsedGpuCompute();
+}
 bool ScalarColorMapper::setSettings(const ScalarColorSettings &settings, QString *error) {
     if (error)
         error->clear();
@@ -122,6 +127,77 @@ bool ScalarColorMapper::applyResult(const core::CalculationResultPtr &result,
         field.values.insert(field.values.constEnd(), point.key(), value);
     }
     return applyField(field, mesh, mapper, error);
+}
+
+bool ScalarColorMapper::applyGpuResult(const core::CalculationResultPtr &result,
+                                       vtkPolyData *displayMesh,
+                                       DeformationPolyDataMapper *mapper,
+                                       vtkRenderWindow *window,
+                                       GpuAccelerationTier tier,
+                                       QString *error) {
+    if (!result || !result->gpuDeferredPoints || !result->compiledModel || !mapper)
+        return fail(error, QStringLiteral("GPU scalar result lacks compiled deformation data"));
+    if (!m_settings.enabled || m_settings.field == ScalarField::Custom) {
+        clear(displayMesh, mapper);
+        return true;
+    }
+
+    const bool needReduction =
+        (m_settings.mappingMode == ScalarMappingMode::Normalized) ||
+        (m_settings.rangeMode == ColorRangeMode::Automatic);
+
+    double minimum = m_settings.minimum;
+    double maximum = m_settings.maximum;
+    if (needReduction) {
+        if (!m_reducer->reduce(*result->compiledModel, result->nodeDofs, m_settings.field,
+                               m_settings.valueMode, window, tier, minimum, maximum, error,
+                               displayMesh)) {
+            clear(displayMesh, mapper);
+            return false;
+        }
+    }
+
+    ScalarColorRange range;
+    range.dataMinimum = minimum;
+    range.dataMaximum = maximum;
+    double shaderMin = minimum;
+    double shaderMax = maximum;
+    if (m_settings.mappingMode == ScalarMappingMode::Normalized) {
+        range.lookupMinimum = 0.0;
+        range.lookupMaximum = 1.0;
+        // Vertex shader outputs raw physical scalars; normalize [dataMin, dataMax] -> [0, 1] in fragment shader.
+        shaderMin = minimum;
+        shaderMax = maximum;
+    } else if (m_settings.rangeMode == ColorRangeMode::Manual) {
+        range.lookupMinimum = m_settings.minimum;
+        range.lookupMaximum = m_settings.maximum;
+        shaderMin = range.lookupMinimum;
+        shaderMax = range.lookupMaximum;
+    } else {
+        range.lookupMinimum = minimum;
+        range.lookupMaximum = maximum;
+        if (minimum == maximum) {
+            const double padding = std::max(1.0, std::abs(minimum) * 1e-6);
+            if (std::isfinite(maximum + padding))
+                range.lookupMaximum += padding;
+            else
+                range.lookupMinimum -= padding;
+        }
+        shaderMin = range.lookupMinimum;
+        shaderMax = range.lookupMaximum;
+    }
+    m_lookupTable->SetNumberOfTableValues(256);
+    m_lookupTable->SetHueRange(m_settings.hueStart, m_settings.hueEnd);
+    m_lookupTable->SetTableRange(range.lookupMinimum, range.lookupMaximum);
+    m_lookupTable->ForceBuild();
+    mapper->SetScalarLookupTable(m_lookupTable);
+    mapper->SetScalarField(int(m_settings.field));
+    mapper->SetScalarValueMode(m_settings.valueMode == ScalarValueMode::Absolute ? 1 : 0);
+    mapper->SetScalarRange(shaderMin, shaderMax);
+    mapper->SetScalarColorEnabled(true);
+    mapper->ScalarVisibilityOff();
+    m_range = range;
+    return true;
 }
 
 bool ScalarColorMapper::applyField(const PointScalarField &field, 
@@ -245,6 +321,8 @@ bool ScalarColorMapper::applyField(const PointScalarField &field,
 }
 
 void ScalarColorMapper::clear(vtkPolyData *mesh, vtkPolyDataMapper *mapper) {
+    if (auto *deformationMapper = dynamic_cast<DeformationPolyDataMapper *>(mapper))
+        deformationMapper->SetScalarColorEnabled(false);
     if (mapper) {
         mapper->ScalarVisibilityOff();  // 关闭mapper映射
         mapper->ClearColorArrays();     // 清除内部色坐标与映射缓存

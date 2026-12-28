@@ -1,4 +1,5 @@
 #include "HYYIFE.h"
+#include "calculation/WeightCompiler.h"
 
 namespace fosd {
 namespace Calculation {
@@ -67,6 +68,12 @@ NodeDofs HYYIFE::calculateDofs(const Strain &strain) const {
         for (size_t column = 0; column < m_matrix[row].size(); ++column)
             dofs[row] += m_matrix[row][column] * component(strain, column);
     return dofs;
+}
+
+core::CompiledDeformationModelPtr HYYIFE::compileModelWeights(
+    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    return detail::compileBeamWeights(model, IFEId(), modelRevision, configurationRevision,
+                                      uint32_t(m_matrix.size()), 1400., 0.);
 }
 
 Displacement HYYIFE::calculateDisplacement(const Point3D &point, const NodeDofs &nodeDofs) const {

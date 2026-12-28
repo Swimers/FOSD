@@ -4,8 +4,14 @@ add_library(fosd_visualization STATIC
     interfaces/VisualizationTypes.h
     mesh/MeshManager.h 
     mesh/MeshManager.cpp
-    render/DeformationRenderer.h 
+    render/DeformationRenderer.h
     render/DeformationRenderer.cpp
+    render/GpuCapabilityProbe.h
+    render/GpuCapabilityProbe.cpp
+    render/GpuScalarReducer.h
+    render/GpuScalarReducer.cpp
+    render/DeformationPolyDataMapper.h
+    render/DeformationPolyDataMapper.cpp
     render/ScalarColorMapper.h 
     render/ScalarColorMapper.cpp
     marker/KeyPointManager.h 

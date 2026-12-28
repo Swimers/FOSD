@@ -6,7 +6,7 @@ Classic 工作台使用 View、Presenter 和 WorkbenchModel 分层组织交互�
 | --- | --- |
 | Classic 工作台 | [三层 MVP 架构](classic-mvp-ui-backend-connection.md)、[开发学习指南](classic-mvp-learning-guide.md)、[业务闭环与线程](formal-workbench-integration.md)、[界面源码目录](../../ui/FOSD-Classic-QWidgets/README.md) |
 | 通信与解算 | [协议解析与共享数据](protocol-integration.md)、[解算与模型接入](calculation-integration.md)、[数据存储](storage-integration.md) |
-| 三维可视化 | [渲染与标量映射](visualization-integration.md)、[关键点与拾取](keypoint-picking-integration.md)、[场景与相机](scene-environment-integration.md)、[早期架构设计稿](writing-block.md) |
+| 三维可视化 | [渲染与标量映射](visualization-integration.md)、[GPU 变形与着色加速](gpu-deformation-acceleration.md)、[关键点与拾取](keypoint-picking-integration.md)、[场景与相机](scene-environment-integration.md)、[早期架构设计稿](writing-block.md) |
 | 配置与数据边界 | [核心参数与运行时 INI](core-parameters.md)、[INI 读写接口](config-integration.md)、[公开源码与私有数据边界](private-data-boundary.md) |
 | 构建与独立助手 | [CMake 目标与依赖](build-structure.md)、[QML 通信助手](communication-assistant-QML.md)、[QWidgets 通信助手](communication-assistant-widgets.md) |
 

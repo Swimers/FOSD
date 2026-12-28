@@ -1,4 +1,5 @@
 #include "ImuBSplineIFE.h"
+#include "calculation/WeightCompiler.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -350,6 +351,27 @@ NodeDofs ImuBSplineIFE::calculateDofs(const Strain &measurements) const {
     if (!m_reference)
         return {};
     return m_solver->fitRelative(*m_reference, measurements);
+}
+
+core::CompiledDeformationModelPtr ImuBSplineIFE::compileModelWeights(
+    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    if (!m_solver->valid)
+        return nullptr;
+    const auto &s = m_solver->settings;
+    return detail::compileWeights(model, IFEId(), modelRevision, configurationRevision, ControlCount, 9,
+        [&](const Point3D &p, auto add, Displacement &) {
+            const double u = sampleCoordinate(p.x, s.firstSensorXMm, s.spacingXMm);
+            const double v = sampleCoordinate(p.y, s.firstSensorYMm, s.spacingYMm);
+            if (!insideDomain(u, v))
+                return false;
+            const int pu = std::min(PatchesX - 1, int(u / 2));
+            const int pv = std::min(PatchesY - 1, int(v / 2));
+            const auto row = patchTensorRow(pu, pv, quadBasis2(u - 2 * pu).value,
+                                            quadBasis2(v - 2 * pv).value);
+            for (uint32_t i = 0; i < row.size(); ++i)
+                add(i, 0, 0, 1000 * row[i]);
+            return true;
+        });
 }
 
 Displacement ImuBSplineIFE::calculateDisplacement(const Point3D &point, const NodeDofs &dofs) const {

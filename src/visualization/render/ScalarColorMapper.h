@@ -1,13 +1,18 @@
 #pragma once
 #include "visualization/interfaces/VisualizationTypes.h"
+#include "visualization/render/GpuCapabilityProbe.h"
 #include <vtkSmartPointer.h>
+#include <memory>
 class vtkDoubleArray;
 class vtkLookupTable;
 class vtkPolyData;
 class vtkPolyDataMapper;
+class vtkRenderWindow;
 
 namespace fosd {
 namespace visualization {
+class DeformationPolyDataMapper;
+class GpuScalarReducer;
 
 class ScalarColorMapper final {
 public:
@@ -21,6 +26,7 @@ public:
 
     ScalarColorSettings settings() const { return m_settings; }
     ScalarColorRange range() const { return m_range; }
+    bool lastReductionUsedGpuCompute() const;
 
     bool applyResult(const core::CalculationResultPtr &result, 
                      vtkPolyData *displayMesh,
@@ -30,6 +36,11 @@ public:
                     vtkPolyData *displayMesh,
                     vtkPolyDataMapper *mapper, 
                     QString *error = nullptr);
+    bool applyGpuResult(const core::CalculationResultPtr &result,
+                        vtkPolyData *displayMesh, DeformationPolyDataMapper *mapper,
+                        vtkRenderWindow *window = nullptr,
+                        GpuAccelerationTier tier = GpuAccelerationTier::CpuFallback,
+                        QString *error = nullptr);
     void clear(vtkPolyData *mesh = nullptr, 
                vtkPolyDataMapper *mapper = nullptr);
 
@@ -40,6 +51,7 @@ private:
     
     ScalarColorSettings m_settings;
     ScalarColorRange m_range;
+    std::unique_ptr<GpuScalarReducer> m_reducer;
 };
 } // namespace visualization
 } // namespace fosd

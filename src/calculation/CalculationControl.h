@@ -96,6 +96,7 @@ public slots:
     void initialize();
     void shutdown();
     void setRunning(bool enabled);
+    void setGpuDeformation(bool enabled);
     void configure(const fosd::Calculation::CalculationConfiguration &configuration);
     void setImuMountingOrder(const fosd::Calculation::ImuMountingOrder &order);
     void setImuReference(const fosd::core::FrameSnapshotPtr &snapshot);
@@ -122,6 +123,7 @@ signals:
     void imuMountingOrderAccepted(quint64 revision, bool changed);
 
 private:
+    void refreshCompiledWeights();
     void processFrameInternal(const core::FrameSnapshotPtr &snapshot, bool isReplay);
     void publishResult(const core::FrameSnapshotPtr &snapshot, const IFrameIFE &algorithm,
                        const NodeDofs &dofs, const Strain &strains = {}, bool isReplay = false);
@@ -149,6 +151,8 @@ private:
     ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;
     StrainCalibration *m_calibration = nullptr;
     core::ModelDataPtr m_model;
+    core::CompiledDeformationModelPtr m_compiledWeights;
+    bool m_gpuDeformationEnabled = false;
     core::PointMap m_externalPoints;
     core::FrameSnapshotPtr m_seenFrame;
     quint64 m_modelRevision = 0;
@@ -183,6 +187,7 @@ public:
     quint64 setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm, const Strain &reference);
     void setRunning(bool enabled);
     void setModel(const core::ModelData &model);
+    void setGpuDeformationEnabled(bool enabled);
     void clearModel();
     // Register external displayed points (ID -> original {x,y,z} in mm) so
     // each solved frame also evaluates their deformed coordinates/displacements.

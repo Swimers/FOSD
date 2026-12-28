@@ -16,6 +16,9 @@ public:
     bool isValid() const {
         return !m_transfer.empty();
     }
+    bool supportsLinearWeightCompilation() const override { return true; }
+    core::CompiledDeformationModelPtr compileModelWeights(
+        const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const override;
     QString IFEId() const override {
         return QStringLiteral("YZX.Five.IFE");
     }

@@ -295,6 +295,8 @@ void ParameterCodec<visualization::VisualizationRuntimeSettings>::fields(
     ParameterArchive &archive, visualization::VisualizationRuntimeSettings &value) {
     archive.field("deformationScale", value.deformationScale);
     archive.field("refreshIntervalMs", value.refreshIntervalMs);
+    archive.field("accelerationMode", value.accelerationMode);
+    archive.field("gpuMinVertexThreshold", value.gpuMinVertexThreshold);
 }
 
 QString ParameterCodec<visualization::SelectionStyleSettings>::section() {

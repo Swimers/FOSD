@@ -5,12 +5,36 @@
 #include "FOSD-Classic-QWidgets/features/imu/views/ImuAcquisitionView.h"
 #include <QVTKOpenGLNativeWidget.h>
 #include <vtkGenericOpenGLRenderWindow.h>
+#include <QOpenGLContext>
+#include <QSurfaceFormat>
 #include <QTimer>
 #include <QComboBox>
 #include <QEvent>
+#include <utility>
 #include "ui_WorkbenchRenderSurface.h"
 
 namespace {
+QSurfaceFormat preferredVtkSurfaceFormat() {
+    static const QSurfaceFormat cached = []() {
+        const auto base = QVTKOpenGLNativeWidget::defaultFormat();
+        for (const auto &ver : {std::pair<int, int>{4, 3}, std::pair<int, int>{3, 3}}) {
+            QSurfaceFormat candidate = base;
+            candidate.setVersion(ver.first, ver.second);
+            candidate.setProfile(QSurfaceFormat::CoreProfile);
+            QOpenGLContext ctx;
+            ctx.setFormat(candidate);
+            if (ctx.create()) {
+                const auto actual = ctx.format();
+                if (actual.majorVersion() > ver.first ||
+                    (actual.majorVersion() == ver.first && actual.minorVersion() >= ver.second)) {
+                    return candidate;
+                }
+            }
+        }
+        return base;
+    }();
+    return cached;
+}
 // VTK 9.7's QVTKOpenGLNativeWidget::event() forwards events to
 // QVTKRenderWindowAdapter without checking isEnabled(), so guard against
 // direct sendEvent/postEvent calls while the viewport is disabled.
@@ -55,6 +79,7 @@ ClassicWorkbench::ClassicWorkbench(QWidget *parent)
     auto *surface = new QWidget(renderHost());
     Ui::WorkbenchRenderSurface renderUi;
     renderUi.setupUi(surface);
+    renderUi.workbenchVtkSurface->setFormat(preferredVtkSurfaceFormat());
     renderUi.workbenchVtkSurface->setRenderWindow(m_renderWindow);
     renderUi.workbenchVtkSurface->installEventFilter(
         new DisabledVtkInputFilter(renderUi.workbenchVtkSurface));

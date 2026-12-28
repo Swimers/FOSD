@@ -169,6 +169,8 @@ namespace visualization {
 struct VisualizationRuntimeSettings {
     double deformationScale = 1.0;
     int refreshIntervalMs = 33;
+    QString accelerationMode = QStringLiteral("auto");
+    int gpuMinVertexThreshold = 5000;
 };
 
 enum class ScalarField { DisplacementX, DisplacementY, DisplacementZ, Magnitude, Custom };

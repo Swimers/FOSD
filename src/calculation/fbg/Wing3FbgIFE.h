@@ -39,6 +39,9 @@ public:
         return m_settings;
     }
 
+    bool supportsLinearWeightCompilation() const override { return true; }
+    core::CompiledDeformationModelPtr compileModelWeights(
+        const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const override;
     QString IFEId() const override;
     // Strictly requires 3 finite calibrated strain values. Returns empty on failure.
     NodeDofs calculateDofs(const Strain &strain) const override;

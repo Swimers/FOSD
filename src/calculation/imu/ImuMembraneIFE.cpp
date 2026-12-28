@@ -1,4 +1,5 @@
 #include "ImuMembraneIFE.h"
+#include "calculation/WeightCompiler.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -719,6 +720,31 @@ NodeDofs ImuMembraneIFE::calculateDofs(const Strain &measurements) const {
     if (!m_reference)
         return {};
     return m_solver->solve(*m_reference, measurements);
+}
+
+core::CompiledDeformationModelPtr ImuMembraneIFE::compileModelWeights(
+    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    if (!m_solver->valid)
+        return nullptr;
+    return detail::compileWeights(model, IFEId(), modelRevision, configurationRevision,
+        NodeCount * 3, surfaceType() == SurfaceType::Q8 ? 24 : NodeCount * 3,
+        [&](const Point3D &p, auto add, Displacement &offset) {
+            if (!m_solver->settings.containsXY(p.x, p.y))
+                return false;
+            const double x = std::clamp(p.x * .1, m_solver->x0, m_solver->x1);
+            const double y = std::clamp(p.y * .1, m_solver->y0, m_solver->y1);
+            BasisRow basis{}, du{}, dv{};
+            m_solver->evalBasis(x, y, basis, du, dv);
+            // Nodal coordinates are cm. Preserve the domain tolerance clamp at the edges.
+            offset = {-10 * x, -10 * y, -p.z};
+            for (uint32_t i = 0; i < NodeCount; ++i) {
+                const double w = 10 * basis[i];
+                add(3 * i, w, 0, 0);
+                add(3 * i + 1, 0, w, 0);
+                add(3 * i + 2, 0, 0, w);
+            }
+            return true;
+        });
 }
 
 Displacement ImuMembraneIFE::calculateDisplacement(const Point3D &point,

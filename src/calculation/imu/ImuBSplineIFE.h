@@ -32,6 +32,9 @@ public:
     bool setReferenceFrame(const core::ImuFrame &frame);
     NodeDofs calculateFrameDofs(const core::ImuFrame &frame) const;
 
+    bool supportsLinearWeightCompilation() const override { return true; }
+    core::CompiledDeformationModelPtr compileModelWeights(
+        const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const override;
     QString IFEId() const override;
     // Packed [w,x,y,z] quaternions in ascending bus address order. Empty on failure.
     NodeDofs calculateDofs(const Strain &measurements) const override;

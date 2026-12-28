@@ -253,7 +253,9 @@ bool validateParameter(const visualization::PickingSettings &v, bool ready, QStr
 template <>
 bool validateParameter(const visualization::VisualizationRuntimeSettings &v, bool, QString *error) {
     if (std::isfinite(v.deformationScale) && v.refreshIntervalMs > 0 &&
-        v.refreshIntervalMs <= 10000)
+        v.refreshIntervalMs <= 10000 && v.gpuMinVertexThreshold >= 0 &&
+        (v.accelerationMode == QStringLiteral("auto") || v.accelerationMode == QStringLiteral("gpu") ||
+         v.accelerationMode == QStringLiteral("cpu")))
         return true;
     if (error)
         *error = "Invalid visualization scale or refresh interval";

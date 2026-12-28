@@ -4,6 +4,7 @@
 
 #include "mesh/MeshManager.h"
 #include "render/DeformationRenderer.h"
+#include "render/DeformationPolyDataMapper.h"
 #include "render/ScalarColorMapper.h"
 #include "marker/KeyPointManager.h"
 #include "interaction/PointPicker.h"
@@ -64,6 +65,11 @@ VisualizationControl::VisualizationControl(QObject *parent, vtkRenderWindow *ren
     BackgroundSettings saved3;
     if (!parameters.initialize(&saved3, &parameterError) || !m_scene->setBackgroundSettings(saved3, &parameterError))
         QMetaObject::invokeMethod(this, "errorOccurred", Qt::QueuedConnection, Q_ARG(QString, parameterError));
+    VisualizationRuntimeSettings savedRuntime;
+    if (parameters.initialize(&savedRuntime, &parameterError)) {
+        m_accelerationMode = savedRuntime.accelerationMode;
+        m_gpuMinVertexThreshold = savedRuntime.gpuMinVertexThreshold;
+    }
     WorldSettings saved4;
     if (!parameters.initialize(&saved4, &parameterError) || !m_scene->setWorldSettings(saved4, &parameterError))
         QMetaObject::invokeMethod(this, "errorOccurred", Qt::QueuedConnection, Q_ARG(QString, parameterError));
@@ -129,6 +135,8 @@ bool VisualizationControl::attach(vtkRenderWindow *window) {
 
     m_renderWindow = window;
     m_renderWindow->AddRenderer(m_renderer);
+    m_renderWindow->Render();
+    updateAccelerationPolicy();
 
     // 绑定交互器
     vtkRenderWindowInteractor *interactor = m_renderWindow->GetInteractor();
@@ -191,6 +199,7 @@ bool VisualizationControl::loadModel(const QString &path) {
     m_colorResult.reset();
     m_customField = PointScalarField();
     m_deformation->setOriginalMesh(m_mesh->originalMesh());
+    updateAccelerationPolicy();
     m_deformation->actor()->GetProperty()->SetColor(m_modelColor.data());
     m_renderer->AddActor(m_deformation->actor());
     m_keyPoints->setModel(originalModel(), m_deformation->displayMesh());
@@ -268,24 +277,36 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
         result->revision <= m_lastResultRevision)
         return;
 
+    if (m_renderWindow && m_deformation &&
+        m_deformation->gpuCapabilities().fallbackReason ==
+            QStringLiteral("OpenGL context is not ready yet"))
+        updateAccelerationPolicy();
+
+    const bool deferred = result->gpuDeferredPoints;
+    if (deferred && (!result->compiledModel || result->nodeDofs.isEmpty())) {
+        emit errorOccurred(QStringLiteral("Deferred result lacks compiled deformation data"));
+        return;
+    }
     const bool direct = result->geometrySource == core::GeometrySource::SurfacePositions;
     const auto &coordinates = direct ? result->deformedModel : result->displacementMap;
-    if (coordinates.size() != originalModel()->size()) {
+    if (!deferred && coordinates.size() != originalModel()->size()) {
         emit errorOccurred(QStringLiteral("Result point count does not match the model"));
         return;
     }
-
-    for (auto point = originalModel()->constBegin(); point != originalModel()->constEnd();
-         ++point) {
-        const auto xyz = coordinates.value(point.key());
-        if (xyz.size() != 3 || !std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) ||
-            !std::isfinite(xyz[2])) {
-            emit errorOccurred(direct ? QStringLiteral("Invalid reconstructed model position")
-                                      : QStringLiteral("Invalid model displacement"));
-            return;
+    if (!deferred) {
+        for (auto point = originalModel()->constBegin(); point != originalModel()->constEnd();
+             ++point) {
+            const auto xyz = coordinates.value(point.key());
+            if (xyz.size() != 3 || !std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) ||
+                !std::isfinite(xyz[2])) {
+                emit errorOccurred(direct ? QStringLiteral("Invalid reconstructed model position")
+                                          : QStringLiteral("Invalid model displacement"));
+                return;
+            }
         }
     }
     m_deformation->applyResult(result);
+    m_picker->setDeformationScale(m_deformation->deformationScale());
     m_picker->setResult(result);
     m_keyPoints->setResult(result);
     m_keyPoints->updatePositions();
@@ -294,6 +315,8 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
     updateScalarColors();
     m_lastResultRevision = result->revision;
     emit displayedPointsUpdated();
+    if (m_renderer && isGpuDeformationActive())
+        m_renderer->ResetCameraClippingRange();
     if (m_renderWindow)
         m_renderWindow->Render();
 }
@@ -309,12 +332,59 @@ void VisualizationControl::setDeformationScale(double scale) {
     if (!std::isfinite(scale))
         return;
     m_deformation->setDeformationScale(scale);
+    m_picker->setDeformationScale(scale);
     m_keyPoints->setDeformationScale(scale);
     m_keyPoints->updatePositions();
     m_picker->refreshSelection();
     emit displayedPointsUpdated();
+    if (m_renderer && isGpuDeformationActive())
+        m_renderer->ResetCameraClippingRange();
     if (m_renderWindow)
         m_renderWindow->Render();
+}
+
+QString VisualizationControl::accelerationStatusText() const {
+    if (!m_deformation)
+        return QStringLiteral("CPU");
+    const auto &caps = m_deformation->gpuCapabilities();
+    if (isGpuDeformationActive()) {
+        return QStringLiteral("GPU (OpenGL %1.%2 · %3)")
+            .arg(caps.glMajor)
+            .arg(caps.glMinor)
+            .arg(caps.renderer.isEmpty() ? QStringLiteral("OpenGL") : caps.renderer);
+    }
+    if (!caps.fallbackReason.isEmpty())
+        return QStringLiteral("CPU (%1)").arg(caps.fallbackReason);
+    return QStringLiteral("CPU (%1)").arg(m_accelerationMode);
+}
+bool VisualizationControl::isGpuDeformationActive() const {
+    return m_deformation && m_deformation->isGpuDeformationActive();
+}
+void VisualizationControl::setAccelerationMode(const QString &mode) {
+    if (mode != QStringLiteral("auto") && mode != QStringLiteral("gpu") && mode != QStringLiteral("cpu"))
+        return;
+    VisualizationRuntimeSettings settings;
+    QString error;
+    config::ParameterStore store;
+    if (!store.initialize(&settings, &error)) { emit errorOccurred(error); return; }
+    settings.accelerationMode = mode;
+    settings.gpuMinVertexThreshold = m_gpuMinVertexThreshold;
+    settings.deformationScale = m_deformation->deformationScale();
+    if (!store.write(settings, true, &error)) { emit errorOccurred(error); return; }
+    m_accelerationMode = mode;
+    updateAccelerationPolicy();
+}
+void VisualizationControl::updateAccelerationPolicy() {
+    if (!m_deformation || !m_renderWindow)
+        return;
+    m_deformation->probeGpuCapabilities(m_renderWindow);
+    const auto model = originalModel();
+    const bool capable = m_deformation->gpuCapabilities().tier != GpuAccelerationTier::CpuFallback;
+    const bool active = capable && m_accelerationMode != QStringLiteral("cpu") &&
+        (m_accelerationMode == QStringLiteral("gpu") || (model && model->size() >= m_gpuMinVertexThreshold));
+    m_deformation->setGpuPreferred(active);
+    const bool now = m_deformation->isGpuDeformationActive();
+    if (now != m_lastGpuActive) { m_lastGpuActive = now; emit gpuDeformationActiveChanged(now); }
 }
 
 void VisualizationControl::resetDeformation() {
@@ -443,14 +513,22 @@ void VisualizationControl::updateScalarColors() {
         return;
     const auto settings = m_colors->settings();
     const bool hasDisplacements = m_colorResult &&
-        m_colorResult->geometrySource == core::GeometrySource::Displacement;
+        (m_colorResult->geometrySource == core::GeometrySource::Displacement ||
+         m_colorResult->gpuDeferredPoints);
     if (!settings.enabled || (settings.field != ScalarField::Custom && !hasDisplacements) ||
         (settings.field == ScalarField::Custom && m_customField.id.isEmpty())) {
         m_colors->clear(mesh, mapper);
         return;
     }
     QString error;
-    const bool ok = settings.field == ScalarField::Custom
+    auto *deformationMapper = dynamic_cast<DeformationPolyDataMapper *>(mapper);
+    const bool gpuDeferred = m_colorResult && m_colorResult->gpuDeferredPoints &&
+        m_deformation->isGpuDeformationActive() && settings.field != ScalarField::Custom &&
+        deformationMapper;
+    const bool ok = gpuDeferred
+                        ? m_colors->applyGpuResult(m_colorResult, mesh, deformationMapper,
+                                                   m_renderWindow, m_deformation->gpuCapabilities().tier, &error)
+                        : settings.field == ScalarField::Custom
                         ? m_colors->applyField(m_customField, mesh, mapper, &error)
                         : m_colors->applyResult(m_colorResult, mesh, mapper, &error);
     if (!ok)
@@ -572,6 +650,23 @@ QVector<PickedPointInfo> VisualizationControl::displayedPointInfos() const {
                 info.originalPositionMm[axis] = raw[axis];
             mesh->GetPoint(point.pointId, info.displayPositionMm.data());
             if (m_colorResult) {
+                if (m_colorResult->gpuDeferredPoints && m_colorResult->compiledModel) {
+                    const std::vector<double> dofs(m_colorResult->nodeDofs.cbegin(), m_colorResult->nodeDofs.cend());
+                    std::array<double, 3> value{};
+                    if (m_colorResult->compiledModel->evaluatePointByIdMm(core::PointId(point.pointId), dofs.data(), dofs.size(), value)) {
+                        if (m_colorResult->geometrySource == core::GeometrySource::SurfacePositions) {
+                            info.displayPositionMm = value;
+                            info.displacementMm = {{0.0, 0.0, value[2] - raw[2]}};
+                        } else {
+                            info.displacementMm = value;
+                            for (int axis = 0; axis < 3; ++axis)
+                                info.displayPositionMm[axis] = raw[axis] + m_deformation->deformationScale() * value[axis];
+                        }
+                    }
+                    info.valid = true;
+                    result.append(info);
+                    continue;
+                }
                 const auto delta = m_colorResult->displacementMap.value(point.pointId);
                 if (delta.size() == 3)
                     for (int axis = 0; axis < 3; ++axis)
