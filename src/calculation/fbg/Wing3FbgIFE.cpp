@@ -1,4 +1,5 @@
 #include "Wing3FbgIFE.h"
+#include "calculation/WeightCompiler.h"
 #include <cmath>
 #include <limits>
 
@@ -143,6 +144,14 @@ NodeDofs Wing3FbgIFE::calculateDofs(const Strain &strain) const {
         for (size_t col = 0; col < SensorCount; ++col)
             dofs[row] += m_matrix[row][col] * strain[col];
     return dofs;
+}
+
+core::CompiledDeformationModelPtr Wing3FbgIFE::compileModelWeights(
+    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    if (!m_valid)
+        return nullptr;
+    return detail::compileBeamWeights(model, IFEId(), modelRevision, configurationRevision,
+                                      DofCount, m_settings.wingLengthMm, m_settings.neutralPlaneZMm);
 }
 
 Displacement Wing3FbgIFE::calculateDisplacement(const Point3D &point,

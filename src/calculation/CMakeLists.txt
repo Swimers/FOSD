@@ -1,6 +1,7 @@
 add_library(fosd_calculation STATIC
     CalculationControl.cpp
     CalculationControl.h
+    WeightCompiler.h
     interfaces/IFrameIFE.h
     calibration/StrainCalibration.cpp
     calibration/StrainCalibration.h

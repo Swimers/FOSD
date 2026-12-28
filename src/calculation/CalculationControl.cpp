@@ -68,12 +68,36 @@ void CalculationWorker::initialize() {
 
 void CalculationWorker::setRunning(bool enabled) { m_running = enabled; m_seenFrame.reset(); }
 
+void CalculationWorker::setGpuDeformation(bool enabled) { m_gpuDeformationEnabled = enabled; }
+
+void CalculationWorker::refreshCompiledWeights() {
+    m_compiledWeights.reset();
+    if (!m_model)
+        return;
+    if (m_method == ReconstructionMethod::ImuBSplineSurface) {
+        m_compiledWeights = ImuBSplineSurface::compileModelWeights(
+            *m_model, m_modelRevision, m_configurationRevision);
+        return;
+    }
+    const IFrameIFE *algorithm = isImuMembraneMethod(m_method)
+        ? static_cast<const IFrameIFE *>(m_imuMembraneAlgorithm.get())
+        : (m_method == ReconstructionMethod::ImuBSpline
+               ? static_cast<const IFrameIFE *>(m_imuDisplacementAlgorithm.get())
+               : fbgAlgorithm());
+    if (algorithm && algorithm->supportsLinearWeightCompilation())
+        m_compiledWeights = algorithm->compileModelWeights(
+            *m_model, m_modelRevision, m_configurationRevision);
+}
+
 quint64 CalculationWorker::selectReconstructionMethod(ReconstructionMethod method) {
     m_method = method;
+    m_compiledWeights.reset();
     m_methodCode.store(int(method), std::memory_order_relaxed);
     m_output->clear();
     m_seenFrame.reset();
-    return ++m_configurationRevision;
+    ++m_configurationRevision;
+    refreshCompiledWeights();
+    return m_configurationRevision;
 }
 
 quint64 CalculationWorker::setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm,
@@ -81,9 +105,12 @@ quint64 CalculationWorker::setYzxProfile(std::shared_ptr<const YzxFiveIFE> algor
     m_yzx = std::move(algorithm);
     m_yzxReference = reference;
     m_yzxCalibrationConfigured = false;
+    m_compiledWeights.reset();
     m_seenFrame.reset();
     m_output->clear();
-    return ++m_configurationRevision;
+    ++m_configurationRevision;
+    refreshCompiledWeights();
+    return m_configurationRevision;
 }
 
 const IFrameIFE *CalculationWorker::fbgAlgorithm() const {
@@ -120,12 +147,15 @@ void CalculationWorker::configure(const CalculationConfiguration &configuration)
         m_output->clear();
     }
     m_algorithm = std::move(algorithm);
+    m_compiledWeights.reset();
     m_wing3Algorithm.reset(new Wing3FbgIFE);
     m_yzxCalibrationConfigured = m_method == ReconstructionMethod::YzxFiveIfe;
     m_calibration->setCalibrationStrainData(configuration.strainCalibration);
     m_calibration->setCalibrationChannelData(configuration.channelCalibration);
     m_seenFrame.reset();
-    emit configurationAccepted(++m_configurationRevision);
+    ++m_configurationRevision;
+    refreshCompiledWeights();
+    emit configurationAccepted(m_configurationRevision);
 }
 
 void CalculationWorker::setImuMountingOrder(const ImuMountingOrder &order) {
@@ -176,6 +206,7 @@ void CalculationWorker::setImuReference(const core::FrameSnapshotPtr &snapshot) 
             return;
         }
         m_imuMembraneAlgorithm = std::move(algorithm);
+        m_compiledWeights.reset();
         emit configurationAccepted(selectReconstructionMethod(m_method));
         return;
     }
@@ -188,6 +219,7 @@ void CalculationWorker::setImuReference(const core::FrameSnapshotPtr &snapshot) 
         return;
     }
     m_imuDisplacementAlgorithm = std::move(algorithm);
+    m_compiledWeights.reset();
     emit configurationAccepted(selectReconstructionMethod(ReconstructionMethod::ImuBSpline));
 }
 
@@ -199,7 +231,9 @@ void CalculationWorker::setModel(const core::ModelData &model) {
     }
     m_model = std::make_shared<const core::ModelData>(model);
     m_seenFrame.reset();
-    emit modelAccepted(++m_modelRevision);
+    ++m_modelRevision;
+    refreshCompiledWeights();
+    emit modelAccepted(m_modelRevision);
 }
 
 void CalculationWorker::pollLatest() {
@@ -221,6 +255,7 @@ void CalculationWorker::pollLatest() {
 
 void CalculationWorker::clearModel() {
     m_model.reset();
+    m_compiledWeights.reset();
     m_output->clear();
     m_seenFrame.reset();
 }
@@ -531,7 +566,7 @@ void CalculationWorker::processFrameInternal(const core::FrameSnapshotPtr &snaps
 
 void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
                                       const IFrameIFE &algorithm, const NodeDofs &dofs,
-                                      const Strain &strains, bool isReplay) {  //计算发布位移数据
+                                      const Strain &strains, bool isReplay) {
     core::CalculationResult result;
     result.sourceFrame = snapshot;
     result.algorithmId = algorithm.IFEId();
@@ -539,36 +574,61 @@ void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
     result.configurationRevision = m_configurationRevision;
     result.strains = QVector<double>(strains.cbegin(), strains.cend());
     result.nodeDofs = QVector<double>(dofs.cbegin(), dofs.cend());
-
-    for (auto point = m_model->constBegin(); point != m_model->constEnd(); ++point) {
-        const auto &xyz = point.value();
-        Point3D position;
-        position.x = xyz[0];
-        position.y = xyz[1];
-        position.z = xyz[2];
-        const Displacement displacement = algorithm.calculateDisplacement(position, dofs);
-        QVector<double> delta(3), deformed(3);
-        for (int axis = 0; axis < 3; ++axis) {
-            delta[axis] = displacement[size_t(axis)] * 1000.0;
-            deformed[axis] = xyz[axis] + delta[axis];
-            if (!std::isfinite(delta[axis]) || !std::isfinite(deformed[axis])) {
-                reportError(QStringLiteral("interpolation"),
-                            QStringLiteral("Nonfinite model result at point %1").arg(point.key()),
-                            snapshot->revision);
-                return;
-            }
+    result.compiledModel = m_compiledWeights;
+    const std::vector<double> dofVector(dofs.cbegin(), dofs.cend());
+    if (m_compiledWeights) {
+        if (!std::all_of(dofVector.begin(), dofVector.end(),
+                         [](double value) { return std::isfinite(value); })) {
+            reportError(QStringLiteral("interpolation"), QStringLiteral("Nonfinite DOF frame"),
+                        snapshot ? snapshot->revision : 0);
+            return;
         }
-        result.displacementMap.insert(point.key(), delta);
-        result.deformedModel.insert(point.key(), deformed);
+        if (m_gpuDeformationEnabled) {
+            result.gpuDeferredPoints = true;
+        } else if (!m_compiledWeights->evaluateAllMm(dofVector.data(), dofVector.size(),
+                                                     result.flatDisplacementsMm)) {
+            reportError(QStringLiteral("interpolation"), QStringLiteral("Nonfinite compiled model result"),
+                        snapshot ? snapshot->revision : 0);
+            return;
+        }
     }
-    for (auto point = m_externalPoints.constBegin(); point != m_externalPoints.constEnd();
-         ++point) {
+
+    if (!result.gpuDeferredPoints) {
+        uint32_t vertexIndex = 0;
+        for (auto point = m_model->constBegin(); point != m_model->constEnd(); ++point, ++vertexIndex) {
+            const auto &xyz = point.value();
+            QVector<double> delta(3), deformed(3);
+            if (!result.flatDisplacementsMm.empty()) {
+                const double *flat = result.flatDisplacementsMm.data() + size_t(vertexIndex) * 3;
+                for (int axis = 0; axis < 3; ++axis) {
+                    delta[axis] = flat[axis];
+                    deformed[axis] = xyz[axis] + delta[axis];
+                }
+            } else {
+                const Displacement displacement = algorithm.calculateDisplacement(
+                    {xyz[0], xyz[1], xyz[2]}, dofs);
+                for (int axis = 0; axis < 3; ++axis) {
+                    delta[axis] = displacement[size_t(axis)] * 1000.0;
+                    deformed[axis] = xyz[axis] + delta[axis];
+                }
+            }
+            for (int axis = 0; axis < 3; ++axis) {
+                if (!std::isfinite(delta[axis]) || !std::isfinite(deformed[axis])) {
+                    reportError(QStringLiteral("interpolation"),
+                                QStringLiteral("Nonfinite model result at point %1").arg(point.key()),
+                                snapshot ? snapshot->revision : 0);
+                    return;
+                }
+            }
+            result.displacementMap.insert(point.key(), delta);
+            result.deformedModel.insert(point.key(), deformed);
+        }
+    }
+
+    for (auto point = m_externalPoints.constBegin(); point != m_externalPoints.constEnd(); ++point) {
         const auto &xyz = point.value();
-        Point3D position;
-        position.x = xyz[0];
-        position.y = xyz[1];
-        position.z = xyz[2];
-        const Displacement displacement = algorithm.calculateDisplacement(position, dofs);
+        const Displacement displacement = algorithm.calculateDisplacement(
+            {xyz[0], xyz[1], xyz[2]}, dofs);
         QVector<double> delta(3), deformed(3);
         bool finite = true;
         for (int axis = 0; axis < 3; ++axis) {
@@ -584,7 +644,6 @@ void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
             result.externalDeformedModel.insert(point.key(), deformed);
         }
     }
-    // Publish only after every point succeeded. Never deform the previous result.
     const auto published = m_output->publish(std::move(result));
     emit resultReady(published);
     if (!isReplay)
@@ -610,8 +669,13 @@ void CalculationWorker::publishSurfaceHeights(const core::FrameSnapshotPtr &snap
     if (size_t(heightsVec.size()) != heights.size()) {
         reportError(QStringLiteral("replay"),
                     QStringLiteral("Expected %1 surface control heights, got %2")
-                        .arg(int(heights.size()))
-                        .arg(heightsVec.size()),
+                        .arg(int(heights.size())).arg(heightsVec.size()),
+                    snapshot ? snapshot->revision : 0);
+        return;
+    }
+    if (!std::all_of(heightsVec.cbegin(), heightsVec.cend(),
+                     [](double value) { return std::isfinite(value); })) {
+        reportError(QStringLiteral("interpolation"), QStringLiteral("Nonfinite surface DOF frame"),
                     snapshot ? snapshot->revision : 0);
         return;
     }
@@ -623,19 +687,39 @@ void CalculationWorker::publishSurfaceHeights(const core::FrameSnapshotPtr &snap
     result.configurationRevision = m_configurationRevision;
     result.geometrySource = core::GeometrySource::SurfacePositions;
     result.nodeDofs = heightsVec;
-    for (auto point = m_model->constBegin(); point != m_model->constEnd(); ++point) {
-        const auto &xyz = point.value();
-        const double z = ImuBSplineSurface::heightMm(xyz[0], xyz[1], heights);
-        if (!std::isfinite(z)) {
-            reportError(QStringLiteral("interpolation"),
-                        QStringLiteral("Invalid surface height at point %1").arg(point.key()),
+    result.compiledModel = m_compiledWeights;
+    const std::vector<double> dofVector(heightsVec.cbegin(), heightsVec.cend());
+    if (m_compiledWeights) {
+        if (m_gpuDeformationEnabled) {
+            result.gpuDeferredPoints = true;
+        } else if (!m_compiledWeights->evaluateAllMm(dofVector.data(), dofVector.size(),
+                                                     result.flatDisplacementsMm)) {
+            reportError(QStringLiteral("interpolation"), QStringLiteral("Nonfinite surface result"),
                         snapshot ? snapshot->revision : 0);
             return;
         }
-        result.deformedModel.insert(point.key(), {xyz[0], xyz[1], z});
     }
-    for (auto point = m_externalPoints.constBegin(); point != m_externalPoints.constEnd();
-         ++point) {
+    if (!result.gpuDeferredPoints) {
+        uint32_t vertexIndex = 0;
+        for (auto point = m_model->constBegin(); point != m_model->constEnd(); ++point, ++vertexIndex) {
+            const auto &xyz = point.value();
+            double x = xyz[0], y = xyz[1], z = 0.0;
+            if (!result.flatDisplacementsMm.empty()) {
+                const double *flat = result.flatDisplacementsMm.data() + size_t(vertexIndex) * 3;
+                x = flat[0]; y = flat[1]; z = flat[2];
+            } else {
+                z = ImuBSplineSurface::heightMm(x, y, heights);
+            }
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+                reportError(QStringLiteral("interpolation"),
+                            QStringLiteral("Invalid surface height at point %1").arg(point.key()),
+                            snapshot ? snapshot->revision : 0);
+                return;
+            }
+            result.deformedModel.insert(point.key(), {x, y, z});
+        }
+    }
+    for (auto point = m_externalPoints.constBegin(); point != m_externalPoints.constEnd(); ++point) {
         const auto &xyz = point.value();
         const double z = ImuBSplineSurface::heightMm(xyz[0], xyz[1], heights);
         if (std::isfinite(z))
@@ -777,6 +861,11 @@ quint64 CalculationControl::setYzxProfile(std::shared_ptr<const YzxFiveIFE> algo
         revision = m_worker->setYzxProfile(algorithm, reference);
     }, Qt::BlockingQueuedConnection);
     return revision;
+}
+
+void CalculationControl::setGpuDeformationEnabled(bool enabled) {
+    QMetaObject::invokeMethod(m_worker, "setGpuDeformation", Qt::BlockingQueuedConnection,
+                              Q_ARG(bool, enabled));
 }
 
 void CalculationControl::setModel(const core::ModelData &model) {

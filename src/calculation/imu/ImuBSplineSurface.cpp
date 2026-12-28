@@ -1,4 +1,5 @@
 #include "ImuBSplineSurface.h"
+#include "calculation/WeightCompiler.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -255,6 +256,25 @@ bool ImuBSplineSurface::fit(const core::ImuFrame &frame, ControlHeights &heights
         }
     }
     return SurfaceSystem(matrix).solve(rhs, heightsMm);
+}
+
+core::CompiledDeformationModelPtr ImuBSplineSurface::compileModelWeights(
+    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) {
+    return detail::compileWeights(model, QStringLiteral("IMU.BSpline.Surface"), modelRevision,
+        configurationRevision, Anchor, 9, [](const Point3D &p, auto add, Displacement &offset) {
+            if (!containsXY(p.x, p.y))
+                return false;
+            offset = {p.x, p.y, 0};
+            const double u = (p.x - OriginX) / Spacing;
+            const double v = (p.y - OriginY) / Spacing;
+            const int pu = std::min(PatchesX - 1, int(u / 2));
+            const int pv = std::min(PatchesY - 1, int(v / 2));
+            const auto row = patchTensor(pu, pv, quadBasis2(u - 2 * pu).values,
+                                         quadBasis2(v - 2 * pv).values);
+            for (uint32_t i = 0; i < row.size(); ++i)
+                add(i, 0, 0, row[i]);
+            return true;
+        }, core::GeometrySource::SurfacePositions);
 }
 
 double ImuBSplineSurface::heightMm(double xMm, double yMm, const ControlHeights &heightsMm) {

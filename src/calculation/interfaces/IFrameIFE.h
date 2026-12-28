@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/models/ModelData.h"
 #include <vector>
 #include <array>
 #include <QString>
@@ -23,6 +24,12 @@ public:
     virtual ~IFrameIFE() = default;
 
     virtual QString IFEId() const = 0;
+
+    virtual bool supportsLinearWeightCompilation() const { return false; }
+    virtual core::CompiledDeformationModelPtr compileModelWeights(
+        const core::ModelData &, quint64, quint64) const {
+        return nullptr;
+    }
 
     // Intermediate data is opaque to callers. Matrix setup and numerical
     // details belong to each algorithm, not the orchestration interface.

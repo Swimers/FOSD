@@ -1,6 +1,8 @@
 #include "DeformationRenderer.h"
 
 #include <vtkActor.h>
+#include <vtkDataArray.h>
+#include <cmath>
 #include <vtkPolyData.h>
 #include <vtkPolyDataMapper.h>
 #include <vtkPoints.h>
@@ -35,11 +37,35 @@ void DeformationRenderer::applyResult(const core::CalculationResultPtr &result) 
     if (!m_originalMesh)
         return;
 
+    const vtkIdType pointCount = m_originalMesh->GetNumberOfPoints();
+    const bool flat = result && result->flatDisplacementsMm.size() == size_t(pointCount) * 3;
+    if (flat) {
+        auto points = m_displayMesh->GetPoints();
+        if (points && points->GetDataType() == VTK_DOUBLE) {
+            auto *data = static_cast<double *>(points->GetData()->GetVoidPointer(0));
+            for (vtkIdType id = 0; id < pointCount; ++id) {
+                const auto *value = result->flatDisplacementsMm.data() + size_t(id) * 3;
+                double *xyz = data + size_t(id) * 3;
+                if (result->geometrySource == core::GeometrySource::SurfacePositions) {
+                    xyz[0] = value[0]; xyz[1] = value[1]; xyz[2] = value[2];
+                } else {
+                    double original[3]; m_originalMesh->GetPoint(id, original);
+                    xyz[0] = original[0] + m_scale * value[0];
+                    xyz[1] = original[1] + m_scale * value[1];
+                    xyz[2] = original[2] + m_scale * value[2];
+                }
+            }
+            points->GetData()->Modified();
+            m_displayMesh->Modified();
+            return;
+        }
+    }
+
     auto points = vtkSmartPointer<vtkPoints>::New();
     points->SetDataTypeToDouble();
-    points->SetNumberOfPoints(m_originalMesh->GetNumberOfPoints());
+    points->SetNumberOfPoints(pointCount);
 
-    for (vtkIdType id = 0; id < m_originalMesh->GetNumberOfPoints(); ++id) {
+    for (vtkIdType id = 0; id < pointCount; ++id) {
         double xyz[3];
         m_originalMesh->GetPoint(id, xyz);
         if (result && result->geometrySource == core::GeometrySource::SurfacePositions) {

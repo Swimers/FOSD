@@ -1,4 +1,5 @@
 #include "YzxFiveIFE.h"
+#include "calculation/WeightCompiler.h"
 #include <QJsonArray>
 #include <algorithm>
 #include <cmath>
@@ -182,6 +183,25 @@ std::array<double, 6> YzxFiveIFE::sampleLocal(int i, double x, const NodeDofs &d
         }
     }
     return value;
+}
+
+core::CompiledDeformationModelPtr YzxFiveIFE::compileModelWeights(
+    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    if (!isValid())
+        return nullptr;
+    // For fixed geometry the sector projection, crown offsets and centre blend
+    // are linear in the DOFs. Unit columns retain the exact mirrored joint rules.
+    NodeDofs unit(DofCount, 0.);
+    return detail::compileWeights(model, IFEId(), modelRevision, configurationRevision, DofCount, 22,
+        [&](const Point3D &p, auto add, Displacement &) {
+            for (uint32_t k = 0; k < DofCount; ++k) {
+                unit[k] = 1.;
+                const auto d = calculateDisplacement(p, unit);
+                unit[k] = 0.;
+                add(k, 1000 * d[0], 1000 * d[1], 1000 * d[2]);
+            }
+            return true;
+        });
 }
 
 Displacement YzxFiveIFE::calculateDisplacement(const Point3D &p, const NodeDofs &d) const {
