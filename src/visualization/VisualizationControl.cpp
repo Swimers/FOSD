@@ -268,21 +268,27 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
         result->revision <= m_lastResultRevision)
         return;
 
+    const bool deferred = result->gpuDeferredPoints;
+    if (deferred && (!result->compiledModel || result->nodeDofs.isEmpty())) {
+        emit errorOccurred(QStringLiteral("Deferred result lacks compiled deformation data"));
+        return;
+    }
     const bool direct = result->geometrySource == core::GeometrySource::SurfacePositions;
     const auto &coordinates = direct ? result->deformedModel : result->displacementMap;
-    if (coordinates.size() != originalModel()->size()) {
+    if (!deferred && coordinates.size() != originalModel()->size()) {
         emit errorOccurred(QStringLiteral("Result point count does not match the model"));
         return;
     }
-
-    for (auto point = originalModel()->constBegin(); point != originalModel()->constEnd();
-         ++point) {
-        const auto xyz = coordinates.value(point.key());
-        if (xyz.size() != 3 || !std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) ||
-            !std::isfinite(xyz[2])) {
-            emit errorOccurred(direct ? QStringLiteral("Invalid reconstructed model position")
-                                      : QStringLiteral("Invalid model displacement"));
-            return;
+    if (!deferred) {
+        for (auto point = originalModel()->constBegin(); point != originalModel()->constEnd();
+             ++point) {
+            const auto xyz = coordinates.value(point.key());
+            if (xyz.size() != 3 || !std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) ||
+                !std::isfinite(xyz[2])) {
+                emit errorOccurred(direct ? QStringLiteral("Invalid reconstructed model position")
+                                          : QStringLiteral("Invalid model displacement"));
+                return;
+            }
         }
     }
     m_deformation->applyResult(result);

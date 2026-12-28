@@ -1,6 +1,8 @@
 #include "DeformationRenderer.h"
+#include "DeformationPolyDataMapper.h"
 
 #include <vtkActor.h>
+#include <vtkRenderWindow.h>
 #include <vtkDataArray.h>
 #include <cmath>
 #include <vtkPolyData.h>
@@ -22,8 +24,17 @@ void DeformationRenderer::setOriginalMesh(const vtkPolyData *mesh) {
     m_originalMesh->DeepCopy(const_cast<vtkPolyData *>(mesh));
     m_displayMesh = vtkSmartPointer<vtkPolyData>::New();
     m_displayMesh->DeepCopy(m_originalMesh);
+    auto doublePoints = vtkSmartPointer<vtkPoints>::New();
+    doublePoints->SetDataTypeToDouble();
+    doublePoints->SetNumberOfPoints(m_originalMesh->GetNumberOfPoints());
+    for (vtkIdType id = 0; id < m_originalMesh->GetNumberOfPoints(); ++id) {
+        double xyz[3];
+        m_originalMesh->GetPoint(id, xyz);
+        doublePoints->SetPoint(id, xyz);
+    }
+    m_displayMesh->SetPoints(doublePoints);
 
-    m_mapper = vtkSmartPointer<vtkPolyDataMapper>::New();
+    m_mapper = vtkSmartPointer<DeformationPolyDataMapper>::New();
     m_mapper->SetInputData(m_displayMesh);
     m_mapper->ScalarVisibilityOff();
 
@@ -31,11 +42,31 @@ void DeformationRenderer::setOriginalMesh(const vtkPolyData *mesh) {
     m_actor->SetMapper(m_mapper);
 }
 
-void DeformationRenderer::applyResult(const core::CalculationResultPtr &result) {
+void DeformationRenderer::applyResult(const core::CalculationResultPtr &input) {
+    core::CalculationResultPtr result = input;
+    if (input && input->gpuDeferredPoints && input->compiledModel && !isGpuDeformationActive()) {
+        std::vector<double> flat;
+        const std::vector<double> dofs(input->nodeDofs.cbegin(), input->nodeDofs.cend());
+        if (input->compiledModel->evaluateAllMm(dofs.data(), dofs.size(), flat)) {
+            auto cpu = std::make_shared<core::CalculationResult>(*input);
+            cpu->flatDisplacementsMm = std::move(flat);
+            cpu->gpuDeferredPoints = false;
+            result = std::make_shared<const core::CalculationResult>(std::move(*cpu));
+        }
+    }
     m_result = result;
 
     if (!m_originalMesh)
         return;
+
+    if (result && result->gpuDeferredPoints && result->compiledModel && isGpuDeformationActive()) {
+        m_mapper->SetCompiledModel(result->compiledModel);
+        m_mapper->AttachPointAttributes(m_displayMesh);
+        m_mapper->SetDofs(result->nodeDofs);
+        m_mapper->SetDeformationScale(m_scale);
+        m_mapper->SetGeometryMode(result->geometrySource);
+        return;
+    }
 
     const vtkIdType pointCount = m_originalMesh->GetNumberOfPoints();
     const bool flat = result && result->flatDisplacementsMm.size() == size_t(pointCount) * 3;
@@ -88,10 +119,38 @@ void DeformationRenderer::applyResult(const core::CalculationResultPtr &result) 
 
 void DeformationRenderer::setDeformationScale(double scale) {
     m_scale = scale;
+    if (isGpuDeformationActive() && m_result && m_result->gpuDeferredPoints) {
+        m_mapper->SetDeformationScale(scale);
+        return;
+    }
     applyResult(m_result);
 }
 
+void DeformationRenderer::probeGpuCapabilities(vtkRenderWindow *window) {
+    m_gpuCapabilities = GpuCapabilityProbe::probe(window);
+    const bool active = m_gpuPreferred &&
+        m_gpuCapabilities.tier != GpuAccelerationTier::CpuFallback &&
+        !m_gpuCapabilities.isSoftwareRenderer;
+    if (m_mapper)
+        m_mapper->SetGpuEnabled(active);
+}
+
+void DeformationRenderer::setGpuPreferred(bool preferred) {
+    m_gpuPreferred = preferred;
+    if (m_mapper) {
+        const bool active = preferred && m_gpuCapabilities.tier != GpuAccelerationTier::CpuFallback &&
+            !m_gpuCapabilities.isSoftwareRenderer;
+        m_mapper->SetGpuEnabled(active);
+    }
+}
+
+bool DeformationRenderer::isGpuDeformationActive() const {
+    return m_mapper && m_mapper->GetGpuEnabled() && !m_mapper->GetShaderFaulted();
+}
+
 void DeformationRenderer::resetDeformation() {
+    if (m_mapper)
+        m_mapper->SetDeformationMode(0);
     applyResult(core::CalculationResultPtr());
 }
 
