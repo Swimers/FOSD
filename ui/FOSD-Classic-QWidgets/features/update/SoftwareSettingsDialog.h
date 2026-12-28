@@ -3,12 +3,15 @@
 #include "FOSD-Classic-QWidgets/features/update/UpdatePreferences.h"
 
 #include <QDialog>
+#include "logging/interfaces/LoggingTypes.h"
+#include "config/interfaces/CoreParameters.h"
 
 class QListWidget;
 class QStackedWidget;
 class QLineEdit;
 class QSpinBox;
 class QCheckBox;
+class QComboBox;
 
 namespace fosd {
 namespace ui {
@@ -18,6 +21,8 @@ class SoftwareSettingsDialog final : public QDialog {
     Q_OBJECT
 public:
     explicit SoftwareSettingsDialog(QWidget *parent = nullptr);
+    bool exportDiagnosticsToPath(const QString &zipPath, bool includeCrashDumps,
+                                 fosd::logging::DiagnosticExportResult *outResult = nullptr);
 
 signals:
     void updateLaunched();
@@ -38,6 +43,12 @@ private:
     QSpinBox *m_timeout = nullptr;
     QCheckBox *m_autoCheck = nullptr;
     QCheckBox *m_allowHttp = nullptr;
+    QCheckBox *m_loggingEnabled = nullptr;
+    QComboBox *m_loggingLevel = nullptr;
+    QSpinBox *m_loggingRetention = nullptr;
+    QCheckBox *m_loggingCrashDump = nullptr;
+    QCheckBox *m_includeCrashes = nullptr;
+    fosd::logging::LoggingParameters m_loggingParameters;
 };
 
 } // namespace classic

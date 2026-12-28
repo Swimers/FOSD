@@ -1,5 +1,5 @@
 add_executable(test_update_features update_features_tests.cpp)
-target_link_libraries(test_update_features PRIVATE fosd_classic_widgets Qt6::Test Qt6::Core5Compat)
+target_link_libraries(test_update_features PRIVATE fosd_classic_widgets fosd_logging fosd_parameters Qt6::Test Qt6::Core5Compat)
 add_test(NAME test_update_features COMMAND test_update_features -o update-features-test.txt,txt -o -,txt)
 set_tests_properties(test_update_features PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_FONTDIR=$ENV{WINDIR}/Fonts"

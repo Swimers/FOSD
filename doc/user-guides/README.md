@@ -5,6 +5,8 @@
 | [解调仪上位机使用指南 V1.0](解调仪上位机使用指南-V1.0.docx) | 上位机完整操作，涵盖通信、波长查看、标定解算、IMU、三维显示、数据保存和故障排查。 |
 | [串口连接、波长查看与数据保存操作流程](串口连接、波长查看与数据保存操作流程.docx) | 串口现场操作，涵盖设备连接、波长日志、表格、曲线及原始波长保存。 |
 | [独立构建预设](build-presets.md) | 开发人员配置、编译、测试及启动 Classic 与通信助手。 |
+| [变形重构回放手册](deformation-replay.md) | 统一变形重构回放模块的架构、支持格式与操作流程。 |
+| [日志、崩溃转储与诊断指南](logging-and-diagnostics.md) | 日志与 MiniDump 模块架构、日志查看与崩溃分析方法、业务埋点接入规范。 |
 | 使用指南 V0.1 | 历史手册的 [Word 版](archive/解调仪上位机使用指南-V0.1.docx) 和 [PDF 版](archive/解调仪上位机使用指南-V0.1.pdf)。 |
 
 [手册截图](guide-assets/) 与 [串口流程截图](serial-flow-assets/) 随手册归档。[串口流程生成脚本](build_serial_flow_guide.py) 从同目录读取 `serial-flow-assets/` 并生成串口操作流程 Word 文档。

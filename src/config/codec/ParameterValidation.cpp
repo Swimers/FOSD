@@ -265,5 +265,7 @@ bool validateParameter(const visualization::SelectionStyleSettings &v, bool read
     return validateParameter(static_cast<const visualization::KeyPointStyle &>(v), ready, error);
 }
 
+template <> bool validateParameter(const logging::LoggingParameters &v, bool, QString *error) { if(v.minLevel<0||v.minLevel>4||v.maxFileSizeMb<=0||v.maxFiles<=0||v.retentionDays<0||v.maxCrashDumps<0){if(error)*error="Invalid logging settings";return false;} return true; }
+
 } // namespace config
 } // namespace fosd

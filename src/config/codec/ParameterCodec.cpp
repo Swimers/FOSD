@@ -306,5 +306,8 @@ void ParameterCodec<visualization::SelectionStyleSettings>::fields(
     ParameterCodec<visualization::KeyPointStyle>::fields(archive, value);
 }
 
+QString ParameterCodec<logging::LoggingParameters>::section() { return "logging"; }
+void ParameterCodec<logging::LoggingParameters>::fields(ParameterArchive &a, logging::LoggingParameters &v) { a.field("enabled",v.enabled); a.field("minLevel",v.minLevel); a.field("maxFileSizeMb",v.maxFileSizeMb); a.field("maxFiles",v.maxFiles); a.field("retentionDays",v.retentionDays); a.field("enableCrashDump",v.enableCrashDump); a.field("maxCrashDumps",v.maxCrashDumps); a.field("categoryRules",v.categoryRules); }
+
 } // namespace config
 } // namespace fosd

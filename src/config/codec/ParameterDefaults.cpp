@@ -13,6 +13,7 @@ template <class T> bool validateDefaultSection(const ConfigData &data, QString *
 
 ConfigData defaultCoreParameters() {
     ConfigData defaults;
+    defaults["logging"] = parameterSection(logging::LoggingParameters());
     defaults["communication.serial"] = parameterSection(communication::SerialConfig());
     defaults["communication.udp"] = parameterSection(communication::UdpConfig());
     defaults["communication.tcp"] = parameterSection(communication::TcpConfig());
@@ -37,14 +38,15 @@ ConfigData defaultCoreParameters() {
 }
 
 bool validateCoreDefaults(const ConfigData &data, QString *error) {
-    if (data.size() != 19) {
+    if (data.size() != 20) {
         if (error)
             *error = "Invalid default section count";
         return false;
     }
 
     // Short-circuit at the first invalid section so its diagnostic is retained.
-    return validateDefaultSection<communication::SerialConfig>(data, error) &&
+    return validateDefaultSection<logging::LoggingParameters>(data, error) &&
+           validateDefaultSection<communication::SerialConfig>(data, error) &&
            validateDefaultSection<communication::UdpConfig>(data, error) &&
            validateDefaultSection<communication::TcpConfig>(data, error) &&
            validateDefaultSection<protocol::ImuFilterSettings>(data, error) &&

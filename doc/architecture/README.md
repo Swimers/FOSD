@@ -11,3 +11,8 @@ Classic 工作台使用 View、Presenter 和 WorkbenchModel 分层组织交互�
 | 构建与独立助手 | [CMake 目标与依赖](build-structure.md)、[QML 通信助手](communication-assistant-QML.md)、[QWidgets 通信助手](communication-assistant-widgets.md) |
 
 构建结构文档保留早期目标名称及源码位置。当前构建命令和可用预设见 [独立构建预设](../user-guides/build-presets.md)。历史迁移过程见 [Agent 输出](../agent-output/README.md)。
+
+
+## fosd_logging
+
+The fosd_logging module owns application log categories, bounded asynchronous dispatch, rotating file sinks, Windows crash dumps, and sanitized diagnostic bundle generation. It depends on Qt Core and keeps private model and measurement data outside exported bundles.

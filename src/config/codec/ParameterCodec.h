@@ -170,6 +170,10 @@ bool decodeParameter(const ConfigSection &section, T *value, bool ready, QString
 // ready=true also requires the fields needed to start the corresponding operation.
 bool validateCoreSection(const QString &group, const ConfigSection &values, bool ready,
                          QString *error);
+template <> struct ParameterCodec<logging::LoggingParameters> { static QString section(); static void fields(ParameterArchive &, logging::LoggingParameters &); };
+
+template <> bool validateParameter(const logging::LoggingParameters &, bool, QString *error);
+
 template <> struct ParameterCodec<communication::SerialConfig> {
     static QString section();
     static void fields(ParameterArchive &archive, communication::SerialConfig &value);

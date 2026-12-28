@@ -24,3 +24,5 @@ endif()
 if(FOSD_BUILD_WORKBENCH_APP OR FOSD_WORKBENCH_BUILD_TESTS OR FOSD_BUILD_VISUALIZATION_TESTS)
     add_subdirectory(visualization)
 endif()
+
+add_subdirectory(logging)

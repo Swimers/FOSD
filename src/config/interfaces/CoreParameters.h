@@ -11,6 +11,9 @@
 #include <vector>
 
 namespace fosd {
+namespace logging {
+struct LoggingParameters { bool enabled=true; int minLevel=1; int maxFileSizeMb=10; int maxFiles=10; int retentionDays=14; bool enableCrashDump=true; int maxCrashDumps=5; QString categoryRules; };
+} // namespace logging
 namespace communication {
 enum class Channel { Serial, Udp, Tcp };
 

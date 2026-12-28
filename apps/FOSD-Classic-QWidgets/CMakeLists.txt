@@ -56,5 +56,5 @@ else()
     set(_app_runtime FOSD-Classic-QWidgets)
 endif()
 
-target_link_libraries(${_app_runtime} PRIVATE fosd_classic_application)
+target_link_libraries(${_app_runtime} PRIVATE fosd_classic_application fosd_logging fosd_parameters)
 target_compile_definitions(${_app_runtime} PRIVATE FOSD_CLASSIC_VERSION="${FOSD_CLASSIC_VERSION}")

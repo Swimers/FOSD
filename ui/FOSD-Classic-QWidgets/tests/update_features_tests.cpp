@@ -3,6 +3,8 @@
 #include "FOSD-Classic-QWidgets/features/update/UpdatePreferences.h"
 #include "FOSD-Classic-QWidgets/features/update/UpdateCheckDialog.h"
 #include "FOSD-Classic-QWidgets/application/WorkbenchView.h"
+#include "logging/LoggingControl.h"
+#include "config/ParameterStore.h"
 
 #include <QCheckBox>
 #include <QCoreApplication>
@@ -21,6 +23,7 @@
 #include <QStyleOptionSpinBox>
 #include <QTcpServer>
 #include <QTemporaryDir>
+#include <QComboBox>
 #include <QtCore5Compat/QTextCodec>
 #include <QtTest>
 
@@ -173,7 +176,7 @@ private slots:
         QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("checkUpdatesOnStartup")));
         QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("allowInsecureUpdateHttp")));
         QVERIFY(dialog.findChild<QPushButton *>(QStringLiteral("checkUpdatesNowButton")));
-        QCOMPARE(dialog.findChild<QListWidget *>(QStringLiteral("settingsNavigation"))->count(), 3);
+        QCOMPARE(dialog.findChild<QListWidget *>(QStringLiteral("settingsNavigation"))->count(), 4);
         auto *pages = dialog.findChild<QStackedWidget *>(QStringLiteral("settingsPages"));
         QVERIFY(pages);
         QVERIFY(pages->width() > 500);
@@ -372,6 +375,18 @@ private slots:
     void workbenchHasSoftwareSettingsEntry() {
         WorkbenchView view;
         QVERIFY(view.findChild<QPushButton *>(QStringLiteral("pbtn_Settings")));
+    }
+
+    void softwareSettingsLoggingPage() {
+        SoftwareSettingsDialog dialog;
+        auto *enabled = dialog.findChild<QCheckBox *>(QStringLiteral("loggingEnabledCheck"));
+        auto *level = dialog.findChild<QComboBox *>(QStringLiteral("loggingLevelCombo"));
+        auto *retention = dialog.findChild<QSpinBox *>(QStringLiteral("loggingRetentionSpin"));
+        auto *dump = dialog.findChild<QCheckBox *>(QStringLiteral("loggingCrashDumpCheck"));
+        QVERIFY(enabled); QVERIFY(level); QVERIFY(retention); QVERIFY(dump);
+        level->setCurrentIndex(2); retention->setValue(30); enabled->setChecked(true);
+        auto *save = dialog.findChild<QPushButton *>(QStringLiteral("saveSettingsButton"));
+        QVERIFY(save); QTest::mouseClick(save, Qt::LeftButton);
     }
 
 private:

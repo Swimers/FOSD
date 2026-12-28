@@ -4,6 +4,13 @@
 #include "FOSD-Classic-QWidgets/common/UiResources.h"
 
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QFileDialog>
+#include <QMessageBox>
+#include <QUrl>
+#include "logging/LoggingControl.h"
+#include "config/ParameterStore.h"
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QFormLayout>
@@ -72,7 +79,7 @@ SoftwareSettingsDialog::SoftwareSettingsDialog(QWidget *parent) : QDialog(parent
     m_navigation = new QListWidget(this);
     m_navigation->setObjectName(QStringLiteral("settingsNavigation"));
     m_navigation->setFixedWidth(175);
-    for (const QString &name : {tr("常规"), tr("更新"), tr("关于")})
+    for (const QString &name : {tr("常规"), tr("更新"), tr("日志与诊断"), tr("关于")})
         m_navigation->addItem(name);
     body->addWidget(m_navigation);
 
@@ -149,6 +156,38 @@ SoftwareSettingsDialog::SoftwareSettingsDialog(QWidget *parent) : QDialog(parent
     updateCardLayout->addLayout(checkRow);
     updateLayout->addWidget(updateCard, 1);
     m_pages->addWidget(updatePage);
+
+    auto *loggingPage = new QWidget(m_pages);
+    auto *loggingLayout = new QVBoxLayout(loggingPage);
+    loggingLayout->addWidget(makePageTitle(tr("日志与诊断"), tr("日志设置和诊断包导出"), loggingPage));
+    auto *settingsCard = makeCard(loggingPage);
+    auto *settingsLayout = new QVBoxLayout(settingsCard);
+    settingsLayout->addWidget(makeSectionTitle(tr("日志设置"), settingsCard));
+    m_loggingEnabled = new QCheckBox(tr("启用本地日志"), settingsCard);
+    m_loggingEnabled->setObjectName(QStringLiteral("loggingEnabledCheck"));
+    m_loggingLevel = new QComboBox(settingsCard);
+    m_loggingLevel->setObjectName(QStringLiteral("loggingLevelCombo"));
+    m_loggingLevel->addItems({QStringLiteral("Debug"), QStringLiteral("Info"), QStringLiteral("Warning"), QStringLiteral("Error")});
+    m_loggingRetention = new QSpinBox(settingsCard);
+    m_loggingRetention->setObjectName(QStringLiteral("loggingRetentionSpin")); m_loggingRetention->setRange(1, 365);
+    m_loggingCrashDump = new QCheckBox(tr("启用崩溃自动转储"), settingsCard);
+    m_loggingCrashDump->setObjectName(QStringLiteral("loggingCrashDumpCheck"));
+    settingsLayout->addWidget(m_loggingEnabled); settingsLayout->addWidget(m_loggingLevel);
+    settingsLayout->addWidget(m_loggingRetention); settingsLayout->addWidget(m_loggingCrashDump);
+    auto *diagnosticsCard = makeCard(loggingPage); auto *diagnosticsLayout = new QVBoxLayout(diagnosticsCard);
+    diagnosticsLayout->addWidget(makeSectionTitle(tr("诊断与排障"), diagnosticsCard));
+    m_includeCrashes = new QCheckBox(tr("导出时包含崩溃转储"), diagnosticsCard); m_includeCrashes->setObjectName(QStringLiteral("diagnosticsIncludeCrashesCheck")); m_includeCrashes->setChecked(true);
+    auto *openLogs = new QPushButton(tr("打开日志目录"), diagnosticsCard); openLogs->setObjectName(QStringLiteral("diagnosticsOpenLogsButton"));
+    auto *exportLogs = new QPushButton(tr("一键导出诊断包…"), diagnosticsCard); exportLogs->setObjectName(QStringLiteral("diagnosticsExportButton"));
+    diagnosticsLayout->addWidget(m_includeCrashes); diagnosticsLayout->addWidget(openLogs); diagnosticsLayout->addWidget(exportLogs);
+    fosd::config::ParameterStore().initialize(&m_loggingParameters);
+    m_loggingEnabled->setChecked(m_loggingParameters.enabled);
+    m_loggingLevel->setCurrentIndex(qBound(0, m_loggingParameters.minLevel, 3));
+    m_loggingRetention->setValue(qBound(1, m_loggingParameters.retentionDays, 365));
+    m_loggingCrashDump->setChecked(m_loggingParameters.enableCrashDump);
+    loggingLayout->addWidget(settingsCard); loggingLayout->addWidget(diagnosticsCard); loggingLayout->addStretch(1); m_pages->addWidget(loggingPage);
+    connect(openLogs, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl::fromLocalFile(fosd::logging::LoggingControl::instance().logDirectory())); });
+    connect(exportLogs, &QPushButton::clicked, this, [this] { const auto p = QFileDialog::getSaveFileName(this, tr("导出诊断包"), QStringLiteral("FOSD-Diagnostics.zip"), tr("ZIP archives (*.zip)")); if (!p.isEmpty()) { fosd::logging::DiagnosticExportResult result; if (exportDiagnosticsToPath(p, m_includeCrashes->isChecked(), &result)) QMessageBox::information(this, tr("诊断包已导出"), QStringLiteral("%1\n%2 files\npaths=%3 IPs=%4 arrays=%5").arg(result.outputZipPath).arg(result.filesIncluded).arg(result.sanitization.redactedPathCount).arg(result.sanitization.redactedIpCount).arg(result.sanitization.redactedCalibrationArrayCount)); } });
 
     auto *aboutPage = new QWidget(m_pages);
     auto *aboutLayout = new QVBoxLayout(aboutPage);
@@ -287,7 +326,34 @@ UpdatePreferences SoftwareSettingsDialog::draftPreferences() const {
 
 void SoftwareSettingsDialog::saveAndClose() {
     saveUpdatePreferences(draftPreferences());
+    m_loggingParameters.enabled = m_loggingEnabled->isChecked();
+    m_loggingParameters.minLevel = m_loggingLevel->currentIndex();
+    m_loggingParameters.retentionDays = m_loggingRetention->value();
+    m_loggingParameters.enableCrashDump = m_loggingCrashDump->isChecked();
+    QString error;
+    fosd::config::ParameterStore().write(m_loggingParameters, false, &error);
+    fosd::logging::LoggingSettings settings;
+    settings.enabled = m_loggingParameters.enabled;
+    settings.minLevel = static_cast<fosd::logging::LogLevel>(m_loggingParameters.minLevel);
+    settings.retentionDays = m_loggingParameters.retentionDays;
+    settings.enableCrashDump = m_loggingParameters.enableCrashDump;
+    settings.maxFileSizeMb = m_loggingParameters.maxFileSizeMb;
+    settings.maxFiles = m_loggingParameters.maxFiles;
+    settings.maxCrashDumps = m_loggingParameters.maxCrashDumps;
+    settings.categoryRules = m_loggingParameters.categoryRules;
+    fosd::logging::LoggingControl::instance().applySettings(settings);
     accept();
+}
+
+bool SoftwareSettingsDialog::exportDiagnosticsToPath(const QString &zipPath, bool includeCrashDumps,
+                                                      fosd::logging::DiagnosticExportResult *outResult) {
+    fosd::logging::DiagnosticExportOptions options;
+    options.outputPath = zipPath;
+    options.includeCrashDumps = includeCrashDumps;
+    const auto result = fosd::logging::LoggingControl::instance().exportDiagnostics(options);
+    if (outResult) *outResult = result;
+    if (!result.success) QMessageBox::warning(this, tr("诊断包导出失败"), result.errorMessage);
+    return result.success;
 }
 
 void SoftwareSettingsDialog::checkForUpdates() {

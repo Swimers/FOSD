@@ -182,3 +182,8 @@ git ls-files data
 感谢 Qt、VTK 等开源项目，以及楚辉超、凌立瞳的指导和帮助。
 
 作者：SuningJan · 邮箱：[1229419727@qq.com](mailto:1229419727@qq.com) · 项目：[Swimers/FOSD_Project](https://github.com/Swimers/FOSD_Project)
+
+
+### Logging and diagnostics
+
+src/logging provides structured asynchronous rotating logs, Windows MiniDump crash capture, and one-click sanitized diagnostic bundle export.

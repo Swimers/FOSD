@@ -3,6 +3,13 @@
 #include "FOSD-Classic-QWidgets/features/update/UpdateCheckDialog.h"
 #include "FOSD-Classic-QWidgets/features/update/UpdatePreferences.h"
 #include <QApplication>
+#include <QTimer>
+#include <QMessageBox>
+#include <QFileDialog>
+#include "logging/LoggingControl.h"
+#include "logging/interfaces/LogCategories.h"
+#include "config/ParameterStore.h"
+#include "config/interfaces/CoreParameters.h"
 #include <QCoreApplication>
 #include <QIcon>
 #include <QStyleFactory>
@@ -96,6 +103,25 @@ int main(int argc, char *argv[]) {
     app.setOrganizationName(QStringLiteral("FOSD"));
     app.setApplicationName(QStringLiteral("FOSD-Classic-QWidgets"));
     app.setApplicationVersion(QStringLiteral(FOSD_CLASSIC_VERSION));
+
+    fosd::logging::LoggingParameters parameters;
+    fosd::config::ParameterStore parameterStore;
+    QString parameterError;
+    parameterStore.initialize(&parameters, &parameterError);
+
+    fosd::logging::LoggingSettings loggingSettings;
+    loggingSettings.enabled = parameters.enabled;
+    loggingSettings.minLevel = static_cast<fosd::logging::LogLevel>(
+        qBound(0, parameters.minLevel, static_cast<int>(fosd::logging::LogLevel::Fatal)));
+    loggingSettings.maxFileSizeMb = parameters.maxFileSizeMb;
+    loggingSettings.maxFiles = parameters.maxFiles;
+    loggingSettings.retentionDays = parameters.retentionDays;
+    loggingSettings.enableCrashDump = parameters.enableCrashDump;
+    loggingSettings.maxCrashDumps = parameters.maxCrashDumps;
+    loggingSettings.categoryRules = parameters.categoryRules;
+    fosd::logging::SessionGuard loggingGuard(loggingSettings, app.applicationVersion(),
+                                             app.applicationDirPath());
+    qCInfo(fosdApp) << "Application startup";
     initializeFosdUiResources();
     app.setWindowIcon(QIcon(QStringLiteral(":/fosd-ui/icons/xidian.ico")));
 
@@ -108,5 +134,18 @@ int main(int argc, char *argv[]) {
     }
     ClassicWorkbench view;
     view.show();
+    QTimer::singleShot(0, &view, [&view]() {
+        auto &logging = fosd::logging::LoggingControl::instance();
+        if (!logging.hasPendingCrashMarker()) return;
+        const auto summary = logging.readPendingCrashSummary();
+        if (QMessageBox::question(&view, QObject::tr("Crash detected"),
+                                  QObject::tr("The previous run ended unexpectedly. Export diagnostics now?\n%1").arg(summary)) == QMessageBox::Yes) {
+            const auto path = QFileDialog::getSaveFileName(&view, QObject::tr("Export diagnostics"),
+                QDir::home().filePath(QStringLiteral("FOSD-Diagnostics-%1.zip").arg(FOSD_CLASSIC_VERSION)),
+                QObject::tr("ZIP archives (*.zip)"));
+            if (!path.isEmpty()) { fosd::logging::DiagnosticExportOptions options; options.outputPath = path; logging.exportDiagnostics(options); }
+        }
+        logging.clearPendingCrashMarker();
+    });
     return app.exec();
 }

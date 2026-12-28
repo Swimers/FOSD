@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include "logging/interfaces/LogCategories.h"
 #include <algorithm>
 #include <cmath>
 namespace fosd {
@@ -834,6 +835,7 @@ void WorkbenchModel::storageError(const storage::StorageError &error) {
 }
 
 void WorkbenchModel::storageStarted(const QString &session) {
+    qCInfo(fosdStorage) << "storage started" << session;
     m_storagePending = false;
     m_recording = true;
     emit stateChanged();
@@ -841,6 +843,7 @@ void WorkbenchModel::storageStarted(const QString &session) {
 }
 
 void WorkbenchModel::storageStopped() {
+    qCInfo(fosdStorage) << "storage stopped";
     m_recording = false;
     m_storagePending = false;
     emit stateChanged();
@@ -856,6 +859,7 @@ void WorkbenchModel::imuStorageError(const storage::StorageError &error) {
 }
 
 void WorkbenchModel::imuStorageStarted(const QString &session) {
+    qCInfo(fosdStorage) << "imu storage started" << session;
     m_imuStoragePending = false;
     m_imuRecording = true;
     emit stateChanged();
@@ -863,6 +867,7 @@ void WorkbenchModel::imuStorageStarted(const QString &session) {
 }
 
 void WorkbenchModel::imuStorageStopped() {
+    qCInfo(fosdStorage) << "imu storage stopped";
     m_imuRecording = false;
     m_imuStoragePending = false;
     emit stateChanged();
@@ -1379,6 +1384,7 @@ bool WorkbenchModel::toggleReplayPlayPause(QString *error) {
 }
 
 void WorkbenchModel::stopReplay() {
+    qCInfo(fosdReplay) << "replay stopped";
     if (!m_replay)
         return;
     m_replay->stop();

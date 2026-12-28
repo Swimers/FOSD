@@ -8,7 +8,7 @@ target_link_libraries(fosd_classic_contracts PUBLIC Qt6::Core)
 
 add_library(fosd_classic_model STATIC model/WorkbenchModel.h model/WorkbenchModel.cpp model/WorkbenchMarkers.cpp model/WorkbenchYzx.cpp)
 target_include_directories(fosd_classic_model PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_link_libraries(fosd_classic_model PUBLIC fosd_protocol fosd_calculation fosd_visualization fosd_replay)
+target_link_libraries(fosd_classic_model PUBLIC fosd_protocol fosd_calculation fosd_visualization fosd_replay fosd_logging)
 set_target_properties(fosd_classic_contracts PROPERTIES LINKER_LANGUAGE CXX)
 
 add_library(fosd_classic_presenters STATIC
@@ -59,7 +59,7 @@ add_library(fosd_classic_widgets STATIC
     features/update/UpdateCheckDialog.h features/update/UpdateCheckDialog.cpp
     features/update/SoftwareSettingsDialog.h features/update/SoftwareSettingsDialog.cpp
 )
-target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls Qt6::Widgets Qt6::Network)
+target_link_libraries(fosd_classic_widgets PUBLIC fosd_classic_contracts fosd_classic_controls fosd_logging Qt6::Widgets Qt6::Network)
 target_link_libraries(fosd_classic_widgets PRIVATE fosd_core Qt6::SerialPort Qt6::Core5Compat)
 if(TARGET fosd_visualization_qt)
     target_link_libraries(fosd_classic_widgets PRIVATE fosd_visualization_qt)

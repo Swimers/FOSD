@@ -1,4 +1,4 @@
-﻿; FOSD-Classic-QWidgets Windows Installer (Inno Setup 6)
+; FOSD-Classic-QWidgets Windows Installer (Inno Setup 6)
 ; Built via Installer/Build-Installer.ps1 (invoking ISCC.exe).
 
 #ifndef AppVersion
@@ -14,7 +14,7 @@
   #define AppExeName "FOSD-Classic-QWidgets.exe"
 #endif
 #ifndef AppDisplayName
-  #define AppDisplayName "FOSD 光纤传感解调仪上位机"
+  #define AppDisplayName "FOSD ���˴��н������λ��"
 #endif
 #ifndef AppPublisher
   #define AppPublisher "FOSD Team"
@@ -91,11 +91,11 @@ Name: "chinesesimp"; MessagesFile: "languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-chinesesimp.CreateDesktopIcon=创建桌面快捷方式(&D)
-chinesesimp.CreateDataFolderIcon=在开始菜单创建数据目录快捷方式(&F)
-chinesesimp.DataFolderShortcut=数据目录
-chinesesimp.UserGuideShortcut=用户使用指南
-chinesesimp.PromptDeleteUserData=是否同时删除用户配置（config\parameters.ini）及本地数据目录（data）？%n%n选择“否”将保留你的参数设置、模型和采集数据。
+chinesesimp.CreateDesktopIcon=���������ݷ�ʽ(&D)
+chinesesimp.CreateDataFolderIcon=�ڿ�ʼ�˵���������Ŀ¼��ݷ�ʽ(&F)
+chinesesimp.DataFolderShortcut=����Ŀ¼
+chinesesimp.UserGuideShortcut=�û�ʹ��ָ��
+chinesesimp.PromptDeleteUserData=�Ƿ�ͬʱɾ���û����ã�config\parameters.ini������������Ŀ¼��data����%n%nѡ�񡰷񡱽�������Ĳ������á�ģ�ͺͲɼ����ݡ�
 english.CreateDesktopIcon=Create a &desktop shortcut
 english.CreateDataFolderIcon=Create a Start Menu shortcut to the &data folder
 english.DataFolderShortcut=Data Directory
@@ -157,7 +157,7 @@ begin
     Result := Candidate;
     Exit;
   end;
-  Candidate := ExpandConstant('{app}\docs\解调仪上位机使用指南-V1.0.html');
+  Candidate := ExpandConstant('{app}\docs\�������λ��ʹ��ָ��-V1.0.html');
   if FileExists(Candidate) then
   begin
     Result := Candidate;
@@ -221,6 +221,8 @@ begin
         if DirExists(DataDir) then
           DelTree(DataDir, True, True, True);
         RemoveDir(ConfigDir);
+        if DirExists(AppDir + '\\logs') then DelTree(AppDir + '\\logs', True, True, True);
+        if DirExists(AppDir + '\\CrashDumps') then DelTree(AppDir + '\\CrashDumps', True, True, True);
         RemoveDir(AppDir);
       end;
     end;
