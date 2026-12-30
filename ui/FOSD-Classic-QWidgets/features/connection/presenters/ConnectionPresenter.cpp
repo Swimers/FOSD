@@ -300,7 +300,6 @@ void ConnectionPresenter::publishRuntimeStatus(const application::WorkbenchState
     using Calculation::ReconstructionMethod;
     const QString empty = QStringLiteral("--");
     QLocale locale;
-    const bool direct = state.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
     const auto result = state.solving && !state.configurationPending && !state.modelPending
                             ? m_model->result() : nullptr;
 
@@ -352,7 +351,7 @@ void ConnectionPresenter::publishRuntimeStatus(const application::WorkbenchState
     const QVariantMap fields{
         {"label_SolveRuntimeState", solveStatus},
         {"label_SolveInputCount", inputs},
-        {"label_SolveMetricName", direct ? tr("高度范围") : tr("最大位移")},
+        {"label_SolveMetricName", tr("最大位移")},
         {"label_SolveMetricValue", result ? m_metricText : empty},
         {"label_RecordingRuntimeState", recordingStatus},
         {"label_RecordingFileSize", bytes},

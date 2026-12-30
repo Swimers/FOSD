@@ -13,8 +13,6 @@ add_library(fosd_calculation STATIC
     fbg/YzxFiveIFE.h
     imu/ImuBSplineIFE.cpp
     imu/ImuBSplineIFE.h
-    imu/ImuBSplineSurface.cpp
-    imu/ImuBSplineSurface.h
     imu/ImuMembraneIFE.cpp
     imu/ImuMembraneIFE.h
 )

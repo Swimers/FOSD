@@ -1,6 +1,5 @@
 #include "ParameterTestIsolation.h"
 #include "calculation/CalculationControl.h"
-#include "calculation/imu/ImuBSplineSurface.h"
 #include "calculation/fbg/Wing3FbgIFE.h"
 #include "protocol/ProtocolControl.h"
 #include "protocol/parsers/MPWavelengthParser.h"
@@ -341,9 +340,7 @@ private slots:
     void imuSplineDisplacement();
     void imuSplineSteepNormalAndFairing();
     void imuMountingOrderAppliesToBothModesAndPersists();
-    void imuSurfaceFitsSteepNormals();
     void imuControlPublishesDisplacementsAndKeepsBaselineOnFailure();
-    void imuControlPublishesDirectSurfaceWithoutReference();
     void imuScriptParityRelativeAndAbsoluteNormals();
     void externalPointsEvaluatedInDisplacementAndSurfaceModes();
     void udpToResultWithoutMainDispatch();
@@ -530,47 +527,7 @@ void CalculationTests::imuMountingOrderAppliesToBothModesAndPersists() {
                          1000.0 * expectedIfe.calculateDisplacement({250.0, 310.0, 20.0}, expectedDofs)[2]) < 1e-9);
         QVERIFY(std::abs(displacement->displacementMap[12][2] -
                          1000.0 * expectedIfe.calculateDisplacement({670.0, 420.0, -7.0}, expectedDofs)[2]) < 1e-9);
-
-        control.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
-        control.submitFrame(target);
-        QTRY_COMPARE(results.size(), 3);
-        const auto surface = control.dataModel()->latest();
-        QVERIFY(surface->sourceFrame == target);
-        ImuBSplineSurface::ControlHeights expectedSurface{};
-        QVERIFY(ImuBSplineSurface::fit(*std::static_pointer_cast<const core::ImuFrame>(target->data),
-                                       expectedSurface, order));
-        QVERIFY(std::abs(surface->deformedModel[12][2] -
-                         ImuBSplineSurface::heightMm(670.0, 420.0, expectedSurface)) < 1e-9);
     }
-
-    CalculationControl restarted;
-    QSignalSpy results(&restarted, &CalculationControl::resultReady);
-    restarted.setModel(mesh);
-    restarted.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
-    restarted.submitFrame(target);
-    QTRY_COMPARE(results.size(), 1);
-    const auto result = restarted.dataModel()->latest();
-    ImuBSplineSurface::ControlHeights expectedSurface{};
-    QVERIFY(ImuBSplineSurface::fit(*std::static_pointer_cast<const core::ImuFrame>(target->data),
-                                   expectedSurface, order));
-    QVERIFY(std::abs(result->deformedModel[7][2] -
-                     ImuBSplineSurface::heightMm(250.0, 310.0, expectedSurface)) < 1e-9);
-}
-
-void CalculationTests::imuSurfaceFitsSteepNormals() {
-    const QuadraticHeight shape{1.5, 0, 4.0, 7.0, 0};
-    auto frame = imuSurface(shape);
-    std::reverse(frame.samples.begin(), frame.samples.end());
-    ImuBSplineSurface::ControlHeights heights{};
-    QVERIFY(ImuBSplineSurface::fit(frame, heights, {}, 0.0));
-    QVERIFY(std::abs(ImuBSplineSurface::heightMm(50.0, 110.0, heights)) < 1e-9);
-    QVERIFY(std::abs(ImuBSplineSurface::heightMm(700.0, 400.0, heights) -
-                     1000.0 * shape.at(0.65, 0.29)) < 1e-6);
-    const auto validHeights = heights;
-    frame.samples[0] = frame.samples[1];
-    QVERIFY(!ImuBSplineSurface::fit(frame, heights));
-    QVERIFY(!ImuBSplineSurface::fit(imuSurface({20.0, 20.0, 0, 0, 0}), heights));
-    QVERIFY(heights == validHeights);
 }
 
 void CalculationTests::imuControlPublishesDisplacementsAndKeepsBaselineOnFailure() {
@@ -615,54 +572,6 @@ void CalculationTests::imuControlPublishesDisplacementsAndKeepsBaselineOnFailure
     QCOMPARE(control.dataModel()->latest()->algorithmId, QStringLiteral("HYY.IFE"));
 }
 
-void CalculationTests::imuControlPublishesDirectSurfaceWithoutReference() {
-    CalculationControl control;
-    QSignalSpy results(&control, &CalculationControl::resultReady);
-    QSignalSpy errors(&control, &CalculationControl::errorOccurred);
-    const core::ModelData mesh{{7, {50.0, 110.0, 37.0}}, {42, {250.0, 310.0, -12.0}}};
-    const QuadraticHeight shape{0.1, -0.04, 0.2, 0.1, 0.05};
-    const auto target = imuSnapshot(imuSurface(shape), 1);
-    control.setModel(mesh);
-    const auto revision = control.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
-    control.submitFrame(target);
-    QTRY_COMPARE(results.size(), 1);
-    auto published = control.dataModel()->latest();
-    QVERIFY(published->sourceFrame == target);
-    QCOMPARE(published->configurationRevision, revision);
-    QCOMPARE(published->algorithmId, QStringLiteral("IMU.BSpline.Surface"));
-    QCOMPARE(published->geometrySource, core::GeometrySource::SurfacePositions);
-    QVERIFY(published->displacementMap.isEmpty());
-    QVERIFY(std::abs(published->deformedModel[7][2]) < 1e-9);
-    const auto point = published->deformedModel[42];
-    QCOMPARE(point[0], 250.0);
-    QCOMPARE(point[1], 310.0);
-    ImuBSplineSurface::ControlHeights expectedDirect{};
-    QVERIFY(ImuBSplineSurface::fit(*std::static_pointer_cast<const core::ImuFrame>(target->data),
-                                   expectedDirect));
-    QVERIFY(std::abs(point[2] - ImuBSplineSurface::heightMm(250.0, 310.0, expectedDirect)) < 1e-9);
-
-    auto invalidMesh = mesh;
-    invalidMesh[42][0] = 851.0;
-    control.setModel(invalidMesh);
-    control.submitFrame(target);
-    QTRY_COMPARE(errors.size(), 1);
-    QCOMPARE(control.dataModel()->latest(), published);
-
-    control.setModel(mesh);
-    control.setImuReference(target);
-    control.submitFrame(target);
-    QTRY_COMPARE(results.size(), 2);
-    published = control.dataModel()->latest();
-    QCOMPARE(published->geometrySource, core::GeometrySource::Displacement);
-    QVERIFY(std::abs(published->displacementMap[42][2]) < 1e-12);
-    QVERIFY(std::abs(published->deformedModel[42][2] - (-12.0)) < 1e-12);
-
-    control.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
-    control.submitFrame(target);
-    QTRY_COMPARE(results.size(), 3);
-    QCOMPARE(control.dataModel()->latest()->deformedModel[42], point);
-}
-
 void CalculationTests::imuScriptParityRelativeAndAbsoluteNormals() {
     auto frameFromEuler = [](const std::array<std::array<double, 3>, core::ImuCount> &rpyDeg) {
         core::ImuFrame frame;
@@ -683,22 +592,8 @@ void CalculationTests::imuScriptParityRelativeAndAbsoluteNormals() {
         return frame;
     };
 
-    // 1. Absolute mode (ImuBSplineSurface) strictly matches MATLAB absoluteNormal(..., "bodyToWorld"):
-    // n = R * [0; 0; 1]. For uniform pitch = 15 deg and yaw = 90 deg, R = Rz(90) * Ry(15) maps
-    // body +z = [0, 0, 1] to world [0, sin(15), cos(15)], giving dz/dx = 0 and dz/dy = -tan(15).
-    const std::array<std::array<double, 3>, core::ImuCount> yawedPlaneDeg{{
-        {{0.0, 15.0, 90.0}}, {{0.0, 15.0, 90.0}}, {{0.0, 15.0, 90.0}}, {{0.0, 15.0, 90.0}},
-        {{0.0, 15.0, 90.0}}, {{0.0, 15.0, 90.0}}, {{0.0, 15.0, 90.0}}, {{0.0, 15.0, 90.0}}
-    }};
-    ImuBSplineSurface::ControlHeights hAbs{};
-    QVERIFY(ImuBSplineSurface::fit(frameFromEuler(yawedPlaneDeg), hAbs));
-    const double tan15 = std::tan(15.0 * 3.14159265358979323846 / 180.0);
-    QVERIFY(std::abs(ImuBSplineSurface::heightMm(450.0, 110.0, hAbs)) < 1e-9);
-    QVERIFY(std::abs(ImuBSplineSurface::heightMm(50.0, 310.0, hAbs) - (-200.0 * tan15)) < 1e-9);
-
-    // 2. Relative mode (ImuBSplineIFE) strictly matches MATLAB relativeNormal(qRef, qCur, "bodyToWorld"):
-    // R_rel = R0^T * R1 cancels arbitrary per-sensor Yaws (including IMU-4 +64.38 deg, IMU-8 -166.35 deg)
-    // so relative heights match the zero-Yaw absolute paper B-spline to machine precision.
+    // Relative mode (ImuBSplineIFE) strictly matches MATLAB relativeNormal(qRef, qCur, "bodyToWorld"):
+    // R_rel = R0^T * R1 cancels arbitrary per-sensor Yaws (including IMU-4 +64.38 deg, IMU-8 -166.35 deg).
     const std::array<std::array<double, 3>, core::ImuCount> flatWithYaw{{
         {{0.0, 0.0, -74.56}}, {{0.0, 0.0, -12.46}}, {{0.0, 0.0, -2.10}}, {{0.0, 0.0, 64.38}},
         {{0.0, 0.0, -17.22}}, {{0.0, 0.0, -18.36}}, {{0.0, 0.0, -11.75}}, {{0.0, 0.0, -166.35}}
@@ -707,7 +602,10 @@ void CalculationTests::imuScriptParityRelativeAndAbsoluteNormals() {
         {{-0.48, -0.18, -74.56}}, {{-2.00, -22.73, -12.46}}, {{-2.10, 26.77, -2.10}}, {{0.04, 2.53, 64.38}},
         {{-0.26, -0.82, -17.22}}, {{-0.63, -21.21, -18.36}}, {{-1.75, 25.22, -11.75}}, {{-0.10, -0.64, -166.35}}
     }};
+    auto flatZeroYaw = flatWithYaw;
     auto archZeroYaw = archWithYaw;
+    for (auto &angles : flatZeroYaw)
+        angles[2] = 0.0;
     for (auto &angles : archZeroYaw)
         angles[2] = 0.0;
 
@@ -715,17 +613,19 @@ void CalculationTests::imuScriptParityRelativeAndAbsoluteNormals() {
     QVERIFY(ife.setReferenceFrame(frameFromEuler(flatWithYaw)));
     const auto relArchDofs = ife.calculateFrameDofs(frameFromEuler(archWithYaw));
     QCOMPARE(relArchDofs.size(), size_t(12));
-    ImuBSplineSurface::ControlHeights absZeroArch{};
-    QVERIFY(ImuBSplineSurface::fit(frameFromEuler(archZeroYaw), absZeroArch));
+    ImuBSplineIFE zeroYawIfe;
+    QVERIFY(zeroYawIfe.setReferenceFrame(frameFromEuler(flatZeroYaw)));
+    const auto zeroYawDofs = zeroYawIfe.calculateFrameDofs(frameFromEuler(archZeroYaw));
+    QCOMPARE(zeroYawDofs.size(), size_t(12));
     for (double xm : {50.0, 150.0, 350.0, 450.0, 550.0, 750.0, 850.0}) {
         for (double ym : {110.0, 210.0, 410.0, 510.0}) {
             const double relZmm = 1000.0 * ife.calculateDisplacement({xm, ym, 0.0}, relArchDofs)[2];
-            const double absZmm = ImuBSplineSurface::heightMm(xm, ym, absZeroArch);
-            QVERIFY(std::abs(relZmm - absZmm) < 1e-9);
+            const double zeroZmm = 1000.0 * zeroYawIfe.calculateDisplacement({xm, ym, 0.0}, zeroYawDofs)[2];
+            QVERIFY(std::abs(relZmm - zeroZmm) < 1e-9);
         }
     }
 
-    // 3. Left-side upward bend (IMU-4 & IMU-8 pitched -15 deg with large/opposite Yaws):
+    // Left-side upward bend (IMU-4 & IMU-8 pitched -15 deg with large/opposite Yaws):
     // R0^T * R1 eliminates the Yaws and lifts the left side smoothly upward.
     auto leftLift = flatWithYaw;
     leftLift[3][1] = -15.0; // IMU-4
@@ -740,16 +640,17 @@ void CalculationTests::imuScriptParityRelativeAndAbsoluteNormals() {
     QVERIFY(liftImu8 > liftImu1 + 20.0);
     QVERIFY(liftLeftEdge > liftImu8 + 20.0);
 
-    // 4. Fairing parity between ImuBSplineIFE and ImuBSplineSurface for lambda > 0.
+    // Fairing parity for ImuBSplineIFE with lambda > 0 under yaw perturbation.
     ImuBSplineIFE::Settings fairSettings;
     fairSettings.lambda = 0.25;
     ImuBSplineIFE fairIfe(fairSettings);
     QVERIFY(fairIfe.setReferenceFrame(frameFromEuler(flatWithYaw)));
     const auto fairRelDofs = fairIfe.calculateFrameDofs(frameFromEuler(archWithYaw));
-    ImuBSplineSurface::ControlHeights fairAbs{};
-    QVERIFY(ImuBSplineSurface::fit(frameFromEuler(archZeroYaw), fairAbs, {}, 0.25));
+    ImuBSplineIFE fairZeroIfe(fairSettings);
+    QVERIFY(fairZeroIfe.setReferenceFrame(frameFromEuler(flatZeroYaw)));
+    const auto fairZeroDofs = fairZeroIfe.calculateFrameDofs(frameFromEuler(archZeroYaw));
     for (int i = 0; i < 12; ++i)
-        QVERIFY(std::abs(1000.0 * fairRelDofs[size_t(i)] - fairAbs[size_t(i)]) < 1e-9);
+        QVERIFY(std::abs(fairRelDofs[size_t(i)] - fairZeroDofs[size_t(i)]) < 1e-12);
 }
 
 void CalculationTests::externalPointsEvaluatedInDisplacementAndSurfaceModes() {
@@ -766,38 +667,23 @@ void CalculationTests::externalPointsEvaluatedInDisplacementAndSurfaceModes() {
     control.setModel(mesh);
     control.setExternalPoints(external);
 
-    // 1. Direct surface mode evaluates in-domain external point and skips out-of-domain point.
-    control.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
+    // Relative displacement mode evaluates external displacement + deformed coordinates and skips out-of-domain point.
+    control.setImuReference(baseline);
     control.submitFrame(target);
     QTRY_COMPARE(results.size(), 1);
     auto published = control.dataModel()->latest();
-    QCOMPARE(published->deformedModel.size(), mesh.size());
-    QVERIFY(published->externalDisplacementMap.isEmpty());
-    QVERIFY(published->externalDeformedModel.contains(5000));
-    QVERIFY(!published->externalDeformedModel.contains(5001));
-    const double expectedSurfaceZ = ImuBSplineSurface::heightMm(
-        150.0, 210.0, [&] {
-            ImuBSplineSurface::ControlHeights h{};
-            ImuBSplineSurface::fit(*std::static_pointer_cast<const core::ImuFrame>(target->data), h);
-            return h;
-        }());
-    QCOMPARE(published->externalDeformedModel[5000][0], 150.0);
-    QCOMPARE(published->externalDeformedModel[5000][1], 210.0);
-    QVERIFY(std::abs(published->externalDeformedModel[5000][2] - expectedSurfaceZ) < 1e-9);
-
-    // 2. Relative displacement mode evaluates external displacement + deformed coordinates.
-    control.setImuReference(baseline);
-    control.submitFrame(target);
-    QTRY_COMPARE(results.size(), 2);
-    published = control.dataModel()->latest();
+    ImuBSplineIFE expectedIfe;
+    QVERIFY(expectedIfe.setReferenceFrame(*std::static_pointer_cast<const core::ImuFrame>(baseline->data)));
+    const auto expectedDofs = expectedIfe.calculateFrameDofs(*std::static_pointer_cast<const core::ImuFrame>(target->data));
+    const double expectedDz = 1000.0 * expectedIfe.calculateDisplacement({150.0, 210.0, 5.0}, expectedDofs)[2];
     QCOMPARE(published->displacementMap.size(), mesh.size());
     QVERIFY(published->externalDisplacementMap.contains(5000));
     QVERIFY(published->externalDeformedModel.contains(5000));
     QVERIFY(!published->externalDisplacementMap.contains(5001));
     QCOMPARE(published->externalDisplacementMap[5000][0], 0.0);
     QCOMPARE(published->externalDisplacementMap[5000][1], 0.0);
-    QVERIFY(std::abs(published->externalDisplacementMap[5000][2] - expectedSurfaceZ) < 1e-9);
-    QVERIFY(std::abs(published->externalDeformedModel[5000][2] - (5.0 + expectedSurfaceZ)) < 1e-9);
+    QVERIFY(std::abs(published->externalDisplacementMap[5000][2] - expectedDz) < 1e-9);
+    QVERIFY(std::abs(published->externalDeformedModel[5000][2] - (5.0 + expectedDz)) < 1e-9);
     QCOMPARE(errors.size(), 0);
 }
 

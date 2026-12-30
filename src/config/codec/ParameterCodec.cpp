@@ -128,7 +128,6 @@ void ParameterCodec<Calculation::ReconstructionModelSettings>::fields(
     archive.field("wing3FbgIfe", value.wing3FbgIfe);
     archive.field("yzxFiveIfe", value.yzxFiveIfe);
     archive.field("imuBSpline", value.imuBSpline);
-    archive.field("imuBSplineSurface", value.imuBSplineSurface);
     archive.field("imuLagrange1m", value.imuLagrange1m);
     archive.field("imuQ81m", value.imuQ81m);
 }

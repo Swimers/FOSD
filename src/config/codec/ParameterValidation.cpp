@@ -78,7 +78,7 @@ bool validateCoreSection(const QString &group, const ConfigSection &values, bool
         ok = false;
     } else if (group == "calculation.models") {
         ok = values.contains("hyyIfe") && values.contains("wing3FbgIfe") &&
-             values.contains("imuBSpline") && values.contains("imuBSplineSurface");
+             values.contains("imuBSpline");
     } else if (group == "protocol.imuFilter") {
         const int window = values["movingAverageWindow"].toInt();
         const double alpha = values["lowPassAlpha"].toDouble();

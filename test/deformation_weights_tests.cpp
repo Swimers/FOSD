@@ -4,7 +4,6 @@
 #include "calculation/fbg/Wing3FbgIFE.h"
 #include "calculation/fbg/YzxFiveIFE.h"
 #include "calculation/imu/ImuBSplineIFE.h"
-#include "calculation/imu/ImuBSplineSurface.h"
 #include "calculation/imu/ImuMembraneIFE.h"
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -160,20 +159,6 @@ private slots:
             qInfo() << "ImuBSplineIFE maxDoubleMm" << maxDouble << "maxFloatMm" << maxFloat;
             QVERIFY(!algorithm.compileModelWeights(model({{851., 310., 0.}}), 1, 1));
         }
-        {
-            const auto points = model({{50., 110., 37.}, {450., 310., -12.}, {850., 510., 0.}});
-            ImuBSplineSurface::ControlHeights heights{};
-            for (size_t i = 0; i < heights.size(); ++i) heights[i] = 0.1 * double(i + 1);
-            std::vector<double> dofs(heights.begin(), heights.end());
-            checkCompiled(QStringLiteral("ImuBSplineSurface"),
-                          ImuBSplineSurface::compileModelWeights(points, 1, 1), points, dofs,
-                          [&](const auto &p) {
-                              return std::array<double, 3>{{p[0], p[1],
-                                  ImuBSplineSurface::heightMm(p[0], p[1], heights)}};
-                          }, maxDouble, maxFloat);
-            qInfo() << "ImuBSplineSurface maxDoubleMm" << maxDouble << "maxFloatMm" << maxFloat;
-            QVERIFY(!ImuBSplineSurface::compileModelWeights(model({{851., 310., 0.}}), 1, 1));
-        }
         for (ImuMembraneIFE::SurfaceType type : {ImuMembraneIFE::SurfaceType::Lagrange,
                                                    ImuMembraneIFE::SurfaceType::Q8}) {
             ImuMembraneIFE algorithm(type);
@@ -217,27 +202,6 @@ private slots:
                                  QVector<double>(20, std::numeric_limits<double>::quiet_NaN()));
         QTRY_COMPARE(errors.size(), 1);
         QCOMPARE(control.dataModel()->latest(), first);
-
-        CalculationControl surface;
-        QSignalSpy surfaceResults(&surface, &CalculationControl::resultReady);
-        QSignalSpy surfaceErrors(&surface, &CalculationControl::errorOccurred);
-        surface.selectReconstructionMethod(ReconstructionMethod::ImuBSplineSurface);
-        surface.setModel({{7, {50., 110., 37.}}, {42, {250., 310., -12.}}});
-        surface.setExternalPoints({{99, {450., 310., 0.}}});
-        surface.setGpuDeformationEnabled(true);
-        surface.submitReplayDofs(sourceFrame(3), QStringLiteral("IMU.BSpline.Surface"),
-                                 QVector<double>(12, 0.1));
-        QTRY_COMPARE(surfaceResults.size(), 1);
-        auto surfaceResult = surface.dataModel()->latest();
-        QVERIFY(surfaceResult->gpuDeferredPoints);
-        QVERIFY(surfaceResult->compiledModel);
-        QVERIFY(surfaceResult->deformedModel.isEmpty());
-        QCOMPARE(surfaceResult->nodeDofs.size(), 12);
-        QVERIFY(surfaceResult->externalDeformedModel.contains(99));
-        surface.submitReplayDofs(sourceFrame(4), QStringLiteral("IMU.BSpline.Surface"),
-                                 QVector<double>(12, std::numeric_limits<double>::infinity()));
-        QTRY_COMPARE(surfaceErrors.size(), 1);
-        QCOMPARE(surface.dataModel()->latest(), surfaceResult);
     }
 
     void benchmarkOldQMapAndCompiledFlat() {

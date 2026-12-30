@@ -378,19 +378,13 @@ void ModelPanelPresenter::publishDisplayedPoints() {
     const auto points = m_model->displayedPoints();
     const auto infos = m_model->displayedPointInfos();
     const bool cube = m_model->keyPointShape() == KeyPointShape::Cube;
-    const bool directSurface =
-        m_model->state().reconstructionMethod == Calculation::ReconstructionMethod::ImuBSplineSurface;
-    const bool showSurfacePositions = !m_originalKeyCoordinates && directSurface;
-    const bool hasSurface = showSurfacePositions && bool(m_model->displayedResult());
     for (int i = 0; i < points.size(); ++i) {
-        const auto &xyz =
-            m_originalKeyCoordinates ? infos[i].originalPositionMm
-                : showSurfacePositions ? infos[i].displayPositionMm : infos[i].displacementMm;
+        const auto &xyz = m_originalKeyCoordinates ? infos[i].originalPositionMm
+                                                   : infos[i].displacementMm;
         const bool external = points[i].source == DisplayedPointSource::External;
         QVariantList row{qlonglong(points[i].pointId)};
         for (double value : xyz)
-            row.append(!showSurfacePositions || hasSurface || external
-                           ? QString::number(value, 'f', 2) : QStringLiteral("--"));
+            row.append(QString::number(value, 'f', 2));
         row.append(external ? tr("模型外固定点") : tr("模型关键点"));
         if (cube) {
             const auto &point = points[i];
@@ -404,13 +398,12 @@ void ModelPanelPresenter::publishDisplayedPoints() {
     }
     QStringList headers =
         m_originalKeyCoordinates ? QStringList{"ID", "X0 (mm)", "Y0 (mm)", "Z0 (mm)", tr("来源")}
-            : showSurfacePositions ? QStringList{"ID", "X (mm)", "Y (mm)", "Z (mm)", tr("来源")}
-                                   : QStringList{"ID", "dX (mm)", "dY (mm)", "dZ (mm)", tr("来源")};
+                                 : QStringList{"ID", "dX (mm)", "dY (mm)", "dZ (mm)", tr("来源")};
     if (cube)
         headers << tr("IMU") << tr("Roll / Pitch / Yaw (°)");
     presentOwn(PanelId::KeyPointSelect,
                {{"tablew_PointPara", QVariantMap{{"headers", headers}, {"rows", rows}}},
-                {"radioButton", directSurface ? tr("显示曲面坐标") : tr("显示形变量")},
+                {"radioButton", tr("显示形变量")},
                 {"lab_NumDisplayed", QString::number(points.size())},
                 {"radioButton_3", m_model->displayedPointsVisible()}});
 }
@@ -424,8 +417,7 @@ void ModelPanelPresenter::publishPointMarkerControls() {
 void ModelPanelPresenter::publishScalar() {
     const auto settings = m_model->scalarColorSettings();
     const auto method = m_model->state().reconstructionMethod;
-    const bool direct = method == Calculation::ReconstructionMethod::ImuBSplineSurface;
-    const bool displacement = !direct && method != Calculation::ReconstructionMethod::ModelPreview;
+    const bool displacement = method != Calculation::ReconstructionMethod::ModelPreview;
     const bool manual = displacement && settings.rangeMode == ColorRangeMode::Manual &&
                         settings.mappingMode == ScalarMappingMode::Physical;
     QVariantMap fields
@@ -440,8 +432,7 @@ void ModelPanelPresenter::publishScalar() {
          {"le_MapRangeMin.enabled", manual},
          {"le_MapRangeMax.enabled", manual},
          {"label_RangeMin.enabled", manual},
-         {"label_RangeSep.enabled", manual},
-         {"label_SurfaceDisplayMode.visible", direct}};
+         {"label_RangeSep.enabled", manual}};
     for (const auto &control : {"label_5", "cbox_ScalarSelect", "pbtn_ScalarSet", "pbtn_ScalarClear",
                                 "pbtn_Normalize", "label_ValueMode", "cbox_ScalarValue",
                                 "label_RangeMode", "cbox_RangeMode", "label_DeformationScale",

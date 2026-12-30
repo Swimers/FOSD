@@ -16,10 +16,10 @@ namespace ui {
 namespace classic {
 namespace {
 using Calculation::ReconstructionMethod;
-constexpr std::array<ReconstructionMethod, 8> ReconstructionMethods{{
+constexpr std::array<ReconstructionMethod, 7> ReconstructionMethods{{
     ReconstructionMethod::ModelPreview,
     ReconstructionMethod::HyyIfe, ReconstructionMethod::Wing3FbgIfe, ReconstructionMethod::YzxFiveIfe,
-    ReconstructionMethod::ImuBSpline, ReconstructionMethod::ImuBSplineSurface,
+    ReconstructionMethod::ImuBSpline,
     ReconstructionMethod::ImuLagrange1m, ReconstructionMethod::ImuQ81m}};
 constexpr const char *MarkerAxisControls[] = {
     "ckbox_MarkerAxisX", "ckbox_MarkerAxisY", "ckbox_MarkerAxisZ"};
@@ -374,7 +374,6 @@ void VisualizationPresenter::refresh() {
         const bool running = s.display == application::DisplayState::Running;
         const bool preview = s.reconstructionMethod == ReconstructionMethod::ModelPreview;
         const bool imu = Calculation::isImuMethod(s.reconstructionMethod);
-        const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
         const auto method = std::find(ReconstructionMethods.begin(), ReconstructionMethods.end(),
                                       s.reconstructionMethod);
         const bool yzx = s.reconstructionMethod == ReconstructionMethod::YzxFiveIfe;
@@ -402,8 +401,6 @@ void VisualizationPresenter::refresh() {
             status = Calculation::isImuMembraneMethod(s.reconstructionMethod)
                          ? tr("模型超出 1m 薄膜重构域（X 0–1000，Y 0–1000 mm）")
                          : tr("模型超出 IMU 重构域（X 50–850，Y 110–510 mm）");
-        else if (direct)
-            status = tr("直接曲面已就绪，重构域左下角为零高");
         else if (imu)
             status = s.imuReferenceReady ? tr("IMU 参考帧已设置") : tr("请采集 IMU 参考帧");
         else
@@ -415,9 +412,9 @@ void VisualizationPresenter::refresh() {
             {{"cbox_ReconstructionMethod",
               QVariantMap{{"index", int(method - ReconstructionMethods.begin())}}},
              {"cbox_ReconstructionMethod.enabled", !s.configurationPending},
-             {"pbtn_CaptureImuReference.visible", imu && !direct},
+             {"pbtn_CaptureImuReference.visible", imu},
              {"pbtn_CaptureImuReference.enabled",
-              imu && !direct && s.imuConnected && s.imuFrameAvailable && !s.configurationPending},
+              imu && s.imuConnected && s.imuFrameAvailable && !s.configurationPending},
              {"label_ReconstructionStatus", status},
              {"actionStart.enabled", !running && m_model->canStartDisplay()},
              {"actionPause.enabled", s.hasModel && running},
@@ -481,13 +478,12 @@ void VisualizationPresenter::refresh() {
                  {"label_ReplayStatus", statusText}});
         poll();
     } else if (m_panel == PanelId::InfoPanel) {
-        const bool direct = s.reconstructionMethod == ReconstructionMethod::ImuBSplineSurface;
         present(PanelId::InfoPanel,
                 {{"lab_NumPoints",
                   QString::number(m_model->originalModel() ? m_model->originalModel()->size() : 0)},
                  {"lab_NumPolys", QString::number(m_model->modelPolygonCount())},
                  {"lab_NumKeyPoints", QString::number(m_model->keyPoints().size())},
-                 {"lab_ResultMetric", direct ? tr("曲面高度范围：") : tr("最大位移模：")}});
+                 {"lab_ResultMetric", tr("最大位移模：")}});
         poll();
     }
 }
@@ -530,13 +526,11 @@ void VisualizationPresenter::poll() {
 }
 void VisualizationPresenter::selectionChanged(const visualization::PickedPointInfo &info) {
     const auto method = m_model->state().reconstructionMethod;
-    const bool direct = method == ReconstructionMethod::ImuBSplineSurface;
     present(PanelId::Visualization,
             {{"statusBar_SelectedPoint",
               selectedPointStatus(info.valid ? QString::number(qlonglong(info.pointId)) : QString(),
-                                  info.originalPositionMm, info.displayPositionMm, direct,
-                                  method != ReconstructionMethod::ModelPreview &&
-                                      (!direct || bool(m_model->displayedResult())))}});
+                                  info.originalPositionMm, info.displayPositionMm, false,
+                                  method != ReconstructionMethod::ModelPreview)}});
     if (info.valid) {
         present(PanelId::KeyPointEdit,
                 {{"edit_IDKeyPoint", QString::number(qlonglong(info.pointId))},

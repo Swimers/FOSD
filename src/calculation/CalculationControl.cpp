@@ -2,7 +2,6 @@
 #include "config/ParameterStore.h"
 #include "fbg/HYYIFE.h"
 #include "fbg/Wing3FbgIFE.h"
-#include "imu/ImuBSplineSurface.h"
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
@@ -74,11 +73,6 @@ void CalculationWorker::refreshCompiledWeights() {
     m_compiledWeights.reset();
     if (!m_model)
         return;
-    if (m_method == ReconstructionMethod::ImuBSplineSurface) {
-        m_compiledWeights = ImuBSplineSurface::compileModelWeights(
-            *m_model, m_modelRevision, m_configurationRevision);
-        return;
-    }
     const IFrameIFE *algorithm = isImuMembraneMethod(m_method)
         ? static_cast<const IFrameIFE *>(m_imuMembraneAlgorithm.get())
         : (m_method == ReconstructionMethod::ImuBSpline
@@ -177,7 +171,6 @@ void CalculationWorker::setImuMountingOrder(const ImuMountingOrder &order) {
         if (membraneChanged)
             m_imuMembraneAlgorithm.reset();
         if ((m_method == ReconstructionMethod::ImuBSpline && bsplineChanged) ||
-            (m_method == ReconstructionMethod::ImuBSplineSurface && bsplineChanged) ||
             (isImuMembraneMethod(m_method) && membraneChanged))
             selectReconstructionMethod(m_method);
     }
@@ -242,9 +235,8 @@ void CalculationWorker::pollLatest() {
     const bool imu = isImuMethod(m_method);
     const auto &input = imu ? m_imuInput : m_input;
     const bool ready = imu ? m_imuMountingOrderReady &&
-                             (m_method == ReconstructionMethod::ImuBSplineSurface ||
-                              (isImuMembraneMethod(m_method) ? bool(m_imuMembraneAlgorithm)
-                                                             : bool(m_imuDisplacementAlgorithm)))
+                             (isImuMembraneMethod(m_method) ? bool(m_imuMembraneAlgorithm)
+                                                            : bool(m_imuDisplacementAlgorithm))
                            : bool(fbgAlgorithm());
     if (!input || !ready)
         return;
@@ -402,10 +394,6 @@ void CalculationWorker::processReplayDofs(const core::FrameSnapshotPtr &sourceFr
     if (!m_model)
         return;
     m_seenFrame = sourceFrame;
-    if (resolvedId == QStringLiteral("IMU.BSpline.Surface")) {
-        publishSurfaceHeights(sourceFrame, dofs, true);
-        return;
-    }
     const IFrameIFE *activeAlgorithm = resolveReplayAlgorithm(resolvedId, true);
     if (!activeAlgorithm) {
         reportError(QStringLiteral("replay"),
@@ -427,9 +415,8 @@ void CalculationWorker::processFrameInternal(const core::FrameSnapshotPtr &snaps
             reportError(QStringLiteral("solve"), QStringLiteral("Set a valid IMU mounting order first"), revision);
             return;
         }
-        const bool direct = m_method == ReconstructionMethod::ImuBSplineSurface;
         const bool membrane = isImuMembraneMethod(m_method);
-        if (!direct && (membrane ? !m_imuMembraneAlgorithm : !m_imuDisplacementAlgorithm)) {
+        if (membrane ? !m_imuMembraneAlgorithm : !m_imuDisplacementAlgorithm) {
             if (!isReplay)
                 reportError(QStringLiteral("solve"), QStringLiteral("Set an IMU reference first"), revision);
             return;
@@ -444,10 +431,6 @@ void CalculationWorker::processFrameInternal(const core::FrameSnapshotPtr &snaps
         }
         if (!m_model)
             return;
-        if (direct) {
-            publishSurfaceResult(snapshot, *imu, isReplay);
-            return;
-        }
         if (membrane) {
             const auto dofs = m_imuMembraneAlgorithm->calculateFrameDofs(*imu);
             if (dofs.empty()) {
@@ -643,87 +626,6 @@ void CalculationWorker::publishResult(const core::FrameSnapshotPtr &snapshot,
             result.externalDisplacementMap.insert(point.key(), delta);
             result.externalDeformedModel.insert(point.key(), deformed);
         }
-    }
-    const auto published = m_output->publish(std::move(result));
-    emit resultReady(published);
-    if (!isReplay)
-        emit liveResultReady(published);
-}
-
-void CalculationWorker::publishSurfaceResult(const core::FrameSnapshotPtr &snapshot,
-                                             const core::ImuFrame &frame, bool isReplay) {
-    ImuBSplineSurface::ControlHeights heights;
-    if (!ImuBSplineSurface::fit(frame, heights, m_imuMountingOrder)) {
-        reportError(QStringLiteral("solve"), QStringLiteral("Could not solve the IMU surface"),
-                    snapshot->revision);
-        return;
-    }
-    QVector<double> nodeDofs(int(heights.size()));
-    std::copy(heights.begin(), heights.end(), nodeDofs.begin());
-    publishSurfaceHeights(snapshot, nodeDofs, isReplay);
-}
-
-void CalculationWorker::publishSurfaceHeights(const core::FrameSnapshotPtr &snapshot,
-                                              const QVector<double> &heightsVec, bool isReplay) {
-    ImuBSplineSurface::ControlHeights heights;
-    if (size_t(heightsVec.size()) != heights.size()) {
-        reportError(QStringLiteral("replay"),
-                    QStringLiteral("Expected %1 surface control heights, got %2")
-                        .arg(int(heights.size())).arg(heightsVec.size()),
-                    snapshot ? snapshot->revision : 0);
-        return;
-    }
-    if (!std::all_of(heightsVec.cbegin(), heightsVec.cend(),
-                     [](double value) { return std::isfinite(value); })) {
-        reportError(QStringLiteral("interpolation"), QStringLiteral("Nonfinite surface DOF frame"),
-                    snapshot ? snapshot->revision : 0);
-        return;
-    }
-    std::copy(heightsVec.cbegin(), heightsVec.cend(), heights.begin());
-    core::CalculationResult result;
-    result.sourceFrame = snapshot;
-    result.algorithmId = QStringLiteral("IMU.BSpline.Surface");
-    result.modelRevision = m_modelRevision;
-    result.configurationRevision = m_configurationRevision;
-    result.geometrySource = core::GeometrySource::SurfacePositions;
-    result.nodeDofs = heightsVec;
-    result.compiledModel = m_compiledWeights;
-    const std::vector<double> dofVector(heightsVec.cbegin(), heightsVec.cend());
-    if (m_compiledWeights) {
-        if (m_gpuDeformationEnabled) {
-            result.gpuDeferredPoints = true;
-        } else if (!m_compiledWeights->evaluateAllMm(dofVector.data(), dofVector.size(),
-                                                     result.flatDisplacementsMm)) {
-            reportError(QStringLiteral("interpolation"), QStringLiteral("Nonfinite surface result"),
-                        snapshot ? snapshot->revision : 0);
-            return;
-        }
-    }
-    if (!result.gpuDeferredPoints) {
-        uint32_t vertexIndex = 0;
-        for (auto point = m_model->constBegin(); point != m_model->constEnd(); ++point, ++vertexIndex) {
-            const auto &xyz = point.value();
-            double x = xyz[0], y = xyz[1], z = 0.0;
-            if (!result.flatDisplacementsMm.empty()) {
-                const double *flat = result.flatDisplacementsMm.data() + size_t(vertexIndex) * 3;
-                x = flat[0]; y = flat[1]; z = flat[2];
-            } else {
-                z = ImuBSplineSurface::heightMm(x, y, heights);
-            }
-            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
-                reportError(QStringLiteral("interpolation"),
-                            QStringLiteral("Invalid surface height at point %1").arg(point.key()),
-                            snapshot ? snapshot->revision : 0);
-                return;
-            }
-            result.deformedModel.insert(point.key(), {x, y, z});
-        }
-    }
-    for (auto point = m_externalPoints.constBegin(); point != m_externalPoints.constEnd(); ++point) {
-        const auto &xyz = point.value();
-        const double z = ImuBSplineSurface::heightMm(xyz[0], xyz[1], heights);
-        if (std::isfinite(z))
-            result.externalDeformedModel.insert(point.key(), {xyz[0], xyz[1], z});
     }
     const auto published = m_output->publish(std::move(result));
     emit resultReady(published);

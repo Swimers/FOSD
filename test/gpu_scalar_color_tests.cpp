@@ -1,5 +1,4 @@
 #include "calculation/fbg/HYYIFE.h"
-#include "calculation/imu/ImuBSplineSurface.h"
 #include "visualization/render/DeformationPolyDataMapper.h"
 #include "visualization/render/DeformationRenderer.h"
 #include "visualization/render/GpuCapabilityProbe.h"
@@ -207,13 +206,25 @@ private slots:
         QCOMPARE(zLo, 0.0);
         QCOMPARE(zHi, 0.0);
 
-        // SurfacePositions (ImuBSplineSurface) with non-zero original Z
+        // SurfacePositions generic reducer check with non-zero original Z
         const auto surfGrid = makeGridMesh(20, 10, 50.0, 850.0, 110.0, 510.0, 5.0);
-        auto surfCompiled = ImuBSplineSurface::compileModelWeights(surfGrid.modelData, 2, 2);
-        QVERIFY(surfCompiled);
-        QVector<double> surfDofs(int(surfCompiled->dofCount));
-        for (int i = 0; i < surfDofs.size(); ++i)
-            surfDofs[i] = 10.0 + double(i) * 2.5;
+        auto surfCompiled = std::make_shared<core::CompiledDeformationModel>();
+        surfCompiled->algorithmId = QStringLiteral("Test.Surface");
+        surfCompiled->modelRevision = 2;
+        surfCompiled->configurationRevision = 2;
+        surfCompiled->geometrySource = core::GeometrySource::SurfacePositions;
+        surfCompiled->dofCount = 2;
+        surfCompiled->vertexCount = uint32_t(surfGrid.modelData.size());
+        for (uint32_t i = 0; i < surfCompiled->vertexCount; ++i) {
+            const auto p = surfGrid.modelData.value(core::PointId(i));
+            const uint32_t base = uint32_t(surfCompiled->entries.size());
+            surfCompiled->pointIds.push_back(core::PointId(i));
+            surfCompiled->constOffset.push_back({{p[0], p[1], 0.0}});
+            surfCompiled->entries.push_back({0, 0.0, 0.0, 1.0});
+            surfCompiled->entries.push_back({1, 0.0, 0.0, (p[0] - 50.0) / 800.0});
+            surfCompiled->spans.push_back({base, 2});
+        }
+        QVector<double> surfDofs{10.0, 25.0};
         double sCpuLo = 0, sCpuHi = 0, sGpuLo = 0, sGpuHi = 0;
         QVERIFY(GpuScalarReducer::reduce(*surfCompiled, surfDofs, ScalarField::DisplacementZ,
                                          ScalarValueMode::Signed, sCpuLo, sCpuHi, &err,

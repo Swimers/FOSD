@@ -260,7 +260,7 @@ private slots:
 
         QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::HyyIfe));
         QCOMPARE(runtime.keyPointShape(), KeyPointShape::Sphere);
-        QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSplineSurface));
+        QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSpline));
         QCOMPARE(runtime.keyPointShape(), KeyPointShape::Cube);
     }
 
@@ -277,7 +277,7 @@ private slots:
         KeyPointSelectView display;
         ModelPanelPresenter displayPresenter(PanelId::KeyPointSelect, &display);
         displayPresenter.setModel(&runtime);
-        QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSplineSurface));
+        QVERIFY(runtime.setReconstructionMethod(ReconstructionMethod::ImuBSpline));
         QVERIFY(runtime.loadModel(file.fileName()));
         QTRY_VERIFY(!runtime.state().modelPending);
 
@@ -294,7 +294,24 @@ private slots:
         display.findChild<QPushButton *>("pbtn_AddPoint")->click();
         QTRY_COMPARE(runtime.displayedPoints().size(), 1);
 
-        // Submit an inclined IMU frame (uniform slope dz/dx = 0.2 => z(150,210) = 0.2 * 100 = 20 mm).
+        // Set flat reference frame, then submit an inclined IMU frame
+        // (uniform slope dz/dx = 0.2 => dz(150,210) = 0.2 * 100 = 20 mm).
+        core::ImuFrame refFrame;
+        refFrame.sequence = 0;
+        for (int i = 0; i < core::ImuCount; ++i) {
+            refFrame.samples[i].address = quint8(core::ImuFirstAddress + i);
+            refFrame.samples[i].quaternionWxyz = {{1.0, 0.0, 0.0, 0.0}};
+            refFrame.samples[i].receivedAtUtc = QDateTime::currentDateTimeUtc();
+        }
+        core::FrameSnapshot refSnap;
+        refSnap.protocolId = QStringLiteral("wit-modbus-rtu");
+        refSnap.revision = 0;
+        refSnap.receivedAtUtc = QDateTime::currentDateTimeUtc();
+        refSnap.data = std::make_shared<const core::ImuFrame>(refFrame);
+        QSignalSpy configured(&runtime.calculation(), &Calculation::CalculationControl::configurationAccepted);
+        runtime.calculation().setImuReference(std::make_shared<const core::FrameSnapshot>(refSnap));
+        QTRY_VERIFY(configured.size() >= 1);
+
         core::ImuFrame frame;
         frame.sequence = 1;
         const double pitchRad = std::atan(-0.2);
@@ -314,13 +331,13 @@ private slots:
         runtime.calculation().submitFrame(std::make_shared<const core::FrameSnapshot>(snapshot));
         QTRY_COMPARE(results.size(), 1);
         const auto result = runtime.calculation().dataModel()->latest();
-        QVERIFY(result && result->externalDeformedModel.contains(5000));
-        QVERIFY(std::abs(result->externalDeformedModel[5000][2] - 20.0) < 1e-6);
+        QVERIFY(result && result->externalDisplacementMap.contains(5000));
+        QVERIFY(std::abs(result->externalDisplacementMap[5000][2] - 20.0) < 1e-6);
 
         runtime.visualization().applyResult(result);
         const auto infos = runtime.displayedPointInfos();
         QCOMPARE(infos.size(), 1);
-        QVERIFY(std::abs(infos[0].displayPositionMm[2] - 20.0) < 1e-6);
+        QVERIFY(std::abs(infos[0].displacementMm[2] - 20.0) < 1e-6);
 
         display.findChild<QRadioButton *>("radioButton")->click();
         QTRY_COMPARE(table->item(0, 3)->text(), QString("20.00"));

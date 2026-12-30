@@ -92,7 +92,7 @@ private slots:
     auto &model = w.model();
     const QDir root(qEnvironmentVariable("FOSD_BUNDLE_ROOT"));
     for (const auto method : {Method::HyyIfe, Method::Wing3FbgIfe, Method::ImuBSpline,
-                              Method::ImuBSplineSurface, Method::YzxFiveIfe}) {
+                              Method::YzxFiveIfe}) {
         const bool imu = Calculation::isImuMethod(method);
         const auto name = imu ? "imu_flat_reference_800x400mm.stl"
                           : method == Method::YzxFiveIfe ? "YZX5.stl" : "LeftWing2_new.stl";
@@ -380,7 +380,6 @@ private slots:
     auto *scale = modelPanel->findChild<QDoubleSpinBox *>("spin_DeformationScale");
     auto *scalar = modelPanel->findChild<QPushButton *>("pbtn_ScalarSet");
     auto *scalarField = modelPanel->findChild<QComboBox *>("cbox_ScalarSelect");
-    auto *realScale = modelPanel->findChild<QLabel *>("label_SurfaceDisplayMode");
     auto *info = w.panelWidget(PanelId::InfoPanel);
     auto *metric = info->findChild<QLabel *>("lab_ResultMetric");
     auto *metricValue = info->findChild<QLabel *>("lab_MaxDeformation");
@@ -388,17 +387,17 @@ private slots:
     auto *coordinates = keyPoints->findChild<QRadioButton *>("radioButton");
     auto *pointTable = keyPoints->findChild<QTableWidget *>("tablew_PointPara");
     QVERIFY(methods && capture && status && start && pause && stop && reset && pointStatus);
-    QVERIFY(scale && scalar && scalarField && realScale && metric && metricValue);
+    QVERIFY(scale && scalar && scalarField && metric && metricValue);
     QVERIFY(coordinates && pointTable);
-    QCOMPARE(methods->count(), 8);
+    QCOMPARE(methods->count(), 7);
     QVERIFY(methods->itemText(0).startsWith(QString::fromUtf8("空预设")));
     for (int i = 1; i <= 3; ++i)
         QVERIFY(methods->itemText(i).startsWith("FBG"));
     QVERIFY(methods->itemText(3).contains("YZX"));
-    for (int i = 4; i <= 7; ++i)
+    for (int i = 4; i <= 6; ++i)
         QVERIFY(methods->itemText(i).startsWith("IMU"));
-    QVERIFY(methods->itemText(6).contains("Lagrange"));
-    QVERIFY(methods->itemText(7).contains("Q8"));
+    QVERIFY(methods->itemText(5).contains("Lagrange"));
+    QVERIFY(methods->itemText(6).contains("Q8"));
     QCOMPARE(methods->currentIndex(), 0);
     QVERIFY(capture->isHidden());
     QVERIFY(!capture->isEnabled());
@@ -494,44 +493,6 @@ private slots:
     scalar->click();
     QVERIFY(model.scalarColorSettings().enabled);
     stop->trigger();
-    QTest::keyClick(methods, Qt::Key_Down);
-    QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSplineSurface);
-    QVERIFY(!model.state().imuReferenceReady && capture->isHidden());
-    QVERIFY(!scale->isEnabled() && !scalar->isEnabled() && !scalarField->isEnabled());
-    QVERIFY(!realScale->isHidden() && !start->isEnabled());
-    QCOMPARE(metric->text(), QString::fromUtf8("曲面高度范围："));
-    QCOMPARE(metricValue->text(), QStringLiteral("--"));
-    QVERIFY(model.displayAllKeyPoints());
-    coordinates->click();
-    QCOMPARE(coordinates->text(), QString::fromUtf8("显示曲面坐标"));
-    QCOMPARE(pointTable->horizontalHeaderItem(3)->text(), QStringLiteral("Z (mm)"));
-    QCOMPARE(pointTable->item(0, 3)->text(), QStringLiteral("--"));
-    const auto firstSurface = imuRound(3, 0.15);
-    protocol.imuFrameReady(firstSurface);
-    QVERIFY(start->isEnabled());
-    start->trigger();
-    model.calculation().submitFrame(firstSurface);
-    QTRY_VERIFY(model.result());
-    QCOMPARE(model.result()->geometrySource, core::GeometrySource::SurfacePositions);
-    QCOMPARE(model.result()->algorithmId, QStringLiteral("IMU.BSpline.Surface"));
-    QVERIFY(model.result()->displacementMap.isEmpty());
-    QTRY_VERIFY(qAbs(model.visualization().selectPoint(0).displayPositionMm[2] - 30.0) < 1e-9);
-    QVERIFY(pointStatus->currentMessage().contains(QString::fromUtf8("曲面坐标")));
-    QTRY_COMPARE(metricValue->text(), QString::fromUtf8("30 至 60 mm"));
-    QCOMPARE(pointTable->item(0, 3)->text(), QStringLiteral("30.00"));
-
-    pause->trigger();
-    const auto nextSurface = imuRound(4, 0.2);
-    protocol.imuFrameReady(nextSurface);
-    model.calculation().submitFrame(nextSurface);
-    QTRY_VERIFY(model.result() && model.result()->sourceFrame == nextSurface);
-    QCOMPARE(metricValue->text(), QString::fromUtf8("30 至 60 mm"));
-    start->trigger();
-    QTRY_COMPARE(metricValue->text(), QString::fromUtf8("40 至 80 mm"));
-    reset->trigger();
-    QCOMPARE(metricValue->text(), QStringLiteral("--"));
-    QCOMPARE(pointTable->item(0, 3)->text(), QStringLiteral("--"));
-
     QVERIFY(select(2));
     QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::Wing3FbgIfe);
     QVERIFY(capture->isHidden());
@@ -539,9 +500,10 @@ private slots:
     QVERIFY(select(4));
     QVERIFY(!model.result() && !model.state().solving && capture->isVisible());
     QVERIFY(scale->isEnabled() && scalar->isEnabled() && scalarField->isEnabled());
-    QVERIFY(realScale->isHidden() && model.scalarColorSettings().enabled);
+    QVERIFY(model.scalarColorSettings().enabled);
     QCOMPARE(scale->value(), 5.0);
     QCOMPARE(metric->text(), QString::fromUtf8("最大位移模："));
+    coordinates->click();
     QCOMPARE(pointTable->horizontalHeaderItem(3)->text(), QStringLiteral("dZ (mm)"));
  }
 
@@ -2013,13 +1975,7 @@ private slots:
            QFileInfo(imuStl).canonicalFilePath());
   QCOMPARE(model.originalModel()->size(), 6);
 
-  // 4. Switching ImuBSpline -> ImuBSplineSurface reuses imu_flat_reference_800x400mm.stl.
-  QVERIFY(select(5));
-  QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::ImuBSplineSurface);
-  QCOMPARE(loadedSpy.count(), 1);
-  QCOMPARE(model.originalModel()->size(), 6);
-
-  // 5. Optional manual override via "替换模型" replaces current model, and switching back
+  // 4. Optional manual override via "替换模型" replaces current model, and switching back
   //    to HyyIfe automatically loads LeftWing2_new.stl again.
   w.selectedFile = overrideStl;
   replaceBtn->click();

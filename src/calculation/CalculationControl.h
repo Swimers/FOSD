@@ -28,7 +28,6 @@ enum class ReconstructionMethod {
     HyyIfe,
     Wing3FbgIfe,
     ImuBSpline,
-    ImuBSplineSurface,
     ImuLagrange1m,
     ImuQ81m,
     ModelPreview,
@@ -59,8 +58,7 @@ inline bool isImuDisplacementMethod(ReconstructionMethod method) {
 }
 
 inline bool isImuMethod(ReconstructionMethod method) {
-    return isImuDisplacementMethod(method) ||
-           method == ReconstructionMethod::ImuBSplineSurface;
+    return isImuDisplacementMethod(method);
 }
 
 inline ImuMountingScheme imuSchemeForMethod(ReconstructionMethod method) {
@@ -74,7 +72,6 @@ inline QString algorithmIdForMethod(ReconstructionMethod method) {
     case ReconstructionMethod::Wing3FbgIfe: return QStringLiteral("FBG.Wing3");
     case ReconstructionMethod::YzxFiveIfe: return QStringLiteral("YZX.Five.IFE");
     case ReconstructionMethod::ImuBSpline: return QStringLiteral("IMU.BSpline");
-    case ReconstructionMethod::ImuBSplineSurface: return QStringLiteral("IMU.BSpline.Surface");
     case ReconstructionMethod::ImuLagrange1m: return QStringLiteral("IMU.Lagrange1m");
     case ReconstructionMethod::ImuQ81m: return QStringLiteral("IMU.Q81m");
     case ReconstructionMethod::ModelPreview: return QString();
@@ -127,10 +124,6 @@ private:
     void processFrameInternal(const core::FrameSnapshotPtr &snapshot, bool isReplay);
     void publishResult(const core::FrameSnapshotPtr &snapshot, const IFrameIFE &algorithm,
                        const NodeDofs &dofs, const Strain &strains = {}, bool isReplay = false);
-    void publishSurfaceResult(const core::FrameSnapshotPtr &snapshot, const core::ImuFrame &frame,
-                              bool isReplay = false);
-    void publishSurfaceHeights(const core::FrameSnapshotPtr &snapshot,
-                               const QVector<double> &heights, bool isReplay);
     const IFrameIFE *resolveReplayAlgorithm(const QString &algorithmId, bool allowCreate);
     void reportError(const QString &operation, const QString &message, quint64 revision = 0);
     core::FrameRepositoryPtr m_input;
