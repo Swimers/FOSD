@@ -18,18 +18,18 @@ flowchart LR
 | `communication` / `fosd_communication` | I/O、传输状态、字节流拆帧、数据报验证 | Qt Core / Network / SerialPort |
 | `core` / `fosd_core` | 公共数据类型、只读快照、线程安全共享仓库 | Qt Core |
 | `protocol` / `fosd_protocol` | 协议分派、字段校验与解析、发布快照 | `fosd_core`、`fosd_communication`、Qt Core |
-| `storage` / `fosd_storage` | 原始波长、硬件标定和点位移持久化，由解算线程托管 | `fosd_core`、Qt Core / Sql；应用连接协议逐帧通知 |
-| visualization（待实现） | 读取共享仓库并绘制数据 | 只使用仓库接口时需要 `fosd_core` |
+| `storage` / `fosd_storage` | 解调仪按源帧合并数据，IMU 按地址分流，两类会话独立启停 | Qt Core / Sql，接收协议层实时通知 |
+| visualization | 读取模型几何、解算结果和标记姿态并绘制 | Qt、VTK 与共享数据接口 |
 
 core 不包含通信对象、socket 类型或协议解析算法。仓库仅前向声明 protocol 的写入者，不形成反向链接依赖。
 
 源码入口：
 
 - [ProtocolControl.h](../../src/protocol/ProtocolControl.h)：解析门面、通知信号、共享仓库入口。
-- [IFrameParser.h](../../src/protocol/IFrameParser.h)：协议扩展接口。
+- [IFrameParser.h](../../src/protocol/interfaces/IFrameParser.h)：协议扩展接口。
 - [MPWavelengthParser.cpp](../../src/protocol/parsers/MPWavelengthParser.cpp)：当前 MP 波长解析实现。
-- [FrameData.h](../../src/core/Datamodel/FrameData.h)：数据结构与只读指针类型。
-- [FrameRepository.h](../../src/core/Datamodel/FrameRepository.h)：仓库读取接口。
+- [FrameData.h](../../src/core/models/FrameData.h)：数据结构与只读指针类型。
+- [FrameRepository.h](../../src/core/repositories/FrameRepository.h)：仓库读取接口。
 
 ## 2. 当前波长协议
 
@@ -135,16 +135,17 @@ communication 仍能独立使用：`ConnectControl communication;` 会创建并�
 
 ### storage：接收每一帧
 
-连接 `ProtocolControl::frameParsed` 到 `CalculationControl::storage()` 的原始波长入口。主程序已完成该连接：
+工作台将两种实时数据分别连接至对应的存储入口。
 
 ```cpp
-QObject::connect(&protocol,
-                 &fosd::protocol::ProtocolControl::frameParsed,
-                 &calculation.storage(),
-                 &fosd::storage::StorageControl::writeWavelengthFrame);
+QObject::connect(&protocol, &fosd::protocol::ProtocolControl::frameParsed,
+                 &calculation.interrogatorStorage(),
+                 &fosd::storage::InterrogatorStorageControl::writeWavelengthFrame);
+QObject::connect(&protocol, &fosd::protocol::ProtocolControl::imuSampleReady,
+                 &calculation.imuStorage(), &fosd::storage::ImuStorageControl::writeSample);
 ```
 
-`StorageControl` 将快照排队到解算线程内的 `StorageWorker` 执行 CSV/SQLite 写入。异步暂存快照时复制 shared_ptr，不要保存槽函数参数引用。通知携带的是该次发布的快照，不能在槽中改用 `latest()` 代替，否则可能错过中间帧。标定及位移数据从解算 Worker 直接转交，详见 [数据存储对接](storage-integration.md)。
+异步传递时保留信号携带的快照或单地址样本。在槽内重新读取 `latest()` 可能漏帧。解调仪的实时应变和节点自由度由解算 Worker 直接转交，详见[数据存储对接](storage-integration.md)。
 
 当前信号链路不是持久化消息队列，没有容量控制或自动重试。storage 通过 `batchWritten` 确认批写入，并在解算控制器析构前排空已提交任务；协议门面中尚未转发的帧不在其排空范围。当前 protocol 析构会退出工作线程，不保证尚在队列中的帧全部处理；需要无损关闭时，应在应用层停止接收并确认处理、存储完成后再析构。
 
@@ -173,7 +174,7 @@ for (const auto &record : wavelengths->records) {
 
 可保存上次绘制的 `revision`，跳过重复刷新。读取最新状态允许跳过中间帧；需要绘制完整历史曲线时应接收逐帧通知，并在 visualization 自己的缓存中组织历史数据。
 
-只使用仓库类型的模块可链接 `fosd_core`；若公共接口只包含 core 类型，可将依赖声明为 `PUBLIC`，按是否暴露头文件决定。直接引用 `ProtocolControl` 的模块还需链接 `fosd_protocol`。存储写入器链接 `fosd_storage`，解算集成链接 `fosd_calculation`；`fosd_visualization` 尚未创建。
+只使用仓库类型的模块可链接 `fosd_core`；若公共接口只包含 core 类型，可将依赖声明为 `PUBLIC`，按是否暴露头文件决定。直接引用 `ProtocolControl` 的模块还需链接 `fosd_protocol`。存储写入器链接 `fosd_storage`，解算集成链接 `fosd_calculation`；可视化模块链接 `fosd_visualization`。
 
 ## 6. 新增协议
 

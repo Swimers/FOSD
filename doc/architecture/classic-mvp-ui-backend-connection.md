@@ -38,7 +38,7 @@ Model 不包含控件名称、PanelId、QVariantMap 展示协议、颜色/坐标
 
 - 通信/协议、解算、存储的 Control/Worker 线程机制保持不变；View、Presenter、Model 协调及 VTK 操作仍在 GUI 线程。
 - WorkbenchPresenter 每 100 ms 刷新展示快照，ConnectionPresenter 只刷新新帧和增量日志。
-- 曲线每条保留 300 个点；日志每种通道最多 200 帧、载荷预览最多 64 字节/64 字符，每 60 秒清理；有效 UDP 包继续合并摘要。
+- 串口、UDP 和 TCP 可分别启用“限制行数”，默认 200 行，可设为 10 至 10000 行。启用时按记录数与缓存大小移除旧记录，关闭后手动清空。
 - 坐标两位小数、SelectedPoint 固定宽度、深浅主题、曲线缩放和取点均保留。
 - 无模型时的禁用规则由 Presenter 根据 hasModel 推导；底层环境接口仍可独立调用。
 

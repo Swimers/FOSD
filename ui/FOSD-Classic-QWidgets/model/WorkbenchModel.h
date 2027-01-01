@@ -43,7 +43,7 @@ struct WorkbenchState {
     bool hasModel = false, solving = false, configurationPending = false, modelPending = false;
     bool fbgConfigured = false, imuConnected = false, imuFrameAvailable = false, imuReferenceReady = false;
     bool imuModelSupported = false, replaying = false;
-    bool yzxProfileLoaded = false, yzxHasFileReference = false;
+    bool yzxProfileLoaded = false;
     replay::ReplayStatus replay;
     Calculation::ReconstructionMethod reconstructionMethod = Calculation::ReconstructionMethod::ModelPreview;
     protocol::WavelengthSource wavelengthSource = protocol::WavelengthSource::Network;
@@ -288,7 +288,7 @@ class WorkbenchModel final : public QObject {
     QHash<quint8, visualization::KeyPointOrientation> m_imuMarkerOrientations;
     void loadYzxProfile();
     std::shared_ptr<const Calculation::YzxFiveIFE> m_yzx;
-    Calculation::Strain m_yzxZero, m_yzxFileZero;
+    Calculation::Strain m_yzxZero;
     QTimer m_imuMarkerTimer;
     core::CalibratedDataPtr m_hardware;
     core::CalculationResultPtr m_result;

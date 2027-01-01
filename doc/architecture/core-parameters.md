@@ -20,7 +20,8 @@
 | --- | --- | --- |
 | communication.serial / udp / tcp | SerialConfig、UdpConfig、TcpConfig | ConnectControl 构造时补齐；openSerial/openUdp/openTcp 校验后保存，再提交设备请求 |
 | calculation | CalculationConfiguration，包含应变标定、通道排列、比例和偏置 | CalculationWorker 初始化时补齐；configure 通过标定和算法工厂校验后保存，再替换当前算法配置 |
-| storage | StorageConfiguration | StorageControl 构造时补齐；StorageWorker::start 验证并成功打开写入器后保存，随后启动会话 |
+| storage.interrogator | InterrogatorStorageConfig | 解调仪格式、精度、路径与字段掩码，默认记录波长帧 |
+| storage.imu | ImuStorageConfig | IMU 格式、精度、路径与字段掩码，默认记录地址及四元数 |
 | visualization.scalar | ScalarColorSettings | VisualizationControl 构造读取和应用；setScalarColorSettings 更新 |
 | visualization.axes / grid / background / world / camera | 对应 Settings | 构造读取和应用；对应 set*Settings 更新，显隐和背景快捷入口同样转入这些设置方法 |
 | visualization.keyPoint / selection / picking | KeyPointStyle、SelectionStyleSettings、PickingSettings | 构造读取和应用；对应样式/拾取设置入口更新 |
@@ -57,11 +58,11 @@ initialize 按结构初值补齐一个分区，read 只读取，write 以完整�
 
 ## 校验及失败处理
 
-严格检查字段存在性、未知字段、字符串/布尔/数值转换、整数溢出、非有限数值及定长数组元素数。进一步校验传输枚举、端口和串口参数，标定系数、基线/通道映射/倍率的对应关系，存储格式/数据类型/点位选择，以及显示颜色、范围、尺寸、字体、网格、相机和拾取参数。
+严格检查字段存在性、未知字段、字符串/布尔/数值转换、整数溢出、非有限数值及定长数组元素数。进一步校验传输枚举、端口和串口参数，标定系数、基线/通道映射/倍率的对应关系，两类录制的格式、精度和字段掩码，以及显示颜色、范围、尺寸、字体、网格、相机和拾取参数。
 
 默认值不一定可立即运行业务。例如默认串口名和存储路径为空、TCP 端口为 0、标定基线为空且 A=0。这些作为待配置初值允许保存和读取；ready=true 时拒绝用它们启动对应业务。IFE 矩阵及内部自由度维度仍不属于配置层校验范围。
 
-设备连接失败并不意味着连接参数无效，因此通信入口保存的是通过校验的请求参数。解算只有成功创建算法后才持久化配置；存储只有成功打开对应写入器后才持久化；可视化先由组件验证和应用，保存失败时回滚组件设置，再报告错误。构造时遇到配置错误通过现有 errorOccurred 延迟上报；失败分区保持结构默认状态，不静默覆盖损坏文件。
+通信入口保存通过校验的请求参数，解算配置在算法创建成功后持久化。Classic 的两套录制偏好分别由 `classic.storage.interrogator` 与 `classic.storage.imu` 保存，包括自动命名、目录和自定义路径。工作台启动录制时据此构造各自的配置，录制状态由异步信号确认。可视化先由组件验证和应用，保存失败时回滚并报告错误。
 
 ## 测试和默认值维护
 

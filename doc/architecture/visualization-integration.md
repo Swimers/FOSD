@@ -18,7 +18,7 @@
 
 依据旧版 `core/model/disp3dmodel.cpp` 的 SetupColorMapping / SetNormalizeMode / SetCustomRange / normalizeScalarArray，以及 `app/disp3d/disp3dwindow.cpp` 的 ApplyDisplayFrame。
 
-- X/Y/Z 直接读取 `CalculationResult::displacementMap` 中的 dx/dy/dz，单位 mm，保留正负号；总位移为 `sqrt(dx² + dy² + dz²)`，以 hypot 避免中间平方溢出。
+- X/Y/Z 表示实际位移分量，单位 mm，保留正负号。总位移为三分量的欧氏范数。CPU 帧按顶点顺序读取 `flatDisplacementsMm`，GPU 延迟帧可由编译权重与自由度求值。选点和关键点通过 [DeformationResultAccessor](../../src/core/models/DeformationResultAccessor.h) 按 ID 查询，显示倍率不改变实际位移。
 - `Normalized` 与旧版一致：每个当前帧、当前选定分量计算最小/最大值，使用 `(v-min)/(max-min)`，色表范围固定 0～1；跨度小于 `1e-12` 时所有色值置零。
 - `Physical` 对应旧版取消归一化后的实际物理数值映射，**不是取 fabs**。范围可自动跟随当前数据或手动指定，例如 -10～10 mm；超出范围使用色表端点色。
 - 独立 `ScalarValueMode::Absolute` 才表示先对标量取绝对值，再归一化或作物理值映射；默认 Signed 保留旧行为。
@@ -87,8 +87,7 @@ control.setScalarColoringEnabled(true);
 
 ```powershell
 cmake --preset fosd-widgets -DFOSD_BUILD_VISUALIZATION_TESTS=ON
-cmake --build --preset fosd-widgets-release
-$env:PATH = 'D:/VTK/VTK-release/bin;D:/AppData/Qt/Qt5.12.2/5.12.2/msvc2017_64/bin;' + $env:PATH
+cmake --build --preset fosd-widgets-full-release
 ctest --preset fosd-widgets-release
 ```
 

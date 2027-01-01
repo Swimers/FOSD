@@ -1,5 +1,7 @@
 # FOSD 可视化子模块架构设计
 
+> 本文保留早期设计背景，几何与结果接口按现行实现更新。实际接入见[解算模块](calculation-integration.md)与[可视化模块](visualization-integration.md)。
+
 ## 1. 技术环境与设计目标
 
 - **技术栈**：C++11、Qt 5.12、VTK 8.2、Qt Widgets、MVP。
@@ -71,7 +73,7 @@ QVTKOpenGLNativeWidget             [前端]
 | 组件 | 核心职责 |
 |---|---|
 | `VisualizationControl` | 对外 API、Renderer 管理、渲染刷新、错误与交互信号 |
-| `MeshManager` | 加载 STL、网格优化、导出、获取原始点坐标及 ID |
+| `MeshManager` | 加载 STL，保存原始网格、静态坐标和顶点 ID |
 | `DeformationRenderer` | 接收位移场、更新显示网格、控制变形放大倍数 |
 | `ScalarColorMapper` | 显示 X/Y/Z 位移及位移模长、配置颜色范围 |
 | `KeyPointManager` | 管理关键点小球、标签、可见性及位置更新 |
@@ -81,11 +83,11 @@ QVTKOpenGLNativeWidget             [前端]
 
 ## 5. 与 Core、Calculation 的数据接口
 
-使用现有的数据模型：
+模型几何和帧结果分别由以下共享类型传递。
 
 ```cpp
-// Core / ModelData.h
-core::ModelDataPtr
+// core/models/MeshGeometry.h
+core::MeshGeometryPtr
 core::CalculationResultPtr
 core::CalculationRepositoryPtr
 ```
@@ -93,19 +95,19 @@ core::CalculationRepositoryPtr
 **模型加载：**
 
 ```text
-MeshManager 加载、优化模型
+MeshManager 加载 STL 模型
     ↓
 vtkPolyData 提取 PointId + XYZ
     ↓
-生成 core::ModelData
+生成 core::MeshGeometry
     ↓
-VisualizationControl::modelLoaded(model)
+VisualizationControl::geometryLoaded(geometry)
     ↓
-应用层调用 CalculationControl::setModel(*model)
+应用层调用 CalculationControl::setModel(*geometry)
 ```
 
 - 原始点 ID 必须与 VTK 网格 ID 一致。
-- 必须在网格优化完成后提取最终点序列。
+- 从最终网格提取顶点顺序，访问稀疏 ID 时使用几何索引。
 - 模型点坐标统一使用毫米（mm）。
 - 原始模型应保持不变。
 
@@ -118,7 +120,7 @@ CalculationRepository::publish()
     ↓
 VisualizationControl 定时读取 latest()
     ↓
-DeformationRenderer 更新顶点
+DeformationRenderer 更新 CPU 顶点或提交 GPU 变形参数
     ↓
 ScalarColorMapper 更新颜色
     ↓
@@ -149,7 +151,7 @@ void detach();
 // 模型管理
 bool loadModel(const QString &path);
 void unloadModel();
-core::ModelDataPtr originalModel() const;
+core::MeshGeometryPtr originalGeometry() const;
 
 // 解算结果
 void setResultRepository(core::CalculationRepositoryPtr repo);
@@ -177,7 +179,7 @@ void resetCamera();
 
 // 对外信号
 signals:
-    void modelLoaded(const core::ModelDataPtr &model);
+    void geometryLoaded(const fosd::core::MeshGeometryPtr &geometry);
     void pointPicked(const PickedPointInfo &info);
     void errorOccurred(const QString &message);
 ```
@@ -229,9 +231,8 @@ m_renderWindow->Render();
 | 线程 | 职责 |
 |---|---|
 | 通信/协议线程 | 接收并解包数据 |
-| 解算线程 | 应变标定、IFE 求解、完整变形场计算 |
+| 解算线程 | 标定、自由度求解、CPU 求值或发布 GPU 延迟结果，托管解调仪与 IMU 存储 Worker |
 | GUI 线程 | VTK 对象更新、鼠标交互、渲染 |
-| 存储线程 | 原始数据及解算结果保存 |
 
 - **所有 VTK 渲染管线操作原则上在 GUI 线程执行。**
 - 可视化模块不再创建旧版的 `disp3dfreshmodelthread`。
@@ -260,7 +261,7 @@ MVP 前端 → VisualizationControl
 - 跨模块传递 Core 数据结构，不传递 VTK 对象。
 - 关键点拾取结果通过 Qt 信号传给 MVP 层，不直接修改前端控件。
 - 独立空间追踪点若需要插值位移，应由解算模块提供对应结果。
-- 暂时保留现有 `core::ModelData` 中的 `vtkIdType`，未来可考虑解耦。
+- 模型 ID 使用 `core::PointId`，由可视化层处理与 VTK 顶点索引的对应关系。
 
 ## 10. 推荐开发顺序
 

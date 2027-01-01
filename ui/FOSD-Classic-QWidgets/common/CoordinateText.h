@@ -11,7 +11,7 @@ namespace classic {
 inline QString selectedPointStatus(const QString &id = QString(),
                                    const std::array<double,3> &original = {},
                                    const std::array<double,3> &display = {},
-                                   bool surfaceMode = false, bool hasDisplay = true) {
+                                   bool hasDisplay = true) {
     const bool valid = !id.isEmpty();
     auto coordinates = [](const std::array<double,3> &p, bool available) {
         QStringList fields;
@@ -29,7 +29,7 @@ inline QString selectedPointStatus(const QString &id = QString(),
     return QString::fromUtf8("SelectedPoint ID: %1 | 原始位置: %2 | %3: %4 (mm) | %5")
         .arg((valid ? id : QString("--")).rightJustified(20),
              coordinates(original, valid),
-             surfaceMode ? QString::fromUtf8("曲面坐标") : QString::fromUtf8("变形位置"),
+             QString::fromUtf8("变形位置"),
              coordinates(display, valid && hasDisplay),
              valid ? QString::fromUtf8("已选择") : QString::fromUtf8("未选择"));
 }

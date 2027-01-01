@@ -731,7 +731,7 @@
                         <enum>QPlainTextEdit::NoWrap</enum>
                       </property>
                       <property name="toolTip">
-                        <string>每帧两行：信息行和数据行；绿色 RX 为接收，蓝色 TX 为发送请求；最多保留200帧，每60秒清理</string>
+                        <string>绿色 RX 表示接收，蓝色 TX 表示发送。启用“限制行数”后，达到上限时自动移除最早的记录。</string>
                       </property>
                     </widget>
                   </item>
@@ -1131,7 +1131,7 @@
                   <item>
                     <widget class="QLabel" name="label_14">
                       <property name="text">
-                        <string>UDP 收发日志（有效包摘要，每60秒清理）</string>
+                        <string>UDP 收发日志（有效包摘要）</string>
                       </property>
                       <property name="alignment">
                         <set>Qt::AlignCenter</set>
@@ -1183,7 +1183,7 @@
                         <enum>QPlainTextEdit::NoWrap</enum>
                       </property>
                       <property name="toolTip">
-                        <string>每帧两行：信息行和数据行；绿色 RX 为接收，蓝色 TX 为发送请求；最多保留200帧，每60秒清理</string>
+                        <string>绿色 RX 表示接收，蓝色 TX 表示发送。启用“限制行数”后，达到上限时自动移除最早的记录。</string>
                       </property>
                     </widget>
                   </item>
@@ -1331,7 +1331,7 @@
                         <enum>QPlainTextEdit::NoWrap</enum>
                       </property>
                       <property name="toolTip">
-                        <string>每帧两行：信息行和数据行；绿色 RX 为接收，蓝色 TX 为发送请求；最多保留200帧，每60秒清理</string>
+                        <string>绿色 RX 表示接收，蓝色 TX 表示发送。启用“限制行数”后，达到上限时自动移除最早的记录。</string>
                       </property>
                     </widget>
                   </item>
@@ -1609,7 +1609,7 @@
                           <property name="text"><string>--</string></property>
                           <property name="textFormat"><enum>Qt::PlainText</enum></property>
                           <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
-                          <property name="toolTip"><string>最新解算结果的最大位移模或曲面 Z 高度范围，单位为 mm，采用实际尺度</string></property>
+                          <property name="toolTip"><string>最新解算结果的最大位移模，单位为 mm，采用实际尺度</string></property>
                         </widget>
                       </item>
                     </layout>

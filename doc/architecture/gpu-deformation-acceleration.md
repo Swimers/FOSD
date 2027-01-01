@@ -6,21 +6,17 @@
 
 ## 1. 背景与数学基础
 
-原有 `CalculationWorker::publishResult` 每帧在 CPU 上串行遍历 `QMap<vtkIdType, QVector<double>>` 的全部网格顶点，逐点调用 `IFrameIFE::calculateDisplacement(pos, dofs)` 并构造两个 `QMap`（`displacementMap` 与 `deformedModel`），随后 `DeformationRenderer` 再在 GUI 线程把点集拷贝回 `vtkPoints` 并上传至 GPU。随着数字孪生网格规模增至十万级以上，该链路存在三重瓶颈：
+当前有 3 种 FBG 和 3 种 IMU 位移算法。模型坐标和算法参数固定后，可以按顶点预编译自由度到位移的权重。这里的线性关系限于插值阶段，传感器读数到自由度的求解仍由各算法完成。
 
-1. **逐点虚拟调用与 `QMap` 内存分配**：每帧反复构造与哈希/红黑树插入；
-2. **CPU → GPU 全量顶点回传**：每帧重新上传整张网格的 VBO；
-3. **着色与拾取耦合全量点阵**：标量云图每帧遍历全点写 `vtkDoubleArray`，大倍率形变下依赖 CPU 变形后的几何。
-
-对 FOSD 全部 7 种变形重构算法进行数学剖析后发现，它们对每个静态网格顶点 $p_i=(x_i,y_i,z_i)$ 均满足**统一仿射线性结构**：
+对静态网格顶点 $p_i=(x_i,y_i,z_i)$，位移用以下仿射形式表示。
 
 $$\mathbf{u}_i(\mathbf{d}) = \mathbf{c}_i + \sum_{k=\text{offset}_i}^{\text{offset}_i+\text{count}_i-1} \mathbf{w}_k \cdot d_{\text{idx}_k}$$
 
-- $\mathbf{d} \in \mathbb{R}^{M}$ 为每帧极小的自由度向量（$M \in [12, 54]$）；
-- $\mathbf{c}_i \in \mathbb{R}^3$ 为与网格几何绑定的静态常数偏置（例如 `ImuBSplineSurface` 的参考高度基准）；
+- $\mathbf{d} \in \mathbb{R}^{M}$ 为当前帧的自由度向量，长度由算法给出。
+- $\mathbf{c}_i \in \mathbb{R}^3$ 是静态偏置，线性插值时为零。
 - $(\text{idx}_k, \mathbf{w}_k)$ 为仅与**静态网格坐标和算法参数**有关的稀疏 CSR 权重表（每顶点非零项通常 $\le 24$）。
 
-因此，**静态权重只在模型加载或算法/标定变更时离线编译一次**；实时帧只需把 $\le 54$ 个自由度 `uFosdDofs[64]` 传入 OpenGL Vertex Shader，由 GPU 零拷贝完成全顶点形变、片元法线重算、标量 LUT 着色与 Compute Shader 自动色阶归约。
+权重随模型或算法配置变更而重编译。GPU 路径复用静态数据，每帧更新自由度和渲染参数。顶点着色器计算位移，片元着色器处理法线和色表。自动色阶可使用计算着色器或 CPU 归约。
 
 ---
 
@@ -29,20 +25,19 @@ $$\mathbf{u}_i(\mathbf{d}) = \mathbf{c}_i + \sum_{k=\text{offset}_i}^{\text{offs
 ```text
 [模型加载 / 算法切换]
     │
-    ▼
-CalculationWorker::compileWeights()
-    └── WeightCompiler::compile()  (一次预编译，全 7 种算法统一 CSR)
+CalculationWorker::refreshCompiledWeights()
+    └── IFrameIFE::compileModelWeights()  (6 种算法共享稀疏权重格式)
             └── CompiledDeformationModel (const shared_ptr，跨线程只读共享)
                     ├── double 原始权重 (CPU 扁平并行求值 / 精确单点拾取反算)
-                    └── float32 打包权重 (packForGpu -> GL_RGBA32F TBO / GL 4.3 SSBO)
+                    └── float32 打包权重 (packGpuWeights / packGpuConstOffsets)
 
 [每帧解算]
-    │  仅求解 M <= 54 个 nodeDofs
+    │  求解当前算法的 nodeDofs
     ├── GPU 活跃 (gpuDeferredPoints = true):
-    │       跳过全点循环与 QMap 构造，直接发布 (compiledModel, nodeDofs, geometrySource)
+    │       发布 meshGeometry、compiledModel、nodeDofs，允许 flatDisplacementsMm 为空
     │           ├── DeformationPolyDataMapper (Vertex Shader TBO 实时变形 + 片元 dFdx/dFdy 法线 + LUT)
     │           ├── GpuScalarReducer          (GL 4.3 Compute Shader 256 线程组归约 min/max；GL 3.3 轻回退)
-    │           ├── PointPicker               (vtkHardwareSelector 细胞 ID 拾取 + 3 顶点 CPU double 反算)
+    │           ├── PointPicker               (vtkHardwareSelector 单元 ID 拾取 + 3 顶点 CPU double 反算)
     │           └── KeyPointManager           (仅对已选/显示关键点做单点 double 精确反算)
     │
     └── CPU 路径 / 降级 (gpuDeferredPoints = false):
@@ -57,7 +52,7 @@ CalculationWorker::compileWeights()
 
 | 阶段 | Commit | 核心内容 |
 | --- | --- | --- |
-| **M1** | `2139f93` | 统一仿射 CSR 权重预编译、7 算法权重导出、扁平 CPU 并行求值与延迟结果协议 |
+| **M1** | `2139f93` | 统一仿射 CSR 权重预编译、算法权重导出、扁平 CPU 并行求值与延迟结果协议 |
 | **M2** | `49f75f5` | OpenGL 能力三级探测、`DeformationPolyDataMapper`（TBO + Vertex/Fragment Shader）与故障降级 |
 | **M3** | `6fe49f2` | GPU LUT 标量云图着色、`GpuScalarReducer`（OpenGL 4.3 Compute Shader + SSBO）与 GL 3.3 回退 |
 | **M4** | `92b027a` | GPU 延迟单点双精度反算、动态包围盒防裁剪、加速模式配置持久化与工作台联动 |
@@ -66,16 +61,16 @@ CalculationWorker::compileWeights()
 ### 3.1 M1：统一权重预编译与扁平 CPU 加速
 
 - **新增核心数据结构**：[`src/core/models/DeformationWeights.h`](../../src/core/models/DeformationWeights.h)、[`src/core/models/DeformationWeights.cpp`](../../src/core/models/DeformationWeights.cpp)
-  - 定义 `PointWeightEntry`、`CompiledDeformationModel`、`GpuPackedWeights`；
-  - 提供 `evaluatePointMm()`（单点 `double` 精度）、`evaluateAllMm()`（多线程扁平连续数组求值）、`packForGpu()`（打包为 `GL_RGBA32F` 友好的 `(dofIndex, wx, wy, wz)` 连续向量）以及 `estimateMaxDisplacementBoundMm()`（基于预计算的 `maxRowWeightL1` 与 `maxConstOffset` 做 $O(M)$ 上界估计，供视锥防裁剪使用）。
+  - `VertexWeightSpan`、`WeightEntry` 和 `CompiledDeformationModel` 描述顶点区间、非零项和编译结果。
+  - `evaluatePointMm()`、`evaluateAllMm()` 和 `reduceStatisticsMm()` 分别支持单点、全网格和统计求值。`packGpuWeights()` 与 `packGpuConstOffsets()` 打包 GPU 输入。`estimateMaxDisplacementBoundMm()` 用于估计位移上界。
 - **权重编译器**：[`src/calculation/WeightCompiler.h`](../../src/calculation/WeightCompiler.h)
-  - 遍历网格点调用算法 `compilePointWeights()`，自动归并同 `dofIndex` 权重、剔除极小零项并预计算行 $L_1$ 范数上界。
-- **全部 7 算法权重导出**：
+  - `compileWeights()` 按模型顺序生成每个顶点的权重区间，记录自由度索引、三向权重和行范数上界。
+- **六种算法权重导出**
   - 接口扩展：[`src/calculation/interfaces/IFrameIFE.h`](../../src/calculation/interfaces/IFrameIFE.h)
   - FBG 3 算法：[`HYYIFE`](../../src/calculation/fbg/HYYIFE.cpp)、[`Wing3FbgIFE`](../../src/calculation/fbg/Wing3FbgIFE.cpp)、[`YzxFiveIFE`](../../src/calculation/fbg/YzxFiveIFE.cpp)
-  - IMU 4 算法：[`ImuBSplineIFE`](../../src/calculation/imu/ImuBSplineIFE.cpp)、[`ImuBSplineSurface`](../../src/calculation/imu/ImuBSplineSurface.cpp)、[`ImuMembraneIFE`](../../src/calculation/imu/ImuMembraneIFE.cpp)（同时覆盖 `ImuLagrange1m` 与 `ImuQ81m`）
-- **结果模型与控制层**：[`src/core/models/ModelData.h`](../../src/core/models/ModelData.h)、[`src/calculation/CalculationControl.h`](../../src/calculation/CalculationControl.h)、[`src/calculation/CalculationControl.cpp`](../../src/calculation/CalculationControl.cpp)
-  - `CalculationResult` 新增 `compiledModel`、`gpuDeferredPoints`、`flatDisplacementsMm`；
+  - IMU 3 种方案由 [ImuBSplineIFE](../../src/calculation/imu/ImuBSplineIFE.cpp) 和 [ImuMembraneIFE](../../src/calculation/imu/ImuMembraneIFE.cpp) 实现，后者支持 Lagrange 与 Q8。
+- **结果模型与控制层**见 [MeshGeometry](../../src/core/models/MeshGeometry.h)、[CalculationResult](../../src/core/models/CalculationResult.h) 和 [CalculationControl](../../src/calculation/CalculationControl.cpp)。
+  - `CalculationResult` 共享静态几何。CPU 帧按顶点顺序保存连续毫米位移，GPU 延迟帧通过 [DeformationResultAccessor](../../src/core/models/DeformationResultAccessor.h) 按需读取单点。
   - `CalculationControl::setGpuDeformationEnabled(bool)` 切换全量扁平求值与 GPU 延迟求值，并在静态模型或算法变更时增量重编权重。
 - **渲染端原地更新**：[`src/visualization/render/DeformationRenderer.cpp`](../../src/visualization/render/DeformationRenderer.cpp)
   - CPU 扁平路径直接原地写入 `vtkPoints` 双精度缓冲，不构造 `QMap`。
@@ -90,7 +85,7 @@ CalculationWorker::compileWeights()
   - 继承 `vtkOpenGLPolyDataMapper`，构造时禁用 `AUTO_SHIFT_SCALE`（`SetVBOShiftScaleMethod(DISABLE_SHIFT_SCALE)`），保证 `vertexMC.xyz` 与物理毫米坐标完全一致；
   - 静态权重经 `vtkOpenGLBufferObject` + `vtkTextureObject::CreateTextureBuffer` 上传为 `GL_RGBA32F` TBO；每顶点挂载 `aFosdSpan(offset, count)` 与 `aFosdConstOffset(cx, cy, cz)` 顶点属性；
   - 重写 VTK 9.7.3 的 `ReplaceShaderPositionVC`、`ReplaceShaderNormal` 与 `ReplaceShaderColor`：
-    - 顶点阶段读取 TBO 计算变形位移（支持 `Displacement` 与 `SurfacePositions` 两种模式）；
+    - 顶点阶段读取 TBO 计算位移，叠加到原始坐标。
     - 片元阶段使用 `normalize(cross(dFdx(vertexVCVSOutput.xyz), dFdy(vertexVCVSOutput.xyz)))` 修正大形变后的光照法线；
     - 硬件拾取阶段（`ren->GetSelector() != nullptr`）自动屏蔽自定义标量着色，确保选择缓冲 ID 编码不受干扰。
   - 若 Shader 编译/链接失败或设置故障标记，置 `m_shaderFaulted = true` 自动回落 CPU。
@@ -102,7 +97,7 @@ CalculationWorker::compileWeights()
   - 支持 `X`/`Y`/`Z`/`Magnitude` 四种标量场与 `Signed`/`Absolute` 两种取值模式；`Custom` 自定义点标量场自动走既有 CPU 路径。
 - **OpenGL 4.3 Compute Shader 归约器**：[`src/visualization/render/GpuScalarReducer.h`](../../src/visualization/render/GpuScalarReducer.h)、[`src/visualization/render/GpuScalarReducer.cpp`](../../src/visualization/render/GpuScalarReducer.cpp)
   - 内嵌 `#version 430 core` Compute Shader，每工作组 256 线程，通过共享内存并行归约全网格顶点的 `min`/`max`；
-  - 4 个静态 SSBO（`weights`、`spans`、`constOffsets`、`origZ`）仅在模型变更时上传，每帧仅更新 `uDofs[64]`、`uMode`、`uField`、`uValueMode`，支持 `Displacement` 与 `SurfacePositions` 两种模式；
+  - 3 个只读 SSBO 分别保存 `spans`、`weights`、`offsets`，另一个输出缓冲区接收各工作组的归约结果。每次提交设置 `uDofs`、`uDofCount`、`uField` 和 `uVertexCount`。
   - 当处于 `Gl33Shader` 级别或 Compute Shader 编译/GL 调用出错时，自动无缝回退到基于 `CompiledDeformationModel` 的轻量 CPU 归约，不影响渲染。
 - **着色控制器接入**：[`src/visualization/render/ScalarColorMapper.h`](../../src/visualization/render/ScalarColorMapper.h)、[`src/visualization/render/ScalarColorMapper.cpp`](../../src/visualization/render/ScalarColorMapper.cpp)
   - `Normalized` 与 `Physical + Automatic` 模式调用归约获取真实 `[dataMin, dataMax]`；`Physical + Manual` 直接使用用户区间，跳过 Compute Shader 调度。
@@ -154,7 +149,7 @@ CalculationWorker::compileWeights()
 
 1. **VTK `AUTO_SHIFT_SCALE` 导致大坐标网格 GPU 位移放大数百倍（P0）**：对 `0..1400 mm` 网格，VTK 默认将 VBO `vertexMC` 归一化至 `[-1, 1]`，导致直接加毫米位移产生严重几何错位（未着色 PSNR 仅 9.18 dB）。在 `DeformationPolyDataMapper` 构造中调用 `SetVBOShiftScaleMethod(DISABLE_SHIFT_SCALE)` 后，未着色 PSNR 升至 **80.57 dB**，三种 LUT 模式均达 **52.76–58.40 dB**。
 2. **VTK 9.7.3 Shader 注入钩子失效（P0）**：原 `ReplaceShaderValues` 事后查找锚点容易失效；改为规范重写 `ReplaceShaderPositionVC`、`ReplaceShaderNormal`、`ReplaceShaderColor`，修正光照叠加与 LUT 纹素中心坐标，并移除每帧不必要的 `this->Modified()`。
-3. **Compute Shader 首次调用即被销毁（P0）**：`GpuScalarReducer::ensureStaticBuffers` 错误调用 `ReleaseGraphicsResources(nullptr)` 清除了刚编译好的 `m_program`；拆分为 `releaseBuffers()` 仅释放 SSBO，并补齐 `SurfacePositions` 模式、`glGetError()` 回退与上下文安全析构。
+3. **Compute Shader 首次调用即被销毁（P0）**：`GpuScalarReducer::ensureStaticBuffers` 错误调用 `ReleaseGraphicsResources(nullptr)` 清除了刚编译好的 `m_program`；拆分为 `releaseBuffers()` 仅释放 SSBO，并补齐 `glGetError()` 回退与上下文安全析构。
 4. **`Normalized` 标量模式范围传递错误与 `Manual` 冗余调度（P0）**：`Normalized` 模式原先向 Shader 传 `(0, 1)` 导致自动范围失效，已改为传递归约得到的真实 `(dataMin, dataMax)`；`Physical + Manual` 模式跳过 Compute Shader 调度。
 5. **硬件拾取缺失与 RAII 悬垂崩溃（P0）**：补全 `PointPicker` 的 `vtkHardwareSelector` 细胞拾取 + 3 顶点屏幕空间最近点 double 反算；使用 `vtkSmartPointer<vtkProp>` 并在 `selectPoint()` 之前结束守卫作用域，修复 50× 拾取时旧选中标记析构引发的 `0xc0000005` 崩溃。
 6. **大倍率包围盒膨胀不足（P1）**：原先直接用 `max(|dof|)` 作毫米上界，对 FBG 弧度/米制自由度偏小约 700 倍；改为编译期预计算 `maxRowWeightL1`/`maxConstOffset` 并由 `estimateMaxDisplacementBoundMm()` 计算保守毫米上界，同步调用 `ResetCameraClippingRange()`。
@@ -171,7 +166,7 @@ CalculationWorker::compileWeights()
 - **操作系统与工具链**：Windows 11 x64，MSVC 2022 / Visual Studio 18 2026，Qt 6.11.2，VTK 9.7.3，Release 配置
 - **实测 GPU**：`ATI Technologies Inc. · Radeon RX 550X`（离屏 `OpenGL 4.6`，桌面 `QVTKOpenGLNativeWidget` `OpenGL 4.3 Core`，探测级别 `tier=2 Gl43Compute`）
 
-### 6.1 全 7 算法精度与性能（`test_deformation_weights`）
+### 6.1 现有六种方案的历史精度与性能记录（`test_deformation_weights`）
 
 | 算法 | CPU `double` 最大误差（mm） | GPU `float32` 模拟最大误差（mm） | 断言要求 |
 | --- | --- | --- | --- |
@@ -179,7 +174,6 @@ CalculationWorker::compileWeights()
 | `Wing3FbgIFE` | `0` | `1.87e-08` | 通过 |
 | `YzxFiveIFE` | `1.11e-16` | `5.91e-08` | 通过 |
 | `ImuBSplineIFE` | `0` | `0` | 通过 |
-| `ImuBSplineSurface` | `0` | `3.58e-08` | 通过 |
 | `ImuLagrange1m` | `1.14e-13` | `2.93e-05` | 通过 |
 | `ImuQ81m` | `1.14e-13` | `2.93e-05` | 通过 |
 

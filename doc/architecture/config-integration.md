@@ -12,7 +12,7 @@ host=127.0.0.1
 port=9000
 enabled=true
 
-[storage]
+[example.export]
 format=csv
 
 [visualization]
@@ -74,8 +74,8 @@ if (config.readValue("communication", "port", &value, &error)) {
     // 后续由应用层检查 ok 和业务范围。
 }
 
-fosd::config::ConfigSection storage{{"format", "csv"}, {"enabled", false}};
-config.writeModule("storage", storage, &error);
+fosd::config::ConfigSection example{{"format", "csv"}, {"enabled", false}};
+config.writeModule("example.export", example, &error);
 ```
 
 整模块“读取、外部修改、再写回”是两个操作，可能覆盖期间其他调用者对该模块的更改；并发修改不同参数时使用 writeValue。模块不直接显示错误窗口、不创建工作线程，也不将配置数据直接绑定到已有业务 Control。

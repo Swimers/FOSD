@@ -380,8 +380,8 @@ void VisualizationPresenter::refresh() {
         QString status;
         if (yzx)
             status = !s.yzxProfileLoaded ? tr("请载入 YZX5.stl 和同名 JSON")
-                     : s.replaying && !running ? tr("实测回放已暂停")
-                     : s.replaying ? tr("实测回放中 · 覆膜插值")
+                     : s.replay.state == replay::PlaybackState::Paused ? tr("回放已暂停")
+                     : s.replay.state == replay::PlaybackState::Playing ? tr("回放中 · 覆膜插值")
                      : !s.fbgConfigured ? tr("请在无载状态下采集波长并置零")
                      : !s.solving ? tr("请在解调仪采集页开始解算")
                      : tr("CH0/2/4/6/8 各 6 点 · 覆膜插值");
@@ -389,6 +389,9 @@ void VisualizationPresenter::refresh() {
             status = s.hasModel ? tr("正在预览原始模型") : tr("请手动导入 STL 模型");
         else if (s.configurationPending)
             status = tr("正在应用解算配置…");
+        else if (imu && s.replay.state != replay::PlaybackState::Unloaded &&
+                 s.replay.meta.kind == replay::ReplaySourceKind::Imu && !s.imuReferenceReady)
+            status = tr("仅回放姿态标记，位移重构需先采集 IMU 参考帧");
         else if (imu && !s.imuConnected)
             status = tr("请在 IMU 采集页启动采集");
         else if (imu && !s.imuFrameAvailable)
@@ -530,7 +533,7 @@ void VisualizationPresenter::selectionChanged(const visualization::PickedPointIn
     present(PanelId::Visualization,
             {{"statusBar_SelectedPoint",
               selectedPointStatus(info.valid ? QString::number(qlonglong(info.pointId)) : QString(),
-                                  info.originalPositionMm, info.displayPositionMm, false,
+                                  info.originalPositionMm, info.displayPositionMm,
                                   method != ReconstructionMethod::ModelPreview)}});
     if (info.valid) {
         present(PanelId::KeyPointEdit,

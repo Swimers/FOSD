@@ -109,7 +109,30 @@ private slots:
         if (imu) QVERIFY(model.state().imuModelSupported);
     }
     QVERIFY(model.state().yzxProfileLoaded && !model.state().fbgConfigured);
-    QVERIFY(!model.state().yzxHasFileReference);
+    QString error;
+    QVERIFY(!model.setCalculationRunning(true, &error));
+    QVERIFY(error.contains(QStringLiteral("置零")));
+
+    // A single step updates the mesh while the replay clock remains paused.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile csv(dir.filePath("yzx.csv"));
+    QVERIFY(csv.open(QIODevice::WriteOnly));
+    csv.write("# schema=fosd.interrogator.v2 session_id=test start_utc=2026-12-26T00:00:00.000Z alg=YZX.Five.IFE\nts_ms");
+    const int count = Calculation::YzxFiveIFE::DofCount;
+    for (int i = 0; i < count; ++i)
+        csv.write(",dof_" + QByteArray::number(i));
+    csv.write("\n0" + QByteArray(",0").repeated(count) + "\n1000" + QByteArray(",0").repeated(count) + "\n");
+    csv.close();
+    QVERIFY2(model.loadReplay(csv.fileName(), &error), qPrintable(error));
+    QVERIFY2(model.stepReplay(1, &error), qPrintable(error));
+    QCOMPARE(model.state().replay.state, replay::PlaybackState::Paused);
+    QCOMPARE(model.state().display, application::DisplayState::Running);
+    auto *status = w.panelWidget(ui::classic::PanelId::Visualization)
+                       ->findChild<QLabel *>("label_ReconstructionStatus");
+    QVERIFY(status);
+    QTRY_COMPARE(status->text(), QStringLiteral("回放已暂停"));
+    model.unloadReplay();
  }
  void yzxUdpLoopback() {
     using namespace fosd;
@@ -275,6 +298,36 @@ private slots:
            <<"median/p95 ms to mesh update"<<latency[latency.size()/2]<<latency[latency.size()*95/100];
  }
 #endif
+ void imuReplayRequiresReference() {
+    using namespace fosd;
+    ParameterTestIsolation settings;
+    settings.reset();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile csv(dir.filePath("sample_0x50.csv"));
+    QVERIFY(csv.open(QIODevice::WriteOnly));
+    csv.write("# schema=fosd.imu.v2 session_id=imu_test start_utc=2026-12-26T00:00:00.000Z\n"
+              "ts_utc,address,qw,qx,qy,qz\n"
+              "2026-12-26T00:00:00.000Z,0x50,1,0,0,0\n"
+              "2026-12-26T00:00:00.100Z,0x50,1,0,0,0\n");
+    csv.close();
+    ClassicWorkbench w;
+    w.show();
+    w.selectPage(1);
+    auto &model = w.model();
+    QVERIFY(model.setReconstructionMethod(Calculation::ReconstructionMethod::ImuBSpline));
+    QSignalSpy notices(&model, &application::WorkbenchModel::messageChanged);
+    QString error;
+    QVERIFY2(model.loadReplay(csv.fileName(), &error), qPrintable(error));
+    QVERIFY(!notices.isEmpty());
+    QVERIFY(notices.last().first().toString().contains(QStringLiteral("仅回放姿态标记")));
+    auto *status = w.panelWidget(ui::classic::PanelId::Visualization)
+                       ->findChild<QLabel *>("label_ReconstructionStatus");
+    QVERIFY(status);
+    QTRY_VERIFY(status->text().contains(QStringLiteral("采集 IMU 参考帧")));
+    model.unloadReplay();
+    QTRY_VERIFY(!status->text().contains(QStringLiteral("仅回放姿态标记")));
+ }
  void universalReplayAndMutualExclusion() {
     using namespace fosd;
     ParameterTestIsolation settings;
@@ -1228,6 +1281,8 @@ private slots:
   auto *factor=calibration->findChild<QLineEdit *>("edit_Sensor1Para"); QVERIFY(order && factor);
   for(int i=1;i<=12;++i) {
    auto *offset=calibration->findChild<QLineEdit *>(QString("edit_Sensor%1Offset").arg(i)); QVERIFY(offset);
+   QVERIFY(offset->toolTip().contains(QStringLiteral("波长偏置")));
+   QVERIFY(offset->toolTip().contains(QStringLiteral("nm")));
    QTRY_COMPARE(offset->text(),QString("0")); // Legacy configurations have empty offsets.
    offset->setText(QString::number((i-6)*0.25));
   }

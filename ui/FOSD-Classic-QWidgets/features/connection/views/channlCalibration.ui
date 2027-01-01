@@ -354,18 +354,12 @@
               <property name="text">
                 <string>0</string>
               </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在原始波长校正后相加；单位为 nm，允许有限正负数，默认 0</string>
-              </property>
             </widget>
           </item>
           <item row="2" column="3">
             <widget class="QLineEdit" name="edit_Sensor2Offset">
               <property name="text">
                 <string>0</string>
-              </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
               </property>
             </widget>
           </item>
@@ -374,18 +368,12 @@
               <property name="text">
                 <string>0</string>
               </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
-              </property>
             </widget>
           </item>
           <item row="4" column="3">
             <widget class="QLineEdit" name="edit_Sensor4Offset">
               <property name="text">
                 <string>0</string>
-              </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
               </property>
             </widget>
           </item>
@@ -394,18 +382,12 @@
               <property name="text">
                 <string>0</string>
               </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
-              </property>
             </widget>
           </item>
           <item row="6" column="3">
             <widget class="QLineEdit" name="edit_Sensor6Offset">
               <property name="text">
                 <string>0</string>
-              </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
               </property>
             </widget>
           </item>
@@ -414,18 +396,12 @@
               <property name="text">
                 <string>0</string>
               </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
-              </property>
             </widget>
           </item>
           <item row="8" column="3">
             <widget class="QLineEdit" name="edit_Sensor8Offset">
               <property name="text">
                 <string>0</string>
-              </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
               </property>
             </widget>
           </item>
@@ -434,18 +410,12 @@
               <property name="text">
                 <string>0</string>
               </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
-              </property>
             </widget>
           </item>
           <item row="10" column="3">
             <widget class="QLineEdit" name="edit_Sensor10Offset">
               <property name="text">
                 <string>0</string>
-              </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
               </property>
             </widget>
           </item>
@@ -454,18 +424,12 @@
               <property name="text">
                 <string>0</string>
               </property>
-              <property name="toolTip">
-                <string>按此解算输入顺序，在源应变乘以校准倍率后相加；单位与应变一致，允许有限正负数，默认 0</string>
-              </property>
             </widget>
           </item>
                   <item row="12" column="3">
                     <widget class="QLineEdit" name="edit_Sensor12Offset">
                       <property name="text">
                         <string>0</string>
-                      </property>
-                      <property name="toolTip">
-                        <string>按此解算输入顺序，在原始波长校正后相加；单位为 nm，允许有限正负数，默认 0</string>
                       </property>
                     </widget>
                   </item>

@@ -4,12 +4,14 @@
 
 1. 双击同目录的 `Start-YZX.cmd`。使用已构建的 Release 版，单独保存演示配置。首次启动采用 20 倍变形和自动范围合位移着色。普通启动沿用用户原设置。
 2. 在三维显示的解算方法中选择 **FBG · YZX 五梁 30 点 IFE**。默认读取 `data/Model/YZX5.stl` 和同名 JSON。若已更改模型目录，可用“替换模型”选择生成的 STL。
-3. 在左侧 **数据回放** 面板点击 **实测回放**，面板显示当前帧和总帧数。关闭面板后，可用三维工具栏的“数据回放”按钮重新打开。01、02、03 各有 138、139、140 次完整扫描，依次循环。源文件缺少时间戳，按最高 10 帧/秒演示，计算忙时等待上一帧完成。播放期间关闭实时轮询和录制。暂停后用“开始”继续，“停止回放”恢复原始几何。
-4. 使用实时设备时先停止回放。选择串口波长数据源，在无载下置零，再启动解算和三维显示。每帧需包含 CH0、CH2、CH4、CH6、CH8 各 S0–S5。串口文本使用从零开始的编号，串口和 JCS 解析后为通道 1、3、5、7、9 各 1–6。MP 透传 ID，须满足同一内部编号。缺测、重复键和非正波长拒绝求解。置零只对本次加载有效，回放始终使用 00 均值，结束后恢复实时基准。
+3. 离线查看时，先停止两页录制，在“回放”面板打开解调仪 v2 的 CSV、SQLite 或 DB 文件，选择播放或单步。优先使用与 YZX 预设匹配的自由度帧。仅有波长帧时先确认参考波长与录制条件一致。操作见[统一回放指南](../../doc/user-guides/deformation-replay.md)。
+4. 使用实时设备时先关闭回放文件。选择串口波长数据源，在无载下置零，再启动解算和三维显示。每帧需包含 CH0、CH2、CH4、CH6、CH8 各 S0–S5。串口文本使用从零开始的编号，串口和 JCS 解析后为通道 1、3、5、7、9 各 1–6。MP 透传 ID，须满足同一内部编号。缺测、重复键和非正波长拒绝求解。
+
+`YZX5.json` 是模型配置，可选的 `referenceNm` 提供 30 个初始参考波长。缺少该字段时请先置零。`YZX5.replay.json` 供 UDP 模拟器和数值测试使用，文件回放面板只读取录制数据。
 
 ## UDP 本机实时联调
 
-1. 先按上文第 1、2 步启动上位机并加载五梁预设。保持左侧“实测回放”停止。新加载的模型使用 `00.txt` 均值作为无载基准。
+1. 按上文第 1、2 步启动上位机并加载五梁预设，关闭文件回放。默认模拟发送需要 `prepare.py` 生成的带 `referenceNm` 的模型配置和 417 帧数据。脚本以 `00.txt` 的均值生成初始基准。
 2. 在“解调仪采集”页选择网口数据源（开关左侧），协议选 UDP。本地地址填 `127.0.0.1`，端口填 `9000`。目标地址填 `127.0.0.1`，目标端口填 `9001`，仅用于上位机主动发送。打开网络，点击“开始解算”。回到三维显示页，点击工具栏“开始”。
 3. 单独双击 `Start-YZX-UDP.cmd`。脚本仅依赖 Python 3 标准库，优先使用 `py -3`。前 5 秒发送 `YZX5.json` 中的 30 个参考波长，随后循环发送 `YZX5.replay.json` 中的 417 帧。无需在加载阶段重新置零。按 Ctrl+C 停止发送。
 
@@ -27,7 +29,7 @@
 
 默认生成用于实时显示的轻量 STL。用 STEP 杆件轴线、长度和外径生成 12 边管，简化内壁、孔和接头，外框上梁沿长度分 16 段，覆膜每个扇区分 24 行。当前模型由 129,564 节点、260,600 三角形降至 5,633 节点、10,464 三角形。坐标系、30 个测点位置和求解参数保持一致。重新生成后需重载模型，旧网格的节点编号不能沿用。已有旧文件的工作区也需运行下面的生成命令。
 
-需要核对原装配细节时，在生成命令后追加 `--detailed --output build/yzx-detailed/data/Model`。对照测试时将 `YZX_MODEL_ROOT` 指向该 `build/yzx-detailed` 目录并设置 `YZX_DETAILED=1`。回放测试记录首帧后从接收数据到观察到显示结果更新的中位耗时，包含界面调度时间。
+核对原装配细节时，在生成命令后追加 `--detailed --output build/yzx-detailed/data/Model`。运行数值测试时将 `YZX_MODEL_ROOT` 指向 `build/yzx-detailed`。
 
 ```powershell
 python tools/yzx/prepare.py D:/Documents/GitHub/YZX
@@ -76,17 +78,15 @@ Windows x64 Release、Qt 5.12.2、轻量模型、20 倍变形、自动范围合�
 
 四档均通过序号、30 点波长、工况图像差异和跨轮检查。第三节点 Y 向位移在 −9.894 至 −2.607 mm 之间。三维视图按刷新周期读取最新结果，高频时会跳过部分中间帧。50 Hz 档的延迟仅覆盖已更新的 178 帧。如需逐帧观察，可用 `Start-YZX-UDP.cmd --interval 200`。
 
-### MATLAB 对照及内部回放
+### MATLAB 对照与实测扫描
 
 从仓库根目录运行。下列测试需要本地生成的模型和 MATLAB 参考文件。
 
 ```powershell
 $env:YZX_MODEL_ROOT=(Get-Location).Path
 $env:YZX_REFERENCE=(Resolve-Path ../YZX/三维重构分析/YZX-reference.json).Path
-$env:YZX_SCREENSHOT=Join-Path (Get-Location) 'build/yzx-render.png'
 $bin='build/fosd-widgets/bin/Release'
 & "$bin/test_calculation.exe" yzxWavelengthOrdering yzxMeasuredScans yzxMatlab -o build/yzx-check.txt,txt
-& "$bin/test_workbench_main.exe" yzxReplay -o build/yzx-replay.txt,txt
 ```
 
-MATLAB 参考来自 R2023b 临时副本，缺失的 yueshu.m 按删除零约束行列处理。exp1 为 00 与 03 全文件分键均值，five 为带板仿真。各自核对 46 个自由度及 5 梁 × 5 个位置 × 6 个局部分量，绝对容差 10⁻⁷。另对 417 个完整扫描检查固定端和膜上标识点的有限位移。动态回放使用逐帧 float 波长，不能逐帧与全文件均值比较。
+MATLAB 参考来自 R2023b 临时副本，缺失的 yueshu.m 按删除零约束行列处理。exp1 为 00 与 03 全文件分键均值，five 为带板仿真。各自核对 46 个自由度及 5 梁 × 5 个位置 × 6 个局部分量，绝对容差 10⁻⁷。另对 417 个完整扫描检查固定端和膜上标识点的有限位移。

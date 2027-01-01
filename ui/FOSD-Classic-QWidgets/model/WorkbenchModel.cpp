@@ -391,7 +391,6 @@ WorkbenchState WorkbenchModel::state() const {
     s.reconstructionMethod = m_method;
     s.wavelengthSource = m_protocol->wavelengthSource();
     s.yzxProfileLoaded = bool(m_yzx);
-    s.yzxHasFileReference = m_yzx && !m_yzxFileZero.empty();
     s.fbgConfigured = m_method == ReconstructionMethod::YzxFiveIfe
                           ? m_yzx && !m_yzxZero.empty() : m_fbgConfigured;
     s.replay = m_replay ? m_replay->status() : replay::ReplayStatus();
@@ -657,7 +656,7 @@ void WorkbenchModel::modelLoaded(const core::MeshGeometryPtr &geometry) {
         m_pendingImuFrame.reset();
         const bool supportedForCapture =
             Calculation::isImuMembraneMethod(m_method) ? m_imuMembraneModelSupported : m_imuModelSupported;
-        m_captureImuOnModelLoad = supportedForCapture && Calculation::isImuDisplacementMethod(m_method);
+        m_captureImuOnModelLoad = supportedForCapture;
         m_solving = false;
         m_calculation->setRunning(false);
     }
@@ -697,11 +696,9 @@ void WorkbenchModel::imuMountingOrderAccepted(quint64 revision, bool changed) {
     m_captureImuOnModelLoad = false;
     if (Calculation::isImuMethod(m_method)) {
         m_configurationRevision = qMax(m_configurationRevision, revision);
-        if (Calculation::isImuDisplacementMethod(m_method)) {
-            m_solving = false;
-            stopDisplayUpdates();
-            notice(tr("IMU 安装顺序已更新，请重新采集参考帧"));
-        }
+        m_solving = false;
+        stopDisplayUpdates();
+        notice(tr("IMU 安装顺序已更新，请重新采集参考帧"));
         clearReconstructionResult();
     }
     emit stateChanged();
@@ -1215,9 +1212,9 @@ bool WorkbenchModel::setWavelengthSource(protocol::WavelengthSource source, QStr
 }
 
 bool WorkbenchModel::captureImuReference(QString *error) {
-    if (!Calculation::isImuDisplacementMethod(m_method) || m_configurationPending || !m_imuFrame) {
+    if (!Calculation::isImuMethod(m_method) || m_configurationPending || !m_imuFrame) {
         if (error)
-            *error = tr("请选择支持参考帧的 IMU 位移方案，等待完整采集帧和当前配置提交完成");
+            *error = tr("请选择 IMU 解算方法，等待完整采集帧和当前配置提交完成");
         return false;
     }
     m_captureImuOnModelLoad = false;
@@ -1334,8 +1331,8 @@ bool WorkbenchModel::loadReplay(const QString &path, QString *error) {
     m_runStartFrameRevision = 0;
     m_solving = true;
     if (meta.kind == replay::ReplaySourceKind::Imu &&
-        Calculation::isImuDisplacementMethod(m_method) && !m_imuReferenceReady) {
-        notice(tr("提示：当前 IMU 位移算法尚未设置参考帧，将仅回放姿态标记；如需无参考曲面重构请切换至 IMU B-Spline 曲面"));
+        Calculation::isImuMethod(m_method) && !m_imuReferenceReady) {
+        notice(tr("未设置 IMU 参考帧，当前仅回放姿态标记。请先加载匹配的模型并采集参考帧，再回放位移。"));
     } else if (meta.kind == replay::ReplaySourceKind::Interrogator &&
                !meta.algorithmId.isEmpty() &&
                !m_calculation->activeAlgorithmId().isEmpty() &&

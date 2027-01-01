@@ -16,7 +16,7 @@ ChannelCalibrationView::ChannelCalibrationView(QWidget *parent) : QWidget(parent
     m_ui->setupUi(this);
 
     const QString offsetTip =
-        tr("按此解算输入顺序，在原始波长校正后相加；单位为 nm，允许有限正负数，默认 0");
+        tr("校准波长 = 原始波长 × 波长倍率 + 波长偏置。偏置单位为 nm，可正可负，默认 0。");
     auto *grid = m_ui->layout_ChannelFactors;
     for (int i = 1; i <= 12; ++i) {
         if (auto *offset = findChild<QLineEdit *>(QStringLiteral("edit_Sensor%1Offset").arg(i)))

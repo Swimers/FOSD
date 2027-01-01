@@ -38,17 +38,17 @@ void WorkbenchModel::loadYzxProfile() {
     const auto geometry = originalGeometry();
     const auto profile = readDocument(sidecar(m_loadedModelPath, ".json")).object();
     const auto solver = std::make_shared<YzxFiveIFE>(profile);
-    m_yzxFileZero = parseScan(profile["referenceNm"].toArray());
+    const auto fileZero = parseScan(profile["referenceNm"].toArray());
     if (profile["version"].toInt() != 1 || !solver->isValid() ||
-        (profile.contains("referenceNm") && m_yzxFileZero.empty()) ||
+        (profile.contains("referenceNm") && fileZero.empty()) ||
         !geometry || !YzxFiveIFE::matchesMesh(*geometry, profile)) {
         notice(tr("五梁模型与同名 JSON 不匹配，请用 prepare.py 生成毫米制覆膜模型"));
         return;
     }
     m_yzx = solver;
-    m_yzxZero = m_yzxFileZero;
+    m_yzxZero = fileZero;
     if (m_configuration.strainCalibration.originalWavelength.size() != YzxFiveIFE::SensorCount) {
-        m_configuration.strainCalibration.originalWavelength = m_yzxFileZero;
+        m_configuration.strainCalibration.originalWavelength = fileZero;
         m_configuration.strainCalibration.calibrationFactor = 1.0;
         m_configuration.strainCalibration.A = 1.0;
         m_configuration.strainCalibration.B = 0.0;

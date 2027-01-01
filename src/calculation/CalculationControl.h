@@ -55,12 +55,8 @@ inline bool isImuMembraneMethod(ReconstructionMethod method) {
            method == ReconstructionMethod::ImuQ81m;
 }
 
-inline bool isImuDisplacementMethod(ReconstructionMethod method) {
-    return method == ReconstructionMethod::ImuBSpline || isImuMembraneMethod(method);
-}
-
 inline bool isImuMethod(ReconstructionMethod method) {
-    return isImuDisplacementMethod(method);
+    return method == ReconstructionMethod::ImuBSpline || isImuMembraneMethod(method);
 }
 
 inline ImuMountingScheme imuSchemeForMethod(ReconstructionMethod method) {

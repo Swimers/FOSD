@@ -155,42 +155,27 @@ ConnectControl::stateChanged
 
 ### 3.3 需要 UI 前置 + 异步确认：`pbtn_SaveDynamic`
 
-一个 checkable 按钮，开始/停止共用。
+“开始保存”和“停止保存”共用按钮。开始时，`ConnectionPresenter::prepareAction()` 在自动命名模式下交由模型生成路径。手动命名时优先采用有效的已填路径，缺少路径才弹出文件选择框。取消选择后恢复按钮状态。
 
 ```cpp
-// features/connection/presenters/ConnectionPresenter.cpp:57
-bool ConnectionPresenter::prepareAction(const QString &action, QVariantMap &fields) {
-    if (action != "pbtn_SaveDynamic") return true;
-    if (!fields.value("pbtn_SaveDynamic").toBool()) return true;   // 停止，不需要路径
-    const auto path = m_host->chooseFile(true, tr("选择存储文件"), "CSV (*.csv);;SQLite (*.sqlite *.db)");
-    if (path.isEmpty()) {
-        m_view->applyFields({{"pbtn_SaveDynamic", false}});         // 撤销用户刚才的按下
-        return false;                                               // 取消动作
-    }
-    fields["filePath"] = path;                                      // 注入后端需要的字段
-    return true;
-}
-```
-
-```cpp
-// 同文件 :445
+// ConnectionPresenter 中提交解调仪录制请求的关键步骤
 success = m_model->setRecording(fields.value("pbtn_SaveDynamic").toBool(),
                                 text(fields, "filePath"), &message);
-const auto saving = m_model->state().recording;                     // Starting/Recording/Stopping/Stopped
-updates["pbtn_SaveDynamic"] = saving != RecordingState::Stopped;
-updates["pbtn_SaveDynamic.enabled"] =
-    saving != RecordingState::Starting && saving != RecordingState::Stopping;
+const auto saving = m_model->state().recording;
+const bool pending = saving == application::RecordingState::Starting ||
+                     saving == application::RecordingState::Stopping;
+updates["pbtn_SaveDynamic"] = saving != application::RecordingState::Stopped;
+updates["pbtn_SaveDynamic.enabled"] = !pending;
 ```
 
-`setRecording()` 只做三件事：登记 `m_storagePending`、调 `storage().start()`、返回 true。
-真正的结果由存储模块的信号回推：
+`setRecording()` 校验录制条件、解析输出路径，再向 `interrogatorStorage()` 提交启停请求。IMU 由 `setImuRecording()` 和 `imuStorage()` 单独管理。返回成功表示请求已提交，界面仍需等待对应会话的状态信号。
 
 ```cpp
-// model/WorkbenchModel.cpp:346
+// model/WorkbenchModel.cpp
 void WorkbenchModel::storageStarted(const QString &session) {
     m_storagePending = false;  m_recording = true;
     emit stateChanged();                       // → refresh() → 按钮置为"停止保存"且可点
-    notice(tr("存储已启动：%1").arg(session));
+    notice(tr("解调仪存储已启动：%1").arg(session));
 }
 ```
 
