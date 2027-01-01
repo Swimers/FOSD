@@ -32,15 +32,18 @@ vtkSmartPointer<vtkPolyData> mesh() {
     output->SetPolys(cells);
     return output;
 }
-core::CalculationResultPtr deferredResult() {
+core::CalculationResultPtr deferredResult(double offsetZ = 0.0) {
     auto compiled = std::make_shared<core::CompiledDeformationModel>();
     compiled->algorithmId = QStringLiteral("HYYIFE");
+    compiled->modelRevision = 1;
     compiled->dofCount = 1;
     compiled->vertexCount = 3;
     compiled->pointIds = {0, 1, 2};
     compiled->spans = {{0, 1}, {1, 1}, {2, 1}};
     compiled->entries = {{0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
-    compiled->constOffset = {{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}};
+    compiled->constOffset = {{0, 0, 0}, {0, 0, 0}, {0, 0, offsetZ}};
+    compiled->maxRowWeightL1 = 1.0;
+    compiled->maxConstOffset = std::abs(offsetZ);
     core::CalculationResult result;
     result.modelRevision = 1;
     result.revision = 1;
@@ -48,11 +51,6 @@ core::CalculationResultPtr deferredResult() {
     result.nodeDofs = {2.0};
     result.gpuDeferredPoints = true;
     return std::make_shared<const core::CalculationResult>(result);
-}
-core::CalculationResultPtr surfaceDeferredResult() {
-    auto result = std::make_shared<core::CalculationResult>(*deferredResult());
-    result->geometrySource = core::GeometrySource::SurfacePositions;
-    return std::make_shared<const core::CalculationResult>(*result);
 }
 
 std::vector<unsigned char> capture(vtkRenderWindow *window) {
@@ -210,7 +208,7 @@ private slots:
         QVERIFY(psnr > 30.0);
     }
 
-    void surfacePositionsGpuPath() {
+    void deferredDisplacementWithConstantOffset() {
         DeformationRenderer renderer;
         renderer.setOriginalMesh(mesh());
         vtkNew<vtkRenderWindow> window;
@@ -222,11 +220,15 @@ private slots:
         window->Render();
         renderer.probeGpuCapabilities(window);
         renderer.setGpuPreferred(true);
-        renderer.applyResult(surfaceDeferredResult());
+        const auto result = deferredResult(3.0);
+        renderer.applyResult(result);
         window->Render();
         QVERIFY(renderer.gpuCapabilities().tier != GpuAccelerationTier::CpuFallback);
         QVERIFY(renderer.isGpuDeformationActive());
         QVERIFY(renderer.displayMesh()->GetPoint(2)[2] == 0.0);
+        renderer.setGpuPreferred(false);
+        renderer.applyResult(result);
+        QCOMPARE(renderer.displayMesh()->GetPoint(2)[2], 5.0);
     }
 };
 

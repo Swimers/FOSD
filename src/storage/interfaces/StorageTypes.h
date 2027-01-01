@@ -2,7 +2,7 @@
 
 #include "config/interfaces/CoreParameters.h"
 #include "core/models/CalibratedData.h"
-#include "core/models/ModelData.h"
+#include "core/models/CalculationResult.h"
 #include <QPair>
 #include <QString>
 #include <QStringList>

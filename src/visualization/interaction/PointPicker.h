@@ -19,7 +19,7 @@ public:
     void setRenderer(vtkRenderer *renderer);                      // 绑定渲染器，pick() 需要用它做屏幕坐标拾取
     void setKeyPointManager(KeyPointManager *manager);            // 注入关键点管理器，用于只选关键点模式与选中高亮
     void setMesh(vtkPolyData *displayMesh,                        // 设置拾取目标：变形后网格（坐标来源）原始模型坐标表（按顶点 ID 查原始位置）模型 actor，限定只拾取该 actor 且加入拾取列表
-                 core::ModelDataPtr originalModel,                
+                 core::MeshGeometryPtr originalGeometry,
                  vtkActor *actor = nullptr);
 
     void setResult(core::CalculationResultPtr result);
@@ -44,6 +44,7 @@ signals:
     void selectionUpdated(const fosd::visualization::PickedPointInfo &info); // 选中点因变形/缩放而更新位置
 
 private:
+    PickedPointInfo pointInfo(vtkIdType id) const;
     bool selectable(vtkIdType id) const; // Selection always requires key-point membership.
 
     vtkRenderer *m_renderer = nullptr;
@@ -53,7 +54,7 @@ private:
     
     vtkSmartPointer<vtkPointPicker> m_picker;
     vtkSmartPointer<vtkPointLocator> m_locator;
-    core::ModelDataPtr m_originalModel;
+    core::MeshGeometryPtr m_originalGeometry;
     core::CalculationResultPtr m_result;
     PickingSettings m_settings;
     vtkIdType m_selectedId = -1;

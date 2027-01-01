@@ -44,7 +44,7 @@ public:
 
     bool supportsLinearWeightCompilation() const override { return true; }
     core::CompiledDeformationModelPtr compileModelWeights(
-        const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const override;
+        const core::MeshGeometry &model, quint64 modelRevision, quint64 configurationRevision) const override;
     QString IFEId() const override;
     // Packed [w,x,y,z] quaternions in ascending bus address order (0x50..0x57).
     // Returns 18 * 3 = 54 node coordinates (cm) on success, empty on failure.

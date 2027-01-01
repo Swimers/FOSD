@@ -20,8 +20,8 @@ public:
                                                     const QDateTime &sessionStartUtc);
     QVector<InterrogatorRowData> addCalibratedData(const core::CalibratedDataPtr &data,
                                                    const QDateTime &sessionStartUtc);
-    QVector<InterrogatorRowData> addResult(const core::CalculationResultPtr &result,
-                                           const QDateTime &sessionStartUtc);
+    QVector<InterrogatorRowData> addDofPayload(const InterrogatorDofPayloadPtr &payload,
+                                               const QDateTime &sessionStartUtc);
     QVector<InterrogatorRowData> drainAll();
 
     bool isComplete(const InterrogatorRowData &row) const;
@@ -32,7 +32,6 @@ private:
         InterrogatorRowData data;
         bool hasFrame = false;
         bool hasCalibrated = false;
-        bool hasResult = false;
     };
 
     PendingSlot &ensureSlot(quint64 revision, const core::FrameSnapshotPtr &srcFrame,

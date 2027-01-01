@@ -2,6 +2,7 @@
 
 #include "storage/interfaces/StorageTypes.h"
 #include <QDateTime>
+#include <memory>
 
 namespace fosd {
 namespace storage {
@@ -19,11 +20,28 @@ struct InterrogatorRowLayout {
     QStringList wavelengthLabels;
 };
 
+struct InterrogatorDofPayload {
+    core::FrameSnapshotPtr sourceFrame;
+    QString algorithmId;
+    QVector<double> nodeDofs;
+};
+using InterrogatorDofPayloadPtr = std::shared_ptr<const InterrogatorDofPayload>;
+
+InterrogatorDofPayloadPtr makeInterrogatorDofPayload(const core::CalculationResultPtr &result);
+
 struct InterrogatorRowData {
     qint64 timestampMs = 0;
     core::FrameSnapshotPtr frame;
     core::CalibratedDataPtr calibrated;
-    core::CalculationResultPtr result;
+    InterrogatorDofPayloadPtr dofPayload;
+
+    core::FrameSnapshotPtr sourceFrame() const {
+        if (frame)
+            return frame;
+        if (calibrated && calibrated->sourceFrame)
+            return calibrated->sourceFrame;
+        return dofPayload ? dofPayload->sourceFrame : nullptr;
+    }
 };
 
 StorageTableSchema buildInterrogatorSchema(const QString &sessionId, const QDateTime &startUtc,

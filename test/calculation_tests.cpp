@@ -1,6 +1,7 @@
 #include "ParameterTestIsolation.h"
 #include "calculation/CalculationControl.h"
 #include "calculation/fbg/Wing3FbgIFE.h"
+#include "core/models/DeformationResultAccessor.h"
 #include "protocol/ProtocolControl.h"
 #include "protocol/parsers/MPWavelengthParser.h"
 #include "communication/decoders/PacketDecoders.h"
@@ -39,11 +40,16 @@ CalculationConfiguration settings() {
     return configuration;
 }
 
-core::ModelData model() {
-    core::ModelData data;
-    for (int index = 0; index < 30; ++index)
-        data.insert(core::PointId(index * 13), {double(index * 40), 10.0, -20.0});
-    data.insert(std::numeric_limits<core::PointId>::max() - 2, {1400.0, 20.0, 30.0});
+core::MeshGeometry model() {
+    core::MeshGeometry data;
+    for (int index = 0; index < 30; ++index) {
+        data.pointIds.push_back(core::PointId(index * 13));
+        data.positionsMm.push_back({double(index * 40), 10.0, -20.0});
+    }
+    data.pointIds.push_back(std::numeric_limits<core::PointId>::max() - 2);
+    data.positionsMm.push_back({1400.0, 20.0, 30.0});
+    if (!data.finalizeInPlace())
+        return {};
     return data;
 }
 
@@ -117,6 +123,11 @@ public:
     QString IFEId() const override {
         return QStringLiteral("test.translation");
     }
+    bool supportsLinearWeightCompilation() const override { return false; }
+    core::CompiledDeformationModelPtr compileModelWeights(
+        const core::MeshGeometry &, quint64, quint64) const override {
+        return nullptr;
+    }
     NodeDofs calculateDofs(const Strain &strain) const override {
         m_trace->solveThread.store(QThread::currentThread());
         m_trace->solveCalls.fetch_add(1);
@@ -174,8 +185,9 @@ void readResults(core::CalculationRepositoryPtr repository, std::atomic<bool> *s
             std::this_thread::yield();
             continue;
         }
-        if (result->revision < previous || result->deformedModel.size() != 31 ||
-            result->displacementMap.size() != 31 || !result->sourceFrame)
+        if (result->revision < previous || !result->meshGeometry ||
+            result->meshGeometry->vertexCount() != 31 ||
+            !core::DeformationResultAccessor::hasFullDisplacements(*result, 31) || !result->sourceFrame)
             invalid->store(true);
         previous = result->revision;
         reads->fetch_add(1);
@@ -334,6 +346,7 @@ private slots:
     void channelOffsetsReachWorkerAndRejectInvalidUpdates();
     void opaqueAlgorithmData();
     void workerTraversesWholeModel();
+    void uncompiledAlgorithmPublishesOnlyCompleteCpuFrames();
     void failuresPreservePreviousResult();
     void defaultHyyPipeline();
     void wing3FbgCantileverReconstruction();
@@ -342,7 +355,7 @@ private slots:
     void imuMountingOrderAppliesToBothModesAndPersists();
     void imuControlPublishesDisplacementsAndKeepsBaselineOnFailure();
     void imuScriptParityRelativeAndAbsoluteNormals();
-    void externalPointsEvaluatedInDisplacementAndSurfaceModes();
+    void externalPointsAreIndependentAndSkipInvalidSamples();
     void udpToResultWithoutMainDispatch();
     void concurrentReadersAndShutdown();
 };
@@ -474,7 +487,8 @@ void CalculationTests::imuMountingOrderAppliesToBothModesAndPersists() {
     };
     const auto baseline = mountedFrame(reference, 2);
     const auto target = mountedFrame(current, 3);
-    const core::ModelData mesh{{7, {250.0, 310.0, 20.0}}, {12, {670.0, 420.0, -7.0}}};
+    const auto mesh = core::MeshGeometry::fromPoints(
+        {{7, {250.0, 310.0, 20.0}}, {12, {670.0, 420.0, -7.0}}});
 
     {
         CalculationControl control;
@@ -523,10 +537,13 @@ void CalculationTests::imuMountingOrderAppliesToBothModesAndPersists() {
         ImuBSplineIFE expectedIfe(expectedSettings);
         QVERIFY(expectedIfe.setReferenceFrame(*std::static_pointer_cast<const core::ImuFrame>(baseline->data)));
         const auto expectedDofs = expectedIfe.calculateFrameDofs(*std::static_pointer_cast<const core::ImuFrame>(target->data));
-        QVERIFY(std::abs(displacement->displacementMap[7][2] -
-                         1000.0 * expectedIfe.calculateDisplacement({250.0, 310.0, 20.0}, expectedDofs)[2]) < 1e-9);
-        QVERIFY(std::abs(displacement->displacementMap[12][2] -
-                         1000.0 * expectedIfe.calculateDisplacement({670.0, 420.0, -7.0}, expectedDofs)[2]) < 1e-9);
+        for (qsizetype i = 0; i < mesh.pointIds.size(); ++i) {
+            const auto &p = mesh.positionsMm[i];
+            Displacement actual{};
+            QVERIFY(core::DeformationResultAccessor::displacementById(*displacement, mesh.pointIds[i], actual));
+            const auto expected = expectedIfe.calculateDisplacement({p[0], p[1], p[2]}, expectedDofs);
+            QVERIFY(std::abs(actual[2] - 1000.0 * expected[2]) < 1e-9);
+        }
     }
 }
 
@@ -537,9 +554,8 @@ void CalculationTests::imuControlPublishesDisplacementsAndKeepsBaselineOnFailure
     QSignalSpy errors(&control, &CalculationControl::errorOccurred);
     QSignalSpy calibrated(&control, &CalculationControl::calibratedReady);
 
-    core::ModelData mesh;
-    mesh.insert(7, {250.0, 310.0, 20.0});
-    mesh.insert(12, {450.0, 110.0, 40.0});
+    const auto mesh = core::MeshGeometry::fromPoints(
+        {{7, {250.0, 310.0, 20.0}}, {12, {450.0, 110.0, 40.0}}});
     const auto baseline = imuSnapshot(imuSurface({0.0, 0, 0, 0, 0}), 1);
     const auto target = imuSnapshot(imuSurface({0.12, -0.04, 0, 0, 0}), 2);
     control.setModel(mesh);
@@ -550,10 +566,13 @@ void CalculationTests::imuControlPublishesDisplacementsAndKeepsBaselineOnFailure
     auto published = control.dataModel()->latest();
     QVERIFY(published->sourceFrame == target);
     QCOMPARE(published->algorithmId, QStringLiteral("IMU.BSpline"));
-    QCOMPARE(published->displacementMap[7][0], 0.0);
-    QCOMPARE(published->displacementMap[7][1], 0.0);
-    QVERIFY(std::abs(published->displacementMap[7][2] - 16.0) < 1e-9);
-    QVERIFY(std::abs(published->deformedModel[7][2] - 36.0) < 1e-9);
+    Displacement delta{}, position{};
+    QVERIFY(core::DeformationResultAccessor::displacementById(*published, 7, delta));
+    QCOMPARE(delta[0], 0.0);
+    QCOMPARE(delta[1], 0.0);
+    QVERIFY(std::abs(delta[2] - 16.0) < 1e-9);
+    QVERIFY(core::DeformationResultAccessor::deformedPositionById(*published, 7, 1.0, position));
+    QVERIFY(std::abs(position[2] - 36.0) < 1e-9);
     QCOMPARE(calibrated.size(), 0);
 
     const auto invalid = imuSnapshot(core::ImuFrame{}, 3);
@@ -563,7 +582,8 @@ void CalculationTests::imuControlPublishesDisplacementsAndKeepsBaselineOnFailure
     QVERIFY(control.dataModel()->latest() == published);
     control.submitFrame(baseline);
     QTRY_COMPARE(results.size(), 2);
-    QVERIFY(std::abs(control.dataModel()->latest()->displacementMap[7][2]) < 1e-12);
+    QVERIFY(core::DeformationResultAccessor::displacementById(*control.dataModel()->latest(), 7, delta));
+    QVERIFY(std::abs(delta[2]) < 1e-12);
 
     control.setConfiguration(settings());
     control.submitFrame(frame());
@@ -653,21 +673,34 @@ void CalculationTests::imuScriptParityRelativeAndAbsoluteNormals() {
         QVERIFY(std::abs(fairRelDofs[size_t(i)] - fairZeroDofs[size_t(i)]) < 1e-12);
 }
 
-void CalculationTests::externalPointsEvaluatedInDisplacementAndSurfaceModes() {
+void CalculationTests::externalPointsAreIndependentAndSkipInvalidSamples() {
     CalculationControl control;
     QSignalSpy results(&control, &CalculationControl::resultReady);
     QSignalSpy errors(&control, &CalculationControl::errorOccurred);
-    const core::ModelData mesh{{7, {50.0, 110.0, 0.0}}, {42, {250.0, 310.0, 0.0}}};
-    const core::PointMap external{{5000, {150.0, 210.0, 5.0}}, {5001, {2000.0, 3000.0, 0.0}}};
+    const auto mesh = core::MeshGeometry::fromPoints(
+        {{7, {50.0, 110.0, 0.0}}, {42, {250.0, 310.0, 0.0}}});
+    const core::ExternalPointMap invalidExternal{
+        {7, {150.0, 210.0, 5.0}},
+        {5002, {150.0, 210.0, std::numeric_limits<double>::quiet_NaN()}},
+        {5003, {std::numeric_limits<double>::infinity(), 210.0, 0.0}},
+        {-1, {150.0, 210.0, 5.0}}};
+    const core::ExternalPointMap external{
+        {7, {150.0, 210.0, 5.0}}, // Same ID as a different mesh vertex.
+        {5000, {150.0, 210.0, 5.0}},
+        {5001, {2000.0, 3000.0, 0.0}}}; // Out of IMU domain: skipped during evaluation.
     const QuadraticHeight baselineShape{0.0, 0.0, 0.0, 0.0, 0.0};
     const QuadraticHeight currentShape{0.1, -0.04, 0.2, 0.1, 0.05};
     const auto baseline = imuSnapshot(imuSurface(baselineShape), 1);
     const auto target = imuSnapshot(imuSurface(currentShape), 2);
 
     control.setModel(mesh);
+    // Invalid IDs / non-finite coordinates are rejected atomically without replacing valid points.
     control.setExternalPoints(external);
+    control.setExternalPoints(invalidExternal);
+    QTRY_COMPARE(errors.size(), 1);
+    QCOMPARE(errors.first().at(0).value<CalculationError>().operation,
+             QStringLiteral("externalPoints"));
 
-    // Relative displacement mode evaluates external displacement + deformed coordinates and skips out-of-domain point.
     control.setImuReference(baseline);
     control.submitFrame(target);
     QTRY_COMPARE(results.size(), 1);
@@ -676,15 +709,26 @@ void CalculationTests::externalPointsEvaluatedInDisplacementAndSurfaceModes() {
     QVERIFY(expectedIfe.setReferenceFrame(*std::static_pointer_cast<const core::ImuFrame>(baseline->data)));
     const auto expectedDofs = expectedIfe.calculateFrameDofs(*std::static_pointer_cast<const core::ImuFrame>(target->data));
     const double expectedDz = 1000.0 * expectedIfe.calculateDisplacement({150.0, 210.0, 5.0}, expectedDofs)[2];
-    QCOMPARE(published->displacementMap.size(), mesh.size());
-    QVERIFY(published->externalDisplacementMap.contains(5000));
-    QVERIFY(published->externalDeformedModel.contains(5000));
-    QVERIFY(!published->externalDisplacementMap.contains(5001));
-    QCOMPARE(published->externalDisplacementMap[5000][0], 0.0);
-    QCOMPARE(published->externalDisplacementMap[5000][1], 0.0);
-    QVERIFY(std::abs(published->externalDisplacementMap[5000][2] - expectedDz) < 1e-9);
-    QVERIFY(std::abs(published->externalDeformedModel[5000][2] - (5.0 + expectedDz)) < 1e-9);
-    QCOMPARE(errors.size(), 0);
+    QVERIFY(core::DeformationResultAccessor::hasFullDisplacements(*published, mesh.vertexCount()));
+    QCOMPARE(published->externalDisplacementsMm.size(), 2);
+    Displacement interior{}, delta{}, position{};
+    QVERIFY(core::DeformationResultAccessor::displacementById(*published, 7, interior));
+    const auto expectedInterior = expectedIfe.calculateDisplacement({50.0, 110.0, 0.0}, expectedDofs);
+    QVERIFY(std::abs(interior[2] - expectedInterior[2] * 1000.0) < 1e-9);
+    QVERIFY(std::abs(interior[2] - expectedDz) > 1e-6);
+    for (const auto id : {7, 5000}) {
+        QVERIFY(core::DeformationResultAccessor::externalDisplacementById(*published, id, delta));
+        QCOMPARE(delta[0], 0.0);
+        QCOMPARE(delta[1], 0.0);
+        QVERIFY(std::abs(delta[2] - expectedDz) < 1e-9);
+        QVERIFY(core::DeformationResultAccessor::externalDeformedPositionById(
+            *published, id, external[id], 1.0, position));
+        QVERIFY(std::abs(position[2] - (5.0 + expectedDz)) < 1e-9);
+    }
+    for (const auto id : {-1, 5001, 5002, 5003})
+        QVERIFY(!core::DeformationResultAccessor::externalDisplacementById(*published, id, delta));
+    QVERIFY(!core::DeformationResultAccessor::displacementById(*published, 5000, delta));
+    QCOMPARE(errors.size(), 1);
 }
 
 void CalculationTests::calibrationFormulaAndSelection() {
@@ -805,7 +849,9 @@ void CalculationTests::channelOffsetsReachWorkerAndRejectInvalidUpdates() {
     QVERIFY(calibrated->selectedStrains == QVector<double>({0.5, 0.25, 0.0}));
     QVERIFY(control.dataModel()->latest()->strains == calibrated->selectedStrains);
     QCOMPARE(control.dataModel()->latest()->nodeDofs[0], 0.5);
-    QCOMPARE(control.dataModel()->latest()->displacementMap.value(0)[0], 0.5);
+    Displacement delta{};
+    QVERIFY(core::DeformationResultAccessor::displacementById(*control.dataModel()->latest(), 0, delta));
+    QCOMPARE(delta[0], 0.5);
 
     configuration.channelCalibration.calibrationOffsets = {0.0};
     control.setConfiguration(configuration);
@@ -840,7 +886,9 @@ void CalculationTests::opaqueAlgorithmData() {
     const auto result = control.dataModel()->latest();
     QCOMPARE(result->strains.size(), 3);
     QCOMPARE(result->nodeDofs.size(), 1); // Opaque algorithm-specific intermediate data.
-    QCOMPARE(result->deformedModel.value(0)[0], 1.0);
+    Displacement position{};
+    QVERIFY(core::DeformationResultAccessor::deformedPositionById(*result, 0, 1.0, position));
+    QCOMPARE(position[0], 1.0);
     QCOMPARE(trace.solveCalls.load(), 1);
     QCOMPARE(errors.count(), 0);
 }
@@ -855,8 +903,8 @@ void CalculationTests::workerTraversesWholeModel() {
     auto geometry = model();
     const auto original = geometry;
     control.setConfiguration(settings());
-    control.setRawPointMap(geometry);
-    geometry.clear(); // Detaches: queued geometry must remain valid.
+    control.setModel(geometry);
+    geometry.positionsMm.clear(); // Detaches: queued geometry must remain valid.
     QTRY_COMPARE(accepted.count(), 1);
     const int previousCalls = trace.pointCalls.load();
     QCOMPARE(previousCalls, 0); // Model validation must not invoke interpolation.
@@ -865,26 +913,75 @@ void CalculationTests::workerTraversesWholeModel() {
     const auto source = frame();
     control.submitFrame(source);
     QTRY_COMPARE(results.count(), 1);
-    QCOMPARE(trace.pointCalls.load() - previousCalls, original.size());
+    QCOMPARE(trace.pointCalls.load() - previousCalls, original.pointIds.size());
     QCOMPARE(trace.solveCalls.load(), 1);
 
     QVERIFY(trace.factoryThread.load() != QThread::currentThread());
     QCOMPARE(trace.factoryThread.load(), trace.solveThread.load());
     const auto result = control.dataModel()->latest();
-    QCOMPARE(result->displacementMap.size(), original.size());
+    QVERIFY(core::DeformationResultAccessor::hasFullDisplacements(*result, original.vertexCount()));
     QVERIFY(result->sourceFrame == source);
-    for (auto point = original.constBegin(); point != original.constEnd(); ++point) {
-        QVERIFY(result->displacementMap.value(point.key()) == QVector<double>({1, 2, 3}));
-        const auto updated = result->deformedModel.value(point.key());
-        QCOMPARE(updated[0], point.value()[0] + 1);
-        QCOMPARE(updated[1], point.value()[1] + 2);
-        QCOMPARE(updated[2], point.value()[2] + 3);
+    QVERIFY(result->meshGeometry && result->meshGeometry->pointIds == original.pointIds);
+    Displacement position{};
+    for (qsizetype i = 0; i < original.pointIds.size(); ++i) {
+        const auto id = original.pointIds[i];
+        QVERIFY(core::DeformationResultAccessor::deformedPositionById(*result, id, 1.0, position));
+        for (int axis = 0; axis < 3; ++axis) {
+            QCOMPARE(result->flatDisplacementsMm[3 * size_t(i) + axis], double(axis + 1));
+            QCOMPARE(position[axis], original.positionsMm[i][axis] + double(axis + 1));
+        }
     }
     control.submitFrame(frame(1002, 2));
     QTRY_COMPARE(results.count(), 2);
-    QCOMPARE(control.dataModel()->latest()->deformedModel.value(0)[0], 2.0);
-    QCOMPARE(result->deformedModel.value(0)[0], 1.0);
+    QVERIFY(core::DeformationResultAccessor::deformedPositionById(
+        *control.dataModel()->latest(), 0, 1.0, position));
+    QCOMPARE(position[0], 2.0);
+    QVERIFY(core::DeformationResultAccessor::deformedPositionById(*result, 0, 1.0, position));
+    QCOMPARE(position[0], 1.0);
     QCOMPARE(errors.count(), 0);
+}
+
+void CalculationTests::uncompiledAlgorithmPublishesOnlyCompleteCpuFrames() {
+    Trace trace;
+    CalculationControl control(core::FrameRepositoryPtr(), nullptr,
+                               std::bind(translationFactory, &trace));
+    QSignalSpy results(&control, &CalculationControl::resultReady);
+    QSignalSpy errors(&control, &CalculationControl::errorOccurred);
+    const auto mesh = core::MeshGeometry::fromPoints(
+        {{20, {0.0, 0.0, 0.0}}, {4, {400.0, 20.0, 0.0}}, {9, {900.0, 0.0, 0.0}}});
+    control.setConfiguration(settings());
+    control.setModel(mesh);
+    control.setExternalPoints({{20, {125.0, 10.0, 5.0}}});
+    control.setGpuDeformationEnabled(true);
+    control.submitFrame(frame(1002.0f));
+    QTRY_COMPARE(results.count(), 1);
+    const auto valid = control.dataModel()->latest();
+    QVERIFY(valid && !valid->compiledModel && !valid->gpuDeferredPoints);
+    QCOMPARE(trace.pointCalls.load(), 4);
+    QVERIFY(core::DeformationResultAccessor::hasFullDisplacements(*valid, mesh.vertexCount()));
+    const Displacement expectedMm{2.0, 2.0, 3.0};
+    for (size_t i = 0; i < mesh.vertexCount(); ++i)
+        for (size_t axis = 0; axis < 3; ++axis)
+            QCOMPARE(valid->flatDisplacementsMm[3 * i + axis], expectedMm[axis]);
+    Displacement external{};
+    QVERIFY(core::DeformationResultAccessor::externalDisplacementById(*valid, 20, external));
+    QVERIFY(external == expectedMm);
+    const auto &stats = valid->statistics;
+    QVERIFY(stats && stats->matchesResult(valid->modelRevision, valid->configurationRevision,
+                                         valid->revision, core::StatPrecision::Double));
+    QVERIFY(stats->minMm == expectedMm && stats->maxMm == expectedMm && stats->maxAbsMm == expectedMm);
+    QCOMPARE(stats->minMagnitudeMm, std::sqrt(17.0));
+    QCOMPARE(stats->maxMagnitudeMm, std::sqrt(17.0));
+
+    // Interpolation of the second vertex fails after the first triple has been written.
+    control.submitFrame(frame(1003.0f, 2));
+    QTRY_COMPARE(errors.count(), 1);
+    QCOMPARE(trace.pointCalls.load(), 6);
+    const auto error = qvariant_cast<CalculationError>(errors.first().first());
+    QCOMPARE(error.operation, QStringLiteral("interpolation"));
+    QCOMPARE(error.sourceRevision, quint64(2));
+    QCOMPARE(results.count(), 1);
+    QCOMPARE(control.dataModel()->latest(), valid);
 }
 
 void CalculationTests::failuresPreservePreviousResult() {
@@ -904,8 +1001,8 @@ void CalculationTests::failuresPreservePreviousResult() {
     control.submitFrame(frame(std::numeric_limits<float>::quiet_NaN(), 4));
     control.submitFrame(core::FrameSnapshotPtr());
     auto invalidModel = model();
-    invalidModel[0] = {1, 2};
-    control.setRawPointMap(invalidModel);
+    invalidModel.positionsMm.removeLast();
+    control.setModel(invalidModel);
     auto invalidSettings = settings();
     invalidSettings.strainCalibration.A = 0;
     control.setConfiguration(invalidSettings);
@@ -926,17 +1023,22 @@ void CalculationTests::defaultHyyPipeline() {
     control.setModel(geometry);
     control.submitFrame(frame(1000));
     QTRY_COMPARE(results.count(), 1);
-    QVERIFY(control.dataModel()->latest()->deformedModel == geometry);
+    const auto baseline = control.dataModel()->latest();
+    QVERIFY(baseline->meshGeometry && baseline->meshGeometry->positionsMm == geometry.positionsMm);
+    QVERIFY(baseline->flatDisplacementsMm == std::vector<double>(3 * geometry.vertexCount(), 0.0));
     control.submitFrame(frame(1001, 2));
     QTRY_COMPARE(results.count(), 2);
     const auto result = control.dataModel()->latest();
-    QCOMPARE(result->displacementMap.size(), geometry.size());
-    for (const auto &point : result->deformedModel)
-        for (double value : point)
+    QVERIFY(core::DeformationResultAccessor::hasFullDisplacements(*result, geometry.vertexCount()));
+    for (const auto id : geometry.pointIds) {
+        Displacement position{};
+        QVERIFY(core::DeformationResultAccessor::deformedPositionById(*result, id, 1.0, position));
+        for (double value : position)
             QVERIFY(std::isfinite(value));
+    }
     // Geometry admission is based on the public coordinate contract, not an
     // algorithm's internal element/domain assumptions.
-    geometry[0] = {1401, 0, 0};
+    geometry.positionsMm[0] = {1401, 0, 0};
     control.setModel(geometry);
     control.submitFrame(frame(1001, 3));
     QTRY_COMPARE(results.count(), 3);
@@ -1019,7 +1121,8 @@ void CalculationTests::wing3FbgCantileverReconstruction() {
     config.strainCalibration.B = 0.0;
     config.channelCalibration.channelIndices = {0, 1, 2};
     config.channelCalibration.calibrationFactors = {1.0, 1.0, 1.0};
-    const core::ModelData wingMesh{{1, {0.0, 0.0, 0.0}}, {2, {1600.0, 0.0, 0.0}}};
+    const auto wingMesh = core::MeshGeometry::fromPoints(
+        {{1, {0.0, 0.0, 0.0}}, {2, {1600.0, 0.0, 0.0}}});
     control.selectReconstructionMethod(ReconstructionMethod::Wing3FbgIfe);
     control.setConfiguration(config);
     control.setModel(wingMesh);
@@ -1043,9 +1146,12 @@ void CalculationTests::wing3FbgCantileverReconstruction() {
     QTRY_COMPARE(results.count(), 1);
     const auto published = control.dataModel()->latest();
     QCOMPARE(published->algorithmId, QStringLiteral("FBG.Wing3"));
-    QCOMPARE(published->displacementMap[1][2], 0.0);
+    Displacement root{}, tip{};
+    QVERIFY(core::DeformationResultAccessor::displacementById(*published, 1, root));
+    QVERIFY(core::DeformationResultAccessor::displacementById(*published, 2, tip));
+    QCOMPARE(root[2], 0.0);
     const double expectedTipMm = 1000.0 * k0 * L * L / 3.0;
-    QVERIFY(std::abs(published->displacementMap[2][2] - expectedTipMm) < 1e-2);
+    QVERIFY(std::abs(tip[2] - expectedTipMm) < 1e-2);
     QCOMPARE(errors.count(), 0);
 }
 
@@ -1080,25 +1186,31 @@ void CalculationTests::udpToResultWithoutMainDispatch() {
     QVERIFY(result);
     QCOMPARE(result->sourceFrame->source.port, peer.localPort());
     QCOMPARE(result->strains[0], 1.0);
-    QCOMPARE(result->deformedModel.value(0)[0], 1.0);
+    Displacement position{};
+    QVERIFY(core::DeformationResultAccessor::deformedPositionById(*result, 0, 1.0, position));
+    QCOMPARE(position[0], 1.0);
     QVERIFY(trace.solveThread.load() != QThread::currentThread());
     QVERIFY(trace.solveThread.load() != trace.inputThread.load());
     QTest::qWait(35);
     QVERIFY(control.dataModel()->latest() ==
             result); // Do not solve an unchanged snapshot repeatedly.
     auto geometry = model();
-    geometry[0][0] = 20;
+    geometry.positionsMm[0][0] = 20;
     // Importers/editors may submit via a queued Qt connection as well.
-    QVERIFY(QMetaObject::invokeMethod(&control, "setRawPointMap", Qt::QueuedConnection,
-                                      Q_ARG(fosd::core::PointMap, geometry)));
+    QVERIFY(QMetaObject::invokeMethod(&control, "setModel", Qt::QueuedConnection,
+                                      Q_ARG(fosd::core::MeshGeometry, geometry)));
     QTRY_COMPARE(control.dataModel()->latest()->modelRevision, quint64(2));
-    QCOMPARE(control.dataModel()->latest()->deformedModel.value(0)[0], 21.0);
+    QVERIFY(core::DeformationResultAccessor::deformedPositionById(
+        *control.dataModel()->latest(), 0, 1.0, position));
+    QCOMPARE(position[0], 21.0);
     QVERIFY(control.dataModel()->latest()->sourceFrame == result->sourceFrame);
     auto configuration = settings();
     configuration.strainCalibration.A = 2;
     control.setConfiguration(configuration);
     QTRY_COMPARE(control.dataModel()->latest()->configurationRevision, quint64(2));
-    QCOMPARE(control.dataModel()->latest()->deformedModel.value(0)[0], 20.5);
+    QVERIFY(core::DeformationResultAccessor::deformedPositionById(
+        *control.dataModel()->latest(), 0, 1.0, position));
+    QCOMPARE(position[0], 20.5);
 }
 
 void CalculationTests::concurrentReadersAndShutdown() {

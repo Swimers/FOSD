@@ -38,7 +38,9 @@ public:
 
     bool loadModel(const QString &path);
     void unloadModel();
-    core::ModelDataPtr originalModel() const;
+    core::MeshGeometryPtr originalGeometry() const;
+    core::DeformationStatisticsCachePtr statisticsCache() const { return m_statsCache; }
+    core::DeformationStatisticsPtr latestStatistics() const { return m_statsCache->latest(); }
     qint64 modelPolygonCount() const;
     bool setModelColor(const std::array<double, 3> &color);
     std::array<double, 3> modelColor() const { return m_modelColor; }
@@ -117,7 +119,7 @@ public:
     void resetCamera();
 
 signals:
-    void modelLoaded(const fosd::core::ModelDataPtr &model);
+    void geometryLoaded(const fosd::core::MeshGeometryPtr &geometry);
     void pointPicked(const fosd::visualization::PickedPointInfo &info);
     void selectionUpdated(const fosd::visualization::PickedPointInfo &info);
     void keyPointsChanged();
@@ -148,6 +150,8 @@ private:
     std::unique_ptr<SceneEnvironment> m_scene;
     core::CalculationRepositoryPtr m_repository;
     core::CalculationResultPtr m_colorResult;
+    core::DeformationStatisticsCachePtr m_statsCache =
+        std::make_shared<core::DeformationStatisticsCache>();
     std::array<double, 3> m_modelColor{{0.5, 0.65, 0.15}};
     PointScalarField m_customField;
 

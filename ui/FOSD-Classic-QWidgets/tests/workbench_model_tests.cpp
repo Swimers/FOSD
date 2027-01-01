@@ -215,8 +215,7 @@ class WorkbenchModelTests : public QObject {
         QVERIFY(config::ParameterStore().read(&c, true, &error));
         QVERIFY(c.strainCalibration.originalWavelength == before);
         QSignalSpy results(&model.calculation(), &Calculation::CalculationControl::resultReady);
-        core::ModelData geometry;
-        geometry[0] = {100, 0, 0};
+        const auto geometry = core::MeshGeometry::fromPoints({{0, {100, 0, 0}}});
         model.calculation().setModel(geometry);
         QVERIFY(!model.state().solving);
         QVERIFY(model.setCalculationRunning(true, &error));

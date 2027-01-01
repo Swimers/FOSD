@@ -478,9 +478,9 @@ void VisualizationPresenter::refresh() {
                  {"label_ReplayStatus", statusText}});
         poll();
     } else if (m_panel == PanelId::InfoPanel) {
+        const auto geometry = m_model->originalGeometry();
         present(PanelId::InfoPanel,
-                {{"lab_NumPoints",
-                  QString::number(m_model->originalModel() ? m_model->originalModel()->size() : 0)},
+                {{"lab_NumPoints", QString::number(geometry ? geometry->pointIds.size() : 0)},
                  {"lab_NumPolys", QString::number(m_model->modelPolygonCount())},
                  {"lab_NumKeyPoints", QString::number(m_model->keyPoints().size())},
                  {"lab_ResultMetric", tr("最大位移模：")}});
@@ -521,7 +521,8 @@ void VisualizationPresenter::poll() {
     }
     if (result->revision == m_presentedResult)
         return;
-    present(PanelId::InfoPanel, {{"lab_MaxDeformation", resultMetricText(*result)}});
+    const auto stats = m_model->ensureResultStatistics(result);
+    present(PanelId::InfoPanel, {{"lab_MaxDeformation", resultMetricText(*result, 8, stats)}});
     m_presentedResult = result->revision;
 }
 void VisualizationPresenter::selectionChanged(const visualization::PickedPointInfo &info) {

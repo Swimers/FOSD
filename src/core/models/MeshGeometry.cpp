@@ -36,7 +36,7 @@ bool MeshGeometry::positionByIndex(uint32_t index, std::array<double, 3> &outMm)
     if (pointIds.size() < 0 || uint64_t(index) >= uint64_t(pointIds.size()) ||
         positionsMm.size() != pointIds.size())
         return false;
-    outMm = positionsMm[int(index)];
+    outMm = positionsMm[qsizetype(index)];
     return true;
 }
 
@@ -52,8 +52,8 @@ bool MeshGeometry::finalizeInPlace() {
         contiguousZeroBased = false;
         return false;
     }
-    const int n = pointIds.size();
-    for (int i = 0; i < n; ++i) {
+    const qsizetype n = pointIds.size();
+    for (qsizetype i = 0; i < n; ++i) {
         const auto &p = positionsMm[i];
         if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
             idToIndex.clear();
@@ -62,7 +62,7 @@ bool MeshGeometry::finalizeInPlace() {
         }
     }
     bool contiguous = true;
-    for (int i = 0; i < n; ++i) {
+    for (qsizetype i = 0; i < n; ++i) {
         if (pointIds[i] < 0) {
             idToIndex.clear();
             contiguousZeroBased = false;
@@ -75,7 +75,7 @@ bool MeshGeometry::finalizeInPlace() {
     idToIndex.clear();
     if (!contiguous) {
         idToIndex.reserve(size_t(n));
-        for (int i = 0; i < n; ++i) {
+        for (qsizetype i = 0; i < n; ++i) {
             if (!idToIndex.emplace(pointIds[i], static_cast<uint32_t>(i)).second) {
                 idToIndex.clear();
                 return false;
@@ -94,8 +94,8 @@ bool MeshGeometry::finalize(QVector<PointId> ids, QVector<std::array<double, 3>>
 MeshGeometry MeshGeometry::fromPoints(
     std::initializer_list<std::pair<PointId, std::array<double, 3>>> points) {
     MeshGeometry g;
-    g.pointIds.reserve(int(points.size()));
-    g.positionsMm.reserve(int(points.size()));
+    g.pointIds.reserve(qsizetype(points.size()));
+    g.positionsMm.reserve(qsizetype(points.size()));
     for (const auto &entry : points) {
         g.pointIds.push_back(entry.first);
         g.positionsMm.push_back(entry.second);

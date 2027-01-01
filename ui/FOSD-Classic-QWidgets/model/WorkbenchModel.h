@@ -1,4 +1,6 @@
 #pragma once
+#include "core/models/CalculationResult.h"
+#include "core/models/MeshGeometry.h"
 #include "protocol/ProtocolControl.h"
 #include "calculation/CalculationControl.h"
 #include "replay/ReplayControl.h"
@@ -161,7 +163,8 @@ class WorkbenchModel final : public QObject {
     protocol::ProtocolControl &protocol() { return *m_protocol; }
     Calculation::CalculationControl &calculation() { return *m_calculation; }
     visualization::VisualizationControl &visualization() { return *m_visualization; }
-    core::ModelDataPtr originalModel() const { return m_visualization->originalModel(); }
+    core::MeshGeometryPtr originalGeometry() const { return m_visualization->originalGeometry(); }
+    core::DeformationStatisticsPtr ensureResultStatistics(const core::CalculationResultPtr &result) const;
 
     qint64 modelPolygonCount() const { return m_visualization->modelPolygonCount(); }
     void setfreshFPS(int rate) { m_visualization->setfreshFPS(rate); }
@@ -245,7 +248,7 @@ class WorkbenchModel final : public QObject {
     void imuTransportState(fosd::communication::ConnectionState);
     void hardwareReady(const fosd::core::CalibratedDataPtr &);
     void resultReady(const fosd::core::CalculationResultPtr &);
-    void modelLoaded(const fosd::core::ModelDataPtr &);
+    void modelLoaded(const fosd::core::MeshGeometryPtr &geometry);
     void modelAccepted(quint64);
     void configurationAccepted(quint64);
     void imuMountingOrderAccepted(quint64 revision, bool changed);
@@ -276,7 +279,12 @@ class WorkbenchModel final : public QObject {
     Calculation::CalculationConfiguration m_configuration, m_pendingConfiguration;
     core::FrameSnapshotPtr m_frame;
     core::FrameSnapshotPtr m_imuFrame, m_pendingImuFrame;
-    core::PointMap m_syncedExternalPoints;
+    core::ExternalPointMap m_syncedExternalPoints;
+    struct FrameReduction {
+        std::weak_ptr<const core::CalculationResult> frame;
+        core::DeformationStatisticsPtr statistics;
+    };
+    mutable QVector<FrameReduction> m_frameReductions;
     QHash<quint8, visualization::KeyPointOrientation> m_imuMarkerOrientations;
     void loadYzxProfile();
     std::shared_ptr<const Calculation::YzxFiveIFE> m_yzx;

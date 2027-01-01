@@ -1,4 +1,5 @@
 #include "FOSD-Classic-QWidgets/common/PanelPresenter.h"
+#include "core/models/DeformationResultAccessor.h"
 #include <cmath>
 #include <limits>
 #include <algorithm>
@@ -180,7 +181,7 @@ bool ModelPanelPresenter::markerAction(const QString &action, const QVariantMap 
                                        QString &message, QVariantMap &updates) {
     bool success = false;
     auto &view = *m_model;
-    const auto model = view.originalModel();
+    const auto model = view.originalGeometry();
     success = false;
     message = tr("点集合设置失败，请检查点 ID 和输入参数");
 
@@ -196,7 +197,8 @@ bool ModelPanelPresenter::markerAction(const QString &action, const QVariantMap 
         } else if (action == "pbtn_AddKeyPoint" || action == "pbtn_RemoveKeyPoint" || action == "pbtn_FindKeyPoint" || action == "cbox_IDKeyPoint") {
             vtkIdType id = -1;
             const auto field = action == "cbox_IDKeyPoint" ? "cbox_IDKeyPoint" : "edit_IDKeyPoint";
-            if (!pointId(text(fields, field), &id) || !model->contains(id)) {
+            std::array<double, 3> xyz{};
+            if (!pointId(text(fields, field), &id) || !model->positionById(id, xyz)) {
                 message = tr("点 ID 不在模型中");
                 return success;
             }
@@ -206,7 +208,6 @@ bool ModelPanelPresenter::markerAction(const QString &action, const QVariantMap 
                 success = view.removeKeyPoint(id);
             } else {
                 // Querying a model vertex is independent of interactive selection membership.
-                const auto xyz = model->value(id);
                 updates = {{"lab_XPosition", QString::number(xyz[0], 'f', 2)},
                            {"lab_YPosition", QString::number(xyz[1], 'f', 2)},
                            {"lab_ZPosition", QString::number(xyz[2], 'f', 2)}};
@@ -303,9 +304,9 @@ bool ModelPanelPresenter::markerAction(const QString &action, const QVariantMap 
             return success;
         } else if (action == "cbox_KeyPointID") {
             vtkIdType id = -1;
-            success = pointId(text(fields, action), &id) && model && model->contains(id);
+            std::array<double, 3> xyz{};
+            success = pointId(text(fields, action), &id) && model && model->positionById(id, xyz);
             if (success) {
-                const auto xyz = model->value(id);
                 updates = {{"lab_XPos", QString::number(xyz[0], 'f', 2)},
                            {"lab_YPos", QString::number(xyz[1], 'f', 2)},
                            {"lab_ZPos", QString::number(xyz[2], 'f', 2)}};
@@ -334,9 +335,9 @@ bool ModelPanelPresenter::markerAction(const QString &action, const QVariantMap 
     return success;
 }
 void ModelPanelPresenter::publishMarkers() {
-    const auto model = m_model->originalModel();
+    const auto model = m_model->originalGeometry();
     const auto keys = m_model->keyPoints();
-    const qsizetype modelCount = model ? model->size() : 0;
+    const qsizetype modelCount = model ? model->pointIds.size() : 0;
     bool keysChanged = !m_markersPopulated || modelCount != m_lastModelPointCount ||
                        keys.size() != m_lastKeyIds.size();
     if (!keysChanged) {
@@ -376,18 +377,29 @@ void ModelPanelPresenter::publishMarkers() {
 void ModelPanelPresenter::publishDisplayedPoints() {
     QVariantList rows;
     const auto points = m_model->displayedPoints();
-    const auto infos = m_model->displayedPointInfos();
+    const auto geometry = m_model->originalGeometry();
+    const auto result = m_model->displayedResult();
     const bool cube = m_model->keyPointShape() == KeyPointShape::Cube;
-    for (int i = 0; i < points.size(); ++i) {
-        const auto &xyz = m_originalKeyCoordinates ? infos[i].originalPositionMm
-                                                   : infos[i].displacementMm;
-        const bool external = points[i].source == DisplayedPointSource::External;
-        QVariantList row{qlonglong(points[i].pointId)};
+    for (const auto &point : points) {
+        const bool external = point.source == DisplayedPointSource::External;
+        std::array<double, 3> xyz{};
+        bool available = true;
+        if (m_originalKeyCoordinates) {
+            if (external)
+                xyz = point.positionMm;
+            else
+                available = geometry && geometry->positionById(point.pointId, xyz);
+        } else if (result) {
+            available = external
+                ? core::DeformationResultAccessor::externalDisplacementById(*result, point.pointId, xyz)
+                : core::DeformationResultAccessor::displacementById(*result, point.pointId, xyz,
+                                                                    geometry.get());
+        }
+        QVariantList row{qlonglong(point.pointId)};
         for (double value : xyz)
-            row.append(QString::number(value, 'f', 2));
+            row.append(available ? QString::number(value, 'f', 2) : QStringLiteral("--"));
         row.append(external ? tr("模型外固定点") : tr("模型关键点"));
         if (cube) {
-            const auto &point = points[i];
             const auto pose = point.orientation.toEulerDegrees();
             row.append(point.imuAddress ? QStringLiteral("0x%1").arg(point.imuAddress, 2, 16, QLatin1Char('0'))
                                         : QStringLiteral("—"));

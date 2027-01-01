@@ -128,7 +128,7 @@ WorkbenchModel::WorkbenchModel(QObject *parent)
                 m_imuRecordingRows = rows;
                 m_imuRecordingBytes = bytes;
             });
-    connect(m_visualization.get(), &visualization::VisualizationControl::modelLoaded, this,
+    connect(m_visualization.get(), &visualization::VisualizationControl::geometryLoaded, this,
             &WorkbenchModel::modelLoaded);
     connect(m_visualization.get(), &visualization::VisualizationControl::gpuDeformationActiveChanged,
             m_calculation.get(), &Calculation::CalculationControl::setGpuDeformationEnabled);
@@ -249,7 +249,7 @@ void WorkbenchModel::initialize() {
     emit dataChanged();
     if (m_method == ReconstructionMethod::ModelPreview) {
         notice(tr("就绪：可在三维显示中手动导入 STL 模型。"));
-    } else if (originalModel() && m_modelAutoLoaded && !m_loadedModelPath.isEmpty()) {
+    } else if (originalGeometry() && m_modelAutoLoaded && !m_loadedModelPath.isEmpty()) {
         notice(tr("就绪：已自动加载当前算法对应模型（%1）。")
                    .arg(QFileInfo(m_loadedModelPath).fileName()));
     } else {
@@ -362,7 +362,7 @@ bool WorkbenchModel::syncModelForMethod(ReconstructionMethod method) {
 
     const QString resolved = resolveModelPath(rawPath);
     if (!resolved.isEmpty()) {
-        if (originalModel() && !m_loadedModelPath.isEmpty() &&
+        if (originalGeometry() && !m_loadedModelPath.isEmpty() &&
             QString::compare(m_loadedModelPath, resolved, Qt::CaseInsensitive) == 0) {
             m_modelAutoLoaded = true;
             return true;
@@ -372,7 +372,7 @@ bool WorkbenchModel::syncModelForMethod(ReconstructionMethod method) {
 
     const bool isolatedConfig = qEnvironmentVariableIsSet("FOSD_CONFIG_FILE") &&
                                 qEnvironmentVariableIsEmpty("FOSD_MODEL_ROOT");
-    const bool hadAutoModel = m_modelAutoLoaded && bool(originalModel());
+    const bool hadAutoModel = m_modelAutoLoaded && bool(originalGeometry());
     if (hadAutoModel)
         clearModel();
     if (!isolatedConfig || hadAutoModel)
@@ -384,7 +384,7 @@ bool WorkbenchModel::attach(vtkRenderWindow *window) {
 }
 WorkbenchState WorkbenchModel::state() const {
     WorkbenchState s;
-    s.hasModel = bool(originalModel());
+    s.hasModel = bool(originalGeometry());
     s.solving = m_solving;
     s.configurationPending = m_configurationPending;
     s.modelPending = m_modelPending;
@@ -573,15 +573,58 @@ void WorkbenchModel::resultReady(const core::CalculationResultPtr &result) {
             if (imu != Calculation::isImuMethod(m_method))
                 return;
         }
-        if (result->geometrySource == core::GeometrySource::SurfacePositions)
-            return;
         m_result = result;
         if (m_running)
             m_visualization->setResultRepository(m_calculation->dataModel());
     }
 }
 
-void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
+core::DeformationStatisticsPtr
+WorkbenchModel::ensureResultStatistics(const core::CalculationResultPtr &result) const {
+    if (!result)
+        return {};
+    const auto modelRev = result->modelRevision;
+    const auto configRev = result->configurationRevision;
+    const auto revision = result->revision;
+    if (result->statistics && result->statistics->matchesResult(modelRev, configRev, revision))
+        return result->statistics;
+
+    const auto cache = m_visualization->statisticsCache();
+    if (cache) {
+        if (auto stats = cache->find(modelRev, configRev, revision))
+            return stats;
+    }
+    if (!result->gpuDeferredPoints || !result->flatDisplacementsMm.empty() ||
+        !result->compiledModel || result->nodeDofs.isEmpty())
+        return {};
+
+    // Presenters can alternate between the latest and displayed frames. Remember failed
+    // reductions too, without keeping either frame alive after the UI releases it.
+    m_frameReductions.erase(
+        std::remove_if(m_frameReductions.begin(), m_frameReductions.end(),
+                       [](const FrameReduction &entry) { return entry.frame.expired(); }),
+        m_frameReductions.end());
+    for (const auto &entry : m_frameReductions) {
+        if (entry.frame.lock() == result)
+            return entry.statistics;
+    }
+
+    auto stats = std::make_shared<core::DeformationStatistics>();
+    const auto &dofs = result->nodeDofs;
+    if (result->compiledModel->reduceStatisticsMm(dofs.constData(), size_t(dofs.size()), *stats)) {
+        stats->resultRevision = revision;
+        if (stats->matchesResult(modelRev, configRev, revision)) {
+            if (cache)
+                cache->store(stats);
+            m_frameReductions.append(FrameReduction{result, stats});
+            return stats;
+        }
+    }
+    m_frameReductions.append(FrameReduction{result, {}});
+    return {};
+}
+
+void WorkbenchModel::modelLoaded(const core::MeshGeometryPtr &geometry) {
     if (m_method == ReconstructionMethod::YzxFiveIfe) {
         m_baselineClock.invalidate();
         if (m_replay && m_replay->isActive())
@@ -595,18 +638,20 @@ void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
         m_loadedModelPath.clear();
         m_modelAutoLoaded = false;
     }
-    if (m_method == ReconstructionMethod::ModelPreview) {
+    if (!geometry || m_method == ReconstructionMethod::ModelPreview) {
         emit stateChanged();
         return;
     }
     const Calculation::ImuBSplineIFE::Settings imuSettings;
     const Calculation::ImuMembraneIFE::Settings membraneSettings;
-    m_imuModelSupported = std::all_of(model->cbegin(), model->cend(), [&](const QVector<double> &xyz) {
-        return xyz.size() == 3 && imuSettings.containsXY(xyz[0], xyz[1]);
-    });
-    m_imuMembraneModelSupported = std::all_of(model->cbegin(), model->cend(), [&](const QVector<double> &xyz) {
-        return xyz.size() == 3 && membraneSettings.containsXY(xyz[0], xyz[1]);
-    });
+    const auto &positions = geometry->positionsMm;
+    const auto supportsMesh = [&](const auto &settings) {
+        return std::all_of(positions.cbegin(), positions.cend(), [&](const auto &xyz) {
+            return settings.containsXY(xyz[0], xyz[1]);
+        });
+    };
+    m_imuModelSupported = supportsMesh(imuSettings);
+    m_imuMembraneModelSupported = supportsMesh(membraneSettings);
     if (Calculation::isImuMethod(m_method)) {
         m_imuReferenceReady = false;
         m_pendingImuFrame.reset();
@@ -623,7 +668,7 @@ void WorkbenchModel::modelLoaded(const core::ModelDataPtr &model) {
     m_modelRequests.enqueue(++m_modelGeneration);
     // Until the worker acknowledges the replacement, do not apply a stale model result.
     m_visualization->setResultRepository(nullptr);
-    m_calculation->setModel(*model);
+    m_calculation->setModel(*geometry);
     emit stateChanged();
 }
 
@@ -631,7 +676,7 @@ void WorkbenchModel::modelAccepted(quint64 revision) {
     if (m_modelRequests.isEmpty())
         return;
     const auto generation = m_modelRequests.dequeue();
-    if (generation != m_modelGeneration || !m_visualization->originalModel())
+    if (generation != m_modelGeneration || !m_visualization->originalGeometry())
         return;
     m_modelRevision = revision;
     m_modelPending = false;
@@ -1108,7 +1153,7 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
         clearModel();
         return true;
     }
-    if (wasPreview && originalModel())
+    if (wasPreview && originalGeometry())
         clearModel();
     const bool imu = Calculation::isImuMethod(m_method);
     if (wasPreview || imu != wasImu)
@@ -1116,7 +1161,7 @@ bool WorkbenchModel::setReconstructionMethod(ReconstructionMethod method, QStrin
     if (method == ReconstructionMethod::YzxFiveIfe) {
         m_solving = false;
         clearReconstructionResult();
-        if (syncModelForMethod(method) && originalModel() && !m_yzx && !m_modelPending)
+        if (syncModelForMethod(method) && originalGeometry() && !m_yzx && !m_modelPending)
             loadYzxProfile();
         emit stateChanged();
         return true;
@@ -1221,10 +1266,10 @@ bool WorkbenchModel::setCalculationRunning(bool enabled, QString *error) {
     return true;
 }
 bool WorkbenchModel::canStartDisplay() const {
-    if (m_replay && m_replay->isLoaded() && originalModel() && !m_modelPending &&
+    if (m_replay && m_replay->isLoaded() && originalGeometry() && !m_modelPending &&
         !m_configurationPending)
         return true;
-    return m_solving && originalModel() && !m_modelPending && !m_configurationPending &&
+    return m_solving && originalGeometry() && !m_modelPending && !m_configurationPending &&
            (!Calculation::isImuMethod(m_method) || (m_imuFrame && canSolveImu()));
 }
 
@@ -1244,7 +1289,7 @@ bool WorkbenchModel::setDisplayState(DisplayState state, QString *error) {
             *error = tr("模型预览仅显示原始模型");
         return false;
     }
-    if (!originalModel()) {
+    if (!originalGeometry()) {
         if (error)
             *error = tr("请先载入模型");
         return false;
@@ -1299,7 +1344,7 @@ bool WorkbenchModel::loadReplay(const QString &path, QString *error) {
         notice(tr("提示：回放文件仅含节点自由度（%1），请切换到对应预设后再播放")
                    .arg(meta.algorithmId));
     }
-    if (originalModel() && !m_modelPending) {
+    if (originalGeometry() && !m_modelPending) {
         m_running = true;
         m_displayPaused = false;
         m_replay->dispatchCurrentFrame();
@@ -1333,7 +1378,7 @@ bool WorkbenchModel::playReplay(QString *error) {
     m_calculation->setRunning(false);
     m_runStartFrameRevision = 0;
     m_solving = true;
-    if (originalModel() && !m_modelPending) {
+    if (originalGeometry() && !m_modelPending) {
         m_running = true;
         m_displayPaused = false;
     }
@@ -1388,7 +1433,7 @@ bool WorkbenchModel::stepReplay(qint64 deltaFrames, QString *error) {
     m_calculation->setRunning(false);
     m_runStartFrameRevision = 0;
     m_solving = true;
-    if (originalModel() && !m_modelPending) {
+    if (originalGeometry() && !m_modelPending) {
         m_running = true;
         m_displayPaused = false;
     }
@@ -1409,7 +1454,7 @@ bool WorkbenchModel::seekReplayFrame(qint64 index, QString *error) {
     m_calculation->setRunning(false);
     m_runStartFrameRevision = 0;
     m_solving = true;
-    if (originalModel() && !m_modelPending) {
+    if (originalGeometry() && !m_modelPending) {
         m_running = true;
         m_displayPaused = false;
     }

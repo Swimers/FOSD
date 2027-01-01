@@ -35,12 +35,13 @@ Calculation::Strain parseScan(const QJsonArray &array) {
 
 void WorkbenchModel::loadYzxProfile() {
     using Calculation::YzxFiveIFE;
+    const auto geometry = originalGeometry();
     const auto profile = readDocument(sidecar(m_loadedModelPath, ".json")).object();
     const auto solver = std::make_shared<YzxFiveIFE>(profile);
     m_yzxFileZero = parseScan(profile["referenceNm"].toArray());
     if (profile["version"].toInt() != 1 || !solver->isValid() ||
         (profile.contains("referenceNm") && m_yzxFileZero.empty()) ||
-        !originalModel() || !YzxFiveIFE::matchesMesh(*originalModel(), profile)) {
+        !geometry || !YzxFiveIFE::matchesMesh(*geometry, profile)) {
         notice(tr("五梁模型与同名 JSON 不匹配，请用 prepare.py 生成毫米制覆膜模型"));
         return;
     }

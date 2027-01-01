@@ -1,4 +1,5 @@
 #include "calculation/CalculationControl.h"
+#include "core/models/DeformationResultAccessor.h"
 #include "communication/decoders/PacketDecoders.h"
 #include "protocol/ProtocolControl.h"
 #include "protocol/parsers/SerialWavelengthParser.h"
@@ -106,11 +107,11 @@ void SerialWavelengthParserTests::endToEndSerialCycleToWing3FbgCalculation() {
     cfg.channelCalibration.channelIndices = {1, 2, 3};
     cfg.channelCalibration.calibrationFactors = {1.0, 1.0, 1.0};
 
-    const core::ModelData wingMesh{
+    const auto wingMesh = core::MeshGeometry::fromPoints({
         {1, {0.0, 0.0, 0.0}},
         {2, {800.0, 0.0, 0.0}},
         {3, {1600.0, 0.0, 0.0}},
-    };
+    });
     calculation.selectReconstructionMethod(Calculation::ReconstructionMethod::Wing3FbgIfe);
     calculation.setConfiguration(cfg);
     calculation.setModel(wingMesh);
@@ -161,9 +162,13 @@ void SerialWavelengthParserTests::endToEndSerialCycleToWing3FbgCalculation() {
     const auto latest = calculation.dataModel()->latest();
     QVERIFY(latest);
     QCOMPARE(latest->algorithmId, QStringLiteral("FBG.Wing3"));
-    QCOMPARE(latest->displacementMap[1][2], 0.0);
-    QVERIFY(std::abs(latest->displacementMap[2][2] - 15.625) < 0.02);
-    QVERIFY(std::abs(latest->displacementMap[3][2] - 50.0) < 0.02);
+    std::array<double, 3> root{}, middle{}, tip{};
+    QVERIFY(core::DeformationResultAccessor::displacementById(*latest, 1, root));
+    QVERIFY(core::DeformationResultAccessor::displacementById(*latest, 2, middle));
+    QVERIFY(core::DeformationResultAccessor::displacementById(*latest, 3, tip));
+    QCOMPARE(root[2], 0.0);
+    QVERIFY(std::abs(middle[2] - 15.625) < 0.02);
+    QVERIFY(std::abs(tip[2] - 50.0) < 0.02);
     QCOMPARE(calcErrors.count(), 0);
 
     // A UDP packet arriving while Serial source is active must be ignored by downstream pipeline.

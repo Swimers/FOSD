@@ -1,5 +1,5 @@
 #pragma once
-#include "core/models/ModelData.h"
+#include "core/models/CalculationResult.h"
 #include "GpuCapabilityProbe.h"
 #include <vtkSmartPointer.h>
 class vtkPolyData;
@@ -43,6 +43,7 @@ private:
 
     core::CalculationResultPtr m_result;
     GpuCapabilities m_gpuCapabilities;
+    bool m_cpuPointsModified = false;
     bool m_gpuPreferred = false;            // 最近一次位移解算结果
     double m_scale = 1.0;
 };

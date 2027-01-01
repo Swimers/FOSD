@@ -14,6 +14,59 @@ bool validDofs(const double *dofs, size_t count, uint32_t expected) {
 }
 } // namespace
 
+bool detail::DisplacementExtrema::add(const double *mm) {
+    if (!mm || !std::isfinite(mm[0]) || !std::isfinite(mm[1]) || !std::isfinite(mm[2]))
+        return false;
+    // Use scaled arithmetic when squaring could overflow or lose tiny displacements.
+    const double peak = std::max({std::abs(mm[0]), std::abs(mm[1]), std::abs(mm[2])});
+    const double magnitude = peak > 7e153 || (peak > 0 && peak < 1e-153)
+        ? std::hypot(mm[0], mm[1], mm[2])
+        : std::sqrt(mm[0] * mm[0] + mm[1] * mm[1] + mm[2] * mm[2]);
+    if (!std::isfinite(magnitude))
+        return false;
+    if (!values.valid) {
+        values.minMm = values.maxMm = {mm[0], mm[1], mm[2]};
+        values.minMagnitudeMm = values.maxMagnitudeMm = magnitude;
+        values.valid = true;
+        return true;
+    }
+    for (size_t axis = 0; axis < 3; ++axis) {
+        values.minMm[axis] = std::min(values.minMm[axis], mm[axis]);
+        values.maxMm[axis] = std::max(values.maxMm[axis], mm[axis]);
+    }
+    values.minMagnitudeMm = std::min(values.minMagnitudeMm, magnitude);
+    values.maxMagnitudeMm = std::max(values.maxMagnitudeMm, magnitude);
+    return true;
+}
+
+void detail::DisplacementExtrema::merge(const DisplacementExtrema &other) {
+    const auto &rhs = other.values;
+    if (!rhs.valid)
+        return;
+    if (!values.valid) {
+        values = rhs;
+        return;
+    }
+    for (size_t axis = 0; axis < 3; ++axis) {
+        values.minMm[axis] = std::min(values.minMm[axis], rhs.minMm[axis]);
+        values.maxMm[axis] = std::max(values.maxMm[axis], rhs.maxMm[axis]);
+    }
+    values.minMagnitudeMm = std::min(values.minMagnitudeMm, rhs.minMagnitudeMm);
+    values.maxMagnitudeMm = std::max(values.maxMagnitudeMm, rhs.maxMagnitudeMm);
+}
+
+bool detail::DisplacementExtrema::finish(DeformationStatistics &out, quint64 modelRevision,
+                                         quint64 configurationRevision) const {
+    out = values;
+    if (!out.valid)
+        return false;
+    out.modelRevision = modelRevision;
+    out.configurationRevision = configurationRevision;
+    for (size_t axis = 0; axis < 3; ++axis)
+        out.maxAbsMm[axis] = std::max(std::abs(out.minMm[axis]), std::abs(out.maxMm[axis]));
+    return true;
+}
+
 bool CompiledDeformationModel::evaluateRow(uint32_t index, const double *dofs, double *out) const {
     const auto span = spans[index];
     if (span.offset > entries.size() || span.count > entries.size() - span.offset)
@@ -45,33 +98,62 @@ bool CompiledDeformationModel::evaluatePointMm(uint32_t index, const double *dof
 bool CompiledDeformationModel::evaluatePointByIdMm(PointId id, const double *dofs, size_t count,
                                                    std::array<double, 3> &outMm) const {
     if (contiguousPointIds)
-        return id >= 0 && id < vertexCount && evaluatePointMm(uint32_t(id), dofs, count, outMm);
-    const auto it = std::lower_bound(pointIds.begin(), pointIds.end(), id);
+        return id >= 0 && uint64_t(id) < vertexCount &&
+               evaluatePointMm(uint32_t(id), dofs, count, outMm);
+    const auto it = sortedPointIds ? std::lower_bound(pointIds.begin(), pointIds.end(), id)
+                                   : std::find(pointIds.begin(), pointIds.end(), id);
     return it != pointIds.end() && *it == id &&
            evaluatePointMm(uint32_t(it - pointIds.begin()), dofs, count, outMm);
 }
 
 bool CompiledDeformationModel::evaluateAllMm(const double *dofs, size_t count,
-                                             std::vector<double> &outFlatMm, bool useParallel) const {
-    if (spans.size() != vertexCount || constOffset.size() != vertexCount ||
-        !validDofs(dofs, count, dofCount) || vertexCount > outFlatMm.max_size() / 3)
+                                             std::vector<double> &outFlatMm, bool useParallel,
+                                             DeformationStatistics *outStats) const {
+    return evaluateRowsMm(dofs, count, &outFlatMm, useParallel, outStats);
+}
+
+bool CompiledDeformationModel::reduceStatisticsMm(const double *dofs, size_t count,
+                                                  DeformationStatistics &outStats,
+                                                  bool useParallel) const {
+    return evaluateRowsMm(dofs, count, nullptr, useParallel, &outStats);
+}
+
+bool CompiledDeformationModel::evaluateRowsMm(const double *dofs, size_t count,
+                                              std::vector<double> *outFlatMm, bool useParallel,
+                                              DeformationStatistics *outStats) const {
+    if (outStats)
+        *outStats = {};
+    if (!vertexCount || spans.size() != vertexCount || constOffset.size() != vertexCount ||
+        !validDofs(dofs, count, dofCount) ||
+        (outFlatMm && vertexCount > outFlatMm->max_size() / 3)) {
+        if (outFlatMm)
+            outFlatMm->clear();
         return false;
-    outFlatMm.resize(size_t(vertexCount) * 3);
-    double *out = outFlatMm.data();
+    }
+    if (outFlatMm)
+        outFlatMm->resize(size_t(vertexCount) * 3);
+    double *out = outFlatMm ? outFlatMm->data() : nullptr;
+    constexpr uint32_t maxWorkers = 8;
+    std::array<detail::DisplacementExtrema, maxWorkers> partial;
     std::atomic<bool> ok{true};
-    auto evaluateRange = [&](uint32_t begin, uint32_t end) {
+    auto evaluateRange = [&](uint32_t worker, uint32_t begin, uint32_t end) {
+        detail::DisplacementExtrema extrema;
+        double scratch[3];
         for (uint32_t i = begin; i < end; ++i) {
-            if (!evaluateRow(i, dofs, out + size_t(i) * 3)) {
+            double *mm = out ? out + size_t(i) * 3 : scratch;
+            if (!evaluateRow(i, dofs, mm) || (outStats && !extrema.add(mm))) {
                 ok.store(false, std::memory_order_relaxed);
                 return;
             }
         }
+        if (outStats)
+            partial[worker] = extrema;
     };
 
     // Bound thread launch cost for small meshes and keep one chunk on the caller.
     constexpr uint32_t minChunk = 8192;
     const uint32_t workers = useParallel && vertexCount >= 2 * minChunk
-        ? std::min({vertexCount / minChunk, std::max(1u, std::thread::hardware_concurrency()), 8u})
+        ? std::min({vertexCount / minChunk, std::max(1u, std::thread::hardware_concurrency()), maxWorkers})
         : 1;
     std::vector<std::thread> threads;
     threads.reserve(workers - 1);
@@ -79,18 +161,24 @@ bool CompiledDeformationModel::evaluateAllMm(const double *dofs, size_t count,
     uint32_t begin = 0;
     for (uint32_t i = 1; i < workers; ++i) {
         try {
-            threads.emplace_back(evaluateRange, begin, begin + chunk);
+            threads.emplace_back(evaluateRange, i, begin, begin + chunk);
         } catch (const std::system_error &) {
             break; // Thread creation failed. Finish all unassigned rows here.
         }
         begin += chunk;
     }
-    evaluateRange(begin, vertexCount);
+    evaluateRange(0, begin, vertexCount);
     for (auto &thread : threads)
         thread.join();
     if (!ok.load(std::memory_order_relaxed)) {
-        outFlatMm.clear();
+        if (outFlatMm)
+            outFlatMm->clear();
         return false;
+    }
+    if (outStats) {
+        for (size_t i = 1; i <= threads.size(); ++i)
+            partial[0].merge(partial[i]);
+        return partial[0].finish(*outStats, modelRevision, configurationRevision);
     }
     return true;
 }

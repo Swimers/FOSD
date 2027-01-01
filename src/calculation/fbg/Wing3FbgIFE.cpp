@@ -147,7 +147,7 @@ NodeDofs Wing3FbgIFE::calculateDofs(const Strain &strain) const {
 }
 
 core::CompiledDeformationModelPtr Wing3FbgIFE::compileModelWeights(
-    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    const core::MeshGeometry &model, quint64 modelRevision, quint64 configurationRevision) const {
     if (!m_valid)
         return nullptr;
     return detail::compileBeamWeights(model, IFEId(), modelRevision, configurationRevision,

@@ -186,7 +186,7 @@ std::array<double, 6> YzxFiveIFE::sampleLocal(int i, double x, const NodeDofs &d
 }
 
 core::CompiledDeformationModelPtr YzxFiveIFE::compileModelWeights(
-    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    const core::MeshGeometry &model, quint64 modelRevision, quint64 configurationRevision) const {
     if (!isValid())
         return nullptr;
     // For fixed geometry the sector projection, crown offsets and centre blend
@@ -251,18 +251,18 @@ Displacement YzxFiveIFE::calculateDisplacement(const Point3D &p, const NodeDofs 
     return {{dx, edge[1], dz}};
 }
 
-bool YzxFiveIFE::matchesMesh(const core::ModelData &model, const QJsonObject &g) {
+bool YzxFiveIFE::matchesMesh(const core::MeshGeometry &model, const QJsonObject &g) {
     auto bounds = g["bounds"].toArray();
-    if (model.isEmpty() || bounds.size() != 2)
+    if (!model.isValid() || model.isEmpty() || bounds.size() != 2)
         return false;
     for (int end = 0; end < 2; ++end) {
         auto target = bounds[end].toArray();
         if (!finiteArray(target, 3))
             return false;
         for (int j = 0; j < 3; ++j) {
-            double value = end ? -1e30 : 1e30;
-            for (const auto &p : model) {
-                if (p.size() != 3 || !std::isfinite(p[j]))
+            double value = model.positionsMm.front()[j];
+            for (const auto &p : model.positionsMm) {
+                if (!std::isfinite(p[j]))
                     return false;
                 value = end ? std::max(value, p[j]) : std::min(value, p[j]);
             }

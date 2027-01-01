@@ -5,7 +5,7 @@
 #include <vtkPoints.h>
 #include <QFile>
 #include <QTemporaryFile>
-#include <cmath>
+#include <limits>
 namespace fosd {
 namespace visualization {
 MeshManager::MeshManager() = default;
@@ -27,34 +27,39 @@ bool MeshManager::loadModel(const QString &path, QString *error) {
         return false;
     }
 
-    // 模型映射到 QMap
-    core::ModelData points;
-    for (vtkIdType id = 0; id < mesh->GetNumberOfPoints(); ++id) {
-        double xyz[3];
-        mesh->GetPoint(id, xyz);
-        if (!std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) || !std::isfinite(xyz[2])) {
-            if (error)
-                *error = QStringLiteral("Model contains nonfinite coordinates");
-            return false;
-        }
-        points.insert(id, {xyz[0], xyz[1], xyz[2]});
+    auto geometry = std::make_shared<core::MeshGeometry>();
+    const auto count = mesh->GetNumberOfPoints();
+    if (count > std::numeric_limits<int>::max()) {
+        if (error)
+            *error = QStringLiteral("Mesh exceeds the supported point count");
+        return false;
+    }
+    geometry->pointIds.resize(int(count));
+    geometry->positionsMm.resize(int(count));
+    for (int id = 0; id < count; ++id) {
+        geometry->pointIds[id] = id;
+        mesh->GetPoint(id, geometry->positionsMm[id].data());
+    }
+    if (!geometry->finalizeInPlace()) {
+        if (error)
+            *error = QStringLiteral("Invalid mesh coordinates");
+        return false;
     }
 
-    // 保留原始模型 vtkPolyData/QMap
     m_originalMesh = vtkSmartPointer<vtkPolyData>::New();
     m_originalMesh->DeepCopy(mesh);
-    m_originalModel = std::make_shared<const core::ModelData>(std::move(points));
+    m_originalGeometry = std::move(geometry);
     
     return true;
 }
 
 void MeshManager::clear() {
     m_originalMesh = nullptr;
-    m_originalModel.reset();
+    m_originalGeometry.reset();
 }
 
-core::ModelDataPtr MeshManager::originalModel() const {
-    return m_originalModel;
+core::MeshGeometryPtr MeshManager::originalGeometry() const {
+    return m_originalGeometry;
 }
 
 qint64 MeshManager::polygonCount() const {

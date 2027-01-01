@@ -5,6 +5,8 @@
 #include "imu/ImuBSplineIFE.h"
 #include "imu/ImuMembraneIFE.h"
 #include "calculation/calibration/StrainCalibration.h"
+#include "core/models/CalibratedData.h"
+#include "core/models/CalculationResult.h"
 #include "core/repositories/CalculationRepository.h"
 #include "core/repositories/FrameRepository.h"
 #include "storage/InterrogatorStorageControl.h"
@@ -97,9 +99,9 @@ public slots:
     void configure(const fosd::Calculation::CalculationConfiguration &configuration);
     void setImuMountingOrder(const fosd::Calculation::ImuMountingOrder &order);
     void setImuReference(const fosd::core::FrameSnapshotPtr &snapshot);
-    void setModel(const fosd::core::ModelData &model);
+    void setModel(const fosd::core::MeshGeometryPtr &model);
     void clearModel();
-    void setExternalPoints(const fosd::core::PointMap &points);
+    void setExternalPoints(const fosd::core::ExternalPointMap &points);
     void processFrame(const fosd::core::FrameSnapshotPtr &snapshot);
     void processReplayFrame(const fosd::core::FrameSnapshotPtr &snapshot);
     void processReplayStrain(const fosd::core::FrameSnapshotPtr &sourceFrame,
@@ -143,10 +145,10 @@ private:
     std::atomic<int> m_methodCode{int(ReconstructionMethod::HyyIfe)};
     ReconstructionMethod m_method = ReconstructionMethod::HyyIfe;
     StrainCalibration *m_calibration = nullptr;
-    core::ModelDataPtr m_model;
+    core::MeshGeometryPtr m_geometry;
     core::CompiledDeformationModelPtr m_compiledWeights;
     bool m_gpuDeformationEnabled = false;
-    core::PointMap m_externalPoints;
+    core::ExternalPointMap m_externalPoints;
     core::FrameSnapshotPtr m_seenFrame;
     quint64 m_modelRevision = 0;
     quint64 m_configurationRevision = 0;
@@ -179,12 +181,11 @@ public:
     quint64 selectReconstructionMethod(ReconstructionMethod method);
     quint64 setYzxProfile(std::shared_ptr<const YzxFiveIFE> algorithm, const Strain &reference);
     void setRunning(bool enabled);
-    void setModel(const core::ModelData &model);
     void setGpuDeformationEnabled(bool enabled);
     void clearModel();
     // Register external displayed points (ID -> original {x,y,z} in mm) so
-    // each solved frame also evaluates their deformed coordinates/displacements.
-    void setExternalPoints(const core::PointMap &points);
+    // each solved frame also evaluates their displacements.
+    void setExternalPoints(const core::ExternalPointMap &points);
     // Replay/manual input when constructed without a repository. Complete,
     // immutable snapshots only; do not combine replay with automatic polling.
     void submitFrame(const core::FrameSnapshotPtr &snapshot);
@@ -205,10 +206,8 @@ public:
         return *m_imuStorage;
     }
 public slots:
-    // Import/replace the entire original point map. Re-submit edited points
-    // to replace the model. Accepted asynchronously via modelAccepted(revision);
-    // rejected input leaves the previous model intact and emits errorOccurred.
-    void setRawPointMap(const fosd::core::PointMap &rawPointMap);
+    // Invalid input leaves the previous mesh intact and emits errorOccurred.
+    void setModel(const fosd::core::MeshGeometry &model);
 signals:
     void resultReady(const fosd::core::CalculationResultPtr &result);
     void calibratedReady(const fosd::core::CalibratedDataPtr &data);
@@ -221,9 +220,9 @@ signals:
     void requestConfigure(const fosd::Calculation::CalculationConfiguration &configuration);
     void requestSetImuMountingOrder(const fosd::Calculation::ImuMountingOrder &order);
     void requestSetImuReference(const fosd::core::FrameSnapshotPtr &snapshot);
-    void requestSetModel(const fosd::core::ModelData &model);
+    void requestSetModel(const fosd::core::MeshGeometryPtr &model);
     void requestClearModel();
-    void requestSetExternalPoints(const fosd::core::PointMap &points);
+    void requestSetExternalPoints(const fosd::core::ExternalPointMap &points);
     void requestRunning(bool enabled);
     void runningChanged(bool enabled);
     void requestFrame(const fosd::core::FrameSnapshotPtr &snapshot);

@@ -99,7 +99,8 @@ private slots:
         core::CalculationResult result;
         result.revision = 1;
         result.modelRevision = 7;
-        result.displacementMap = {{0, {1, 2, 3}}, {1, {2, 3, 4}}, {2, {3, 4, 5}}};
+        result.meshGeometry = runtime.originalGeometry();
+        result.flatDisplacementsMm = {1, 2, 3, 2, 3, 4, 3, 4, 5};
         runtime.visualization().applyResult(
             std::make_shared<const core::CalculationResult>(result));
         display.findChild<QRadioButton *>("radioButton")->click();
@@ -331,8 +332,8 @@ private slots:
         runtime.calculation().submitFrame(std::make_shared<const core::FrameSnapshot>(snapshot));
         QTRY_COMPARE(results.size(), 1);
         const auto result = runtime.calculation().dataModel()->latest();
-        QVERIFY(result && result->externalDisplacementMap.contains(5000));
-        QVERIFY(std::abs(result->externalDisplacementMap[5000][2] - 20.0) < 1e-6);
+        QVERIFY(result && result->externalDisplacementsMm.contains(5000));
+        QVERIFY(std::abs(result->externalDisplacementsMm.value(5000)[2] - 20.0) < 1e-6);
 
         runtime.visualization().applyResult(result);
         const auto infos = runtime.displayedPointInfos();

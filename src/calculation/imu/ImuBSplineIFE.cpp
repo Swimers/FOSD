@@ -354,7 +354,7 @@ NodeDofs ImuBSplineIFE::calculateDofs(const Strain &measurements) const {
 }
 
 core::CompiledDeformationModelPtr ImuBSplineIFE::compileModelWeights(
-    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    const core::MeshGeometry &model, quint64 modelRevision, quint64 configurationRevision) const {
     if (!m_solver->valid)
         return nullptr;
     const auto &s = m_solver->settings;

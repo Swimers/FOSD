@@ -56,11 +56,6 @@ void DeformationPolyDataMapper::SetDeformationScale(double scale) {
     m_scale = scale;
 }
 
-void DeformationPolyDataMapper::SetGeometryMode(core::GeometrySource mode) {
-    m_mode = mode;
-    m_modeValue = mode == core::GeometrySource::SurfacePositions ? 2 : 1;
-}
-
 void DeformationPolyDataMapper::SetScalarColorEnabled(bool enabled) {
     m_scalarColorEnabled = enabled;
 }
@@ -113,9 +108,12 @@ void DeformationPolyDataMapper::AttachPointAttributes(vtkPolyData *mesh) {
         return;
     const vtkIdType pointCount = mesh->GetNumberOfPoints();
     if (pointCount != vtkIdType(m_model->vertexCount) ||
-        m_model->spans.size() < size_t(pointCount) ||
-        m_model->constOffset.size() < size_t(pointCount)) {
+        m_model->spans.size() != size_t(pointCount) ||
+        m_model->constOffset.size() != size_t(pointCount)) {
         m_shaderFaulted = true;
+        m_gpuEnabled = false;
+        m_modeValue = 0;
+        this->Modified();
         return;
     }
     auto spans = vtkSmartPointer<vtkFloatArray>::New();
@@ -128,6 +126,14 @@ void DeformationPolyDataMapper::AttachPointAttributes(vtkPolyData *mesh) {
     offsets->SetNumberOfTuples(pointCount);
     for (vtkIdType i = 0; i < pointCount; ++i) {
         const auto span = m_model->spans[size_t(i)];
+        if (span.offset > m_model->entries.size() ||
+            span.count > m_model->entries.size() - span.offset) {
+            m_shaderFaulted = true;
+            m_gpuEnabled = false;
+            m_modeValue = 0;
+            this->Modified();
+            return;
+        }
         spans->SetTuple3(i, float(span.offset & 0xffffu), float(span.offset >> 16),
                          float(span.count));
         const auto offset = m_model->constOffset[size_t(i)];
@@ -147,11 +153,21 @@ void DeformationPolyDataMapper::AttachPointAttributes(vtkPolyData *mesh) {
 }
 
 void DeformationPolyDataMapper::RenderPieceStart(vtkRenderer *ren, vtkActor *act) {
-    if (m_gpuEnabled && m_model) {
+    if (m_gpuEnabled && m_model && m_modeValue == 1 &&
+        qEnvironmentVariable("FOSD_FORCE_UPLOAD_FAIL_ONCE") == QStringLiteral("1")) {
+        qunsetenv("FOSD_FORCE_UPLOAD_FAIL_ONCE");
+        m_shaderFaulted = true;
+        m_gpuEnabled = false;
+        m_modeValue = 0;
+        this->Modified();
+    }
+    if (m_gpuEnabled && m_model && m_modeValue == 1) {
         auto *window = ren ? vtkOpenGLRenderWindow::SafeDownCast(ren->GetRenderWindow()) : nullptr;
         if (!window) {
             m_shaderFaulted = true;
             m_gpuEnabled = false;
+            m_modeValue = 0;
+            this->Modified();
         } else {
             if (m_contextWindow != window) {
                 m_contextWindow = window;
@@ -167,6 +183,8 @@ void DeformationPolyDataMapper::RenderPieceStart(vtkRenderer *ren, vtkActor *act
                 if (!m_weightBuffer->Upload(packed, vtkOpenGLBufferObject::TextureBuffer)) {
                     m_shaderFaulted = true;
                     m_gpuEnabled = false;
+                    m_modeValue = 0;
+                    this->Modified();
                 } else {
                     if (!m_weightTexture)
                         m_weightTexture = vtkSmartPointer<vtkTextureObject>::New();
@@ -176,6 +194,8 @@ void DeformationPolyDataMapper::RenderPieceStart(vtkRenderer *ren, vtkActor *act
                             m_weightBuffer)) {
                         m_shaderFaulted = true;
                         m_gpuEnabled = false;
+                        m_modeValue = 0;
+                        this->Modified();
                     } else {
                         m_tboDirty = false;
                     }
@@ -193,6 +213,9 @@ void DeformationPolyDataMapper::RenderPieceStart(vtkRenderer *ren, vtkActor *act
                     if (!m_lutTexture->Create2DFromRaw(256, 1, 4, VTK_UNSIGNED_CHAR,
                                                        m_lutBytes.data())) {
                         m_shaderFaulted = true;
+                        m_gpuEnabled = false;
+                        m_modeValue = 0;
+                        this->Modified();
                     } else {
                         m_lutTexture->SetWrapS(vtkTextureObject::ClampToEdge);
                         m_lutTexture->SetWrapT(vtkTextureObject::ClampToEdge);
@@ -235,7 +258,7 @@ void DeformationPolyDataMapper::ReleaseGraphicsResources(vtkWindow *window) {
 
 void DeformationPolyDataMapper::ReplaceShaderPositionVC(
     std::map<vtkShader::Type, vtkShader *> shaders, vtkRenderer *ren, vtkActor *act) {
-    if (!m_gpuEnabled) {
+    if (!m_gpuEnabled || m_modeValue == 0) {
         vtkOpenGLPolyDataMapper::ReplaceShaderPositionVC(shaders, ren, act);
         return;
     }
@@ -243,6 +266,9 @@ void DeformationPolyDataMapper::ReplaceShaderPositionVC(
     auto *vs = shaders[vtkShader::Vertex];
     if (!vs) {
         m_shaderFaulted = true;
+        m_gpuEnabled = false;
+        m_modeValue = 0;
+        this->Modified();
         vtkOpenGLPolyDataMapper::ReplaceShaderPositionVC(shaders, ren, act);
         return;
     }
@@ -283,9 +309,7 @@ void DeformationPolyDataMapper::ReplaceShaderPositionVC(
         "vec4 fosdVertexMC = vertexMC;\n"
         "if (uFosdMode == 1)\n"
         "  fosdVertexMC = vec4(vertexMC.xyz + uFosdScale * fosdAcc, vertexMC.w);\n"
-        "else if (uFosdMode == 2)\n"
-        "  fosdVertexMC = vec4(vertexMC.x, vertexMC.y, fosdAcc.z, vertexMC.w);\n"
-        "vec3 fosdDispMm = (uFosdMode == 2) ? vec3(0.0, 0.0, fosdAcc.z - vertexMC.z) : fosdAcc;\n"
+        "vec3 fosdDispMm = fosdAcc;\n"
         "float fosdScalar = (uFosdScalarField == 0) ? fosdDispMm.x\n"
         "                 : (uFosdScalarField == 1) ? fosdDispMm.y\n"
         "                 : (uFosdScalarField == 2) ? fosdDispMm.z\n"
@@ -294,6 +318,9 @@ void DeformationPolyDataMapper::ReplaceShaderPositionVC(
 
     if (!vtkShaderProgram::Substitute(vs, "//FOSD::PositionVC::Before", computePos)) {
         m_shaderFaulted = true;
+        m_gpuEnabled = false;
+        m_modeValue = 0;
+        this->Modified();
         return;
     }
 
@@ -304,7 +331,7 @@ void DeformationPolyDataMapper::ReplaceShaderPositionVC(
 
 void DeformationPolyDataMapper::ReplaceShaderNormal(
     std::map<vtkShader::Type, vtkShader *> shaders, vtkRenderer *ren, vtkActor *act) {
-    if (!m_gpuEnabled) {
+    if (!m_gpuEnabled || m_modeValue == 0) {
         vtkOpenGLPolyDataMapper::ReplaceShaderNormal(shaders, ren, act);
         return;
     }
@@ -348,7 +375,7 @@ void DeformationPolyDataMapper::ReplaceShaderNormal(
 
 void DeformationPolyDataMapper::ReplaceShaderColor(
     std::map<vtkShader::Type, vtkShader *> shaders, vtkRenderer *ren, vtkActor *act) {
-    if (!m_gpuEnabled) {
+    if (!m_gpuEnabled || m_modeValue == 0) {
         vtkOpenGLPolyDataMapper::ReplaceShaderColor(shaders, ren, act);
         return;
     }
@@ -380,7 +407,9 @@ void DeformationPolyDataMapper::ReplaceShaderColor(
             std::string colorCode =
                 "if (uFosdColorEnabled == 1) {\n"
                 "  float fosdSpan = uFosdScalarMax - uFosdScalarMin;\n"
-                "  float fosdT = (fosdSpan < 1e-12) ? 0.0 : clamp((vFosdScalarVSOutput - uFosdScalarMin) / fosdSpan, 0.0, 1.0);\n"
+                "  float fosdT = (fosdSpan < 1e-12) ? 0.0\n"
+                "              : (isinf(fosdSpan) ? clamp((vFosdScalarVSOutput * 0.5 - uFosdScalarMin * 0.5) / (uFosdScalarMax * 0.5 - uFosdScalarMin * 0.5), 0.0, 1.0)\n"
+                "                                 : clamp((vFosdScalarVSOutput - uFosdScalarMin) / fosdSpan, 0.0, 1.0));\n"
                 "  float fosdU = (0.5 + fosdT * 255.0) / 256.0;\n"
                 "  vec3 fosdRgb = texture(uFosdLutTex, vec2(fosdU, 0.5)).rgb;\n";
             colorCode += hasDiffIntensity ? "  diffuseColor = diffuseIntensity * fosdRgb;\n"
@@ -400,7 +429,7 @@ void DeformationPolyDataMapper::ReplaceShaderColor(
 void DeformationPolyDataMapper::SetMapperShaderParameters(vtkOpenGLHelper &cellBO,
                                                           vtkRenderer *ren, vtkActor *act) {
     vtkOpenGLPolyDataMapper::SetMapperShaderParameters(cellBO, ren, act);
-    if (!m_gpuEnabled || !cellBO.Program || !m_weightTexture)
+    if (!m_gpuEnabled || m_modeValue == 0 || !cellBO.Program || !m_weightTexture)
         return;
 
     auto *prog = cellBO.Program;

@@ -124,17 +124,15 @@ void InterrogatorStorageWorker::writeCalibratedData(const core::CalibratedDataPt
 }
 
 void InterrogatorStorageWorker::writeResult(const core::CalculationResultPtr &result) {
-    if (!isActive())
+    if (!isActive() || !m_layout.fields.testFlag(InterrogatorField::NodeDof))
         return;
-    const auto ready = m_assembler.addResult(result, startUtc());
+    const auto ready = m_assembler.addDofPayload(makeInterrogatorDofPayload(result), startUtc());
     if (!ready.isEmpty())
         handleReadyRows(ready, false);
 }
 
 bool InterrogatorStorageWorker::lockSchemaFromRow(const InterrogatorRowData &row, QString *error) {
-    const auto srcFrame = row.frame ? row.frame
-                                    : (row.calibrated ? row.calibrated->sourceFrame
-                                                      : (row.result ? row.result->sourceFrame : nullptr));
+    const auto srcFrame = row.sourceFrame();
     if (m_layout.fields.testFlag(InterrogatorField::Wavelength)) {
         const auto wl = srcFrame
                             ? std::dynamic_pointer_cast<const core::WavelengthFrame>(srcFrame->data)
@@ -150,9 +148,9 @@ bool InterrogatorStorageWorker::lockSchemaFromRow(const InterrogatorRowData &row
                                   : row.calibrated->calibratedStrains;
         m_layout.strainCount = strains.size();
     }
-    if (m_layout.fields.testFlag(InterrogatorField::NodeDof) && row.result) {
-        m_layout.dofCount = row.result->nodeDofs.size();
-        m_layout.algorithmId = row.result->algorithmId;
+    if (m_layout.fields.testFlag(InterrogatorField::NodeDof) && row.dofPayload) {
+        m_layout.dofCount = row.dofPayload->nodeDofs.size();
+        m_layout.algorithmId = row.dofPayload->algorithmId;
     }
 
     const StorageTableSchema schema = buildInterrogatorSchema(sessionId(), startUtc(), m_layout);
@@ -170,24 +168,19 @@ bool InterrogatorStorageWorker::handleReadyRows(const QVector<InterrogatorRowDat
             if (!allowPartialSchemaLock && !m_assembler.isComplete(row))
                 continue;
             if (!lockSchemaFromRow(row, &error)) {
-                failWrite(error, row.frame ? row.frame->revision : 0);
+                const auto src = row.sourceFrame();
+                failWrite(error, src ? src->revision : 0);
                 return false;
             }
         }
         StorageRecord record;
         if (!formatInterrogatorRow(m_layout, row, &record, &error)) {
-            const auto src = row.frame ? row.frame
-                                       : (row.calibrated ? row.calibrated->sourceFrame
-                                                         : (row.result ? row.result->sourceFrame : nullptr));
+            const auto src = row.sourceFrame();
             failWrite(error, src ? src->revision : 0);
             return false;
         }
-        if (row.frame)
-            m_lastRevision = row.frame->revision;
-        else if (row.calibrated && row.calibrated->sourceFrame)
-            m_lastRevision = row.calibrated->sourceFrame->revision;
-        else if (row.result && row.result->sourceFrame)
-            m_lastRevision = row.result->sourceFrame->revision;
+        if (const auto src = row.sourceFrame())
+            m_lastRevision = src->revision;
         m_buffer.append(std::move(record));
         if (m_buffer.size() >= DefaultBatchSize) {
             if (!flushBuffers(&error)) {
@@ -241,7 +234,6 @@ InterrogatorStorageControl::InterrogatorStorageControl(QThread &host, WriterFact
     qRegisterMetaType<StorageError>("fosd::storage::StorageError");
     qRegisterMetaType<core::FrameSnapshotPtr>("fosd::core::FrameSnapshotPtr");
     qRegisterMetaType<core::CalibratedDataPtr>("fosd::core::CalibratedDataPtr");
-    qRegisterMetaType<core::CalculationResultPtr>("fosd::core::CalculationResultPtr");
 
     m_worker->moveToThread(&host);
     connect(&host, &QThread::finished, m_worker.data(), &QObject::deleteLater);

@@ -723,7 +723,7 @@ NodeDofs ImuMembraneIFE::calculateDofs(const Strain &measurements) const {
 }
 
 core::CompiledDeformationModelPtr ImuMembraneIFE::compileModelWeights(
-    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    const core::MeshGeometry &model, quint64 modelRevision, quint64 configurationRevision) const {
     if (!m_solver->valid)
         return nullptr;
     return detail::compileWeights(model, IFEId(), modelRevision, configurationRevision,

@@ -21,8 +21,13 @@ public:
     void SetCompiledModel(core::CompiledDeformationModelPtr model);
     void SetDofs(const QVector<double> &dofs);
     void SetDeformationScale(double scale);
-    void SetGeometryMode(core::GeometrySource mode);
-    void SetDeformationMode(int mode) { m_modeValue = mode; }
+    void SetDeformationMode(int mode) {
+        const int next = mode == 1 ? 1 : 0;
+        if (m_modeValue != next) {
+            m_modeValue = next;
+            this->Modified();
+        }
+    }
     void SetGpuEnabled(bool enabled);
     void AttachPointAttributes(vtkPolyData *mesh);
     void SetScalarColorEnabled(bool enabled);
@@ -55,7 +60,6 @@ private:
     core::CompiledDeformationModelPtr m_model;
     QVector<double> m_dofs;
     double m_scale = 1.0;
-    core::GeometrySource m_mode = core::GeometrySource::Displacement;
     bool m_gpuEnabled = false;
     bool m_shaderFaulted = false;
     bool m_tboDirty = true;

@@ -30,16 +30,16 @@ VTK_MODULE_INIT(vtkRenderingFreeType);
 using namespace fosd;
 using namespace fosd::visualization;
 namespace {
-core::ModelDataPtr model() {
-    return std::make_shared<const core::ModelData>(
-        core::ModelData{{0, {100, 0, 0}}, {1, {700, 50, 0}}, {2, {1300, 0, 0}}});
+core::MeshGeometryPtr model() {
+    return std::make_shared<const core::MeshGeometry>(core::MeshGeometry::fromPoints(
+        {{0, {100, 0, 0}}, {1, {700, 50, 0}}, {2, {1300, 0, 0}}}));
 }
 
 vtkSmartPointer<vtkPolyData> mesh() {
     auto data = vtkSmartPointer<vtkPolyData>::New();
     auto points = vtkSmartPointer<vtkPoints>::New();
     const auto original = model();
-    for (const auto &xyz : *original)
+    for (const auto &xyz : original->positionsMm)
         points->InsertNextPoint(xyz[0], xyz[1], xyz[2]);
     data->SetPoints(points);
     return data;
@@ -341,7 +341,8 @@ private slots:
         QCOMPARE(info.pointId, vtkIdType(2));
         QCOMPARE(info.originalPositionMm[0], 1300.0);
         core::CalculationResult result;
-        result.displacementMap.insert(2, {2, 3, 4});
+        result.meshGeometry = model();
+        result.flatDisplacementsMm = {0, 0, 0, 0, 0, 0, 2, 3, 4};
         picker.setResult(std::make_shared<const core::CalculationResult>(result));
         data->GetPoints()->SetPoint(2, 1304, 6, 8);
         data->GetPoints()->Modified();
@@ -435,7 +436,8 @@ private slots:
         core::CalculationResult result;
         result.revision = 1;
         result.modelRevision = 7;
-        result.displacementMap = {{0, {1, 2, 3}}, {1, {2, 3, 4}}, {2, {3, 4, 5}}};
+        result.meshGeometry = control.originalGeometry();
+        result.flatDisplacementsMm = {1, 2, 3, 2, 3, 4, 3, 4, 5};
         control.applyResult(std::make_shared<const core::CalculationResult>(result));
         auto info = control.selectedPoint();
         QCOMPARE(info.displacementMm[0], 3.0);
@@ -586,10 +588,9 @@ private slots:
         core::CalculationResult disp;
         disp.revision = 1;
         disp.modelRevision = 5;
-        disp.geometrySource = core::GeometrySource::Displacement;
-        disp.displacementMap = {{0, {0, 0, 1}}, {1, {0, 0, 2}}, {2, {0, 0, 3}}};
-        disp.externalDisplacementMap = {{5000, {1.5, -2.0, 10.0}}};
-        disp.externalDeformedModel = {{5000, {151.5, 208.0, 12.0}}};
+        disp.meshGeometry = control.originalGeometry();
+        disp.flatDisplacementsMm = {0, 0, 1, 0, 0, 2, 0, 0, 3};
+        disp.externalDisplacementsMm = {{5000, {1.5, -2.0, 10.0}}};
         control.applyResult(std::make_shared<const core::CalculationResult>(disp));
 
         auto infos = control.displayedPointInfos();
@@ -609,21 +610,25 @@ private slots:
         QCOMPARE(infos[0].displayPositionMm[2], 22.0);
         QCOMPARE(infos[0].displacementMm[2], 10.0); // Unscaled physical displacement.
 
-        // 2. Direct surface mode uses externalDeformedModel directly.
-        core::CalculationResult surface;
-        surface.revision = 2;
-        surface.modelRevision = 5;
-        surface.geometrySource = core::GeometrySource::SurfacePositions;
-        surface.deformedModel = {{0, {50, 110, 0}}, {1, {250, 110, 5}}, {2, {250, 310, 8}}};
-        surface.externalDeformedModel = {{5000, {150.0, 210.0, 17.25}}};
-        control.applyResult(std::make_shared<const core::CalculationResult>(surface));
+        // A nonfinite external sample must not retain the last valid displacement.
+        disp.revision = 2;
+        disp.externalDisplacementsMm[5000][2] = std::numeric_limits<double>::quiet_NaN();
+        control.applyResult(std::make_shared<const core::CalculationResult>(disp));
         infos = control.displayedPointInfos();
-        QCOMPARE(infos[0].displayPositionMm[0], 150.0);
-        QCOMPARE(infos[0].displayPositionMm[1], 210.0);
-        QCOMPARE(infos[0].displayPositionMm[2], 17.25);
+        QCOMPARE(infos.size(), 2);
+        QVERIFY(infos[0].displayPositionMm == inDomain.positionMm);
+        QCOMPARE(infos[0].displacementMm[2], 0.0);
         QCOMPARE(infos[1].displayPositionMm[2], 4.0);
 
-        // 3. Reset deformation returns external markers to their fixed coordinates.
+        // A subsequent valid frame still uses the current display scale.
+        disp.revision = 3;
+        disp.externalDisplacementsMm[5000] = {0.0, 0.0, 15.25};
+        control.applyResult(std::make_shared<const core::CalculationResult>(disp));
+        infos = control.displayedPointInfos();
+        QCOMPARE(infos[0].displacementMm[2], 15.25);
+        QCOMPARE(infos[0].displayPositionMm[2], 32.5);
+
+        // Reset deformation returns external markers to their fixed coordinates.
         control.resetDeformation();
         infos = control.displayedPointInfos();
         QCOMPARE(infos[0].displayPositionMm[0], 150.0);

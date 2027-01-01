@@ -1,16 +1,20 @@
-#include "calculation/fbg/HYYIFE.h"
+#include "ParameterTestIsolation.h"
 #include "config/interfaces/CoreParameters.h"
 #include "config/ParameterStore.h"
+#include "core/models/DeformationResultAccessor.h"
 #include "visualization/VisualizationControl.h"
 #include "visualization/interaction/PointPicker.h"
 #include "visualization/marker/KeyPointManager.h"
 #include "visualization/render/DeformationPolyDataMapper.h"
 #include "visualization/render/DeformationRenderer.h"
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <vtkActor.h>
+#include <vtkActorCollection.h>
 #include <vtkCamera.h>
 #include <vtkCellArray.h>
+#include <vtkCommand.h>
 #include <vtkDataArray.h>
 #include <vtkImageData.h>
 #include <vtkNew.h>
@@ -19,19 +23,19 @@
 #include <vtkPolyData.h>
 #include <vtkRenderWindow.h>
 #include <vtkRenderer.h>
+#include <vtkRendererCollection.h>
 #include <vtkSTLWriter.h>
 #include <vtkWindowToImageFilter.h>
+#include <algorithm>
 #include <cmath>
-#include <vector>
 
 using namespace fosd;
-using namespace fosd::Calculation;
 using namespace fosd::visualization;
 
 namespace {
 struct PlaneFixture {
     vtkSmartPointer<vtkPolyData> mesh;
-    core::ModelDataPtr model;
+    core::MeshGeometryPtr geometry;
     core::CompiledDeformationModelPtr compiled;
 };
 
@@ -39,13 +43,14 @@ PlaneFixture makeDeformablePlane(int nx, int ny) {
     PlaneFixture f;
     vtkNew<vtkPoints> pts;
     vtkNew<vtkCellArray> cells;
-    core::ModelData raw;
+    auto geometry = std::make_shared<core::MeshGeometry>();
     for (int j = 0; j < ny; ++j) {
         const double y = -100.0 + 200.0 * double(j) / double(std::max(1, ny - 1));
         for (int i = 0; i < nx; ++i) {
             const double x = 1400.0 * double(i) / double(std::max(1, nx - 1));
             const vtkIdType id = pts->InsertNextPoint(x, y, 0.0);
-            raw.insert(core::PointId(id), {x, y, 0.0});
+            geometry->pointIds.push_back(core::PointId(id));
+            geometry->positionsMm.push_back({x, y, 0.0});
         }
     }
     for (int j = 0; j < ny - 1; ++j) {
@@ -63,7 +68,9 @@ PlaneFixture makeDeformablePlane(int nx, int ny) {
     f.mesh = vtkSmartPointer<vtkPolyData>::New();
     f.mesh->SetPoints(pts);
     f.mesh->SetPolys(cells);
-    f.model = std::make_shared<const core::ModelData>(raw);
+    if (!geometry->finalizeInPlace())
+        return {};
+    f.geometry = geometry;
 
     // Uniform translation in +Z so every vertex shifts cleanly by dof[0] * 10 mm.
     auto c = std::make_shared<core::CompiledDeformationModel>();
@@ -71,7 +78,7 @@ PlaneFixture makeDeformablePlane(int nx, int ny) {
     c->modelRevision = 1;
     c->configurationRevision = 1;
     c->dofCount = 1;
-    c->vertexCount = uint32_t(raw.size());
+    c->vertexCount = uint32_t(geometry->vertexCount());
     c->maxRowWeightL1 = 10.0;
     c->pointIds.reserve(c->vertexCount);
     c->spans.reserve(c->vertexCount);
@@ -88,47 +95,79 @@ PlaneFixture makeDeformablePlane(int nx, int ny) {
 }
 
 core::CalculationResultPtr makeDeferred(const core::CompiledDeformationModelPtr &compiled,
+                                        const core::MeshGeometryPtr &geometry,
                                         double dof0, quint64 rev = 1) {
     auto r = std::make_shared<core::CalculationResult>();
     r->algorithmId = compiled->algorithmId;
-    r->modelRevision = 1;
-    r->configurationRevision = 1;
+    r->modelRevision = compiled->modelRevision;
+    r->configurationRevision = compiled->configurationRevision;
     r->revision = rev;
+    r->meshGeometry = geometry;
     r->compiledModel = compiled;
     r->nodeDofs = {dof0};
     r->gpuDeferredPoints = true;
     return r;
 }
 
-size_t countNonBackgroundPixels(vtkRenderWindow *window) {
+DeformationPolyDataMapper *deformationMapper(vtkRenderWindow *window) {
+    auto *renderer = window->GetRenderers()->GetFirstRenderer();
+    if (!renderer)
+        return nullptr;
+    auto *actors = renderer->GetActors();
+    actors->InitTraversal();
+    while (auto *actor = actors->GetNextActor())
+        if (auto *mapper = dynamic_cast<DeformationPolyDataMapper *>(actor->GetMapper()))
+            return mapper;
+    return nullptr;
+}
+
+struct FramePixels {
+    size_t lit = 0;
+    size_t red = 0;
+    size_t blue = 0;
+};
+
+FramePixels inspectFrame(vtkRenderWindow *window) {
     vtkNew<vtkWindowToImageFilter> filter;
     filter->SetInput(window);
     filter->ReadFrontBufferOff();
+    filter->ShouldRerenderOff(); // Inspect the completed frame without triggering a repair draw.
     filter->Update();
     auto *scalars = filter->GetOutput()->GetPointData()->GetScalars();
     if (!scalars)
-        return 0;
+        return {};
     const auto *bytes = static_cast<const unsigned char *>(scalars->GetVoidPointer(0));
     const vtkIdType tuples = scalars->GetNumberOfTuples();
     const int comps = scalars->GetNumberOfComponents();
-    size_t lit = 0;
+    FramePixels pixels;
     for (vtkIdType i = 0; i < tuples; ++i) {
-        if (bytes[i * comps] > 5 || bytes[i * comps + 1] > 5 || bytes[i * comps + 2] > 5)
-            ++lit;
+        const auto *rgb = bytes + i * comps;
+        if (rgb[0] > 5 || rgb[1] > 5 || rgb[2] > 5)
+            ++pixels.lit;
+        if (rgb[0] > rgb[1] + 20 && rgb[0] > rgb[2] + 20)
+            ++pixels.red;
+        if (rgb[2] > rgb[0] + 20 && rgb[2] > rgb[1] + 20)
+            ++pixels.blue;
     }
-    return lit;
+    return pixels;
 }
 } // namespace
 
 class GpuInteractionTests final : public QObject {
     Q_OBJECT
 private slots:
+    void cleanup() {
+        qunsetenv("FOSD_FORCE_SHADER_FAIL");
+        qunsetenv("FOSD_FORCE_UPLOAD_FAIL_ONCE");
+    }
+
     void hardwarePickingUnderLargeDeformation1x10x50x() {
         qunsetenv("FOSD_FORCE_GPU_TIER");
         qunsetenv("FOSD_FORCE_SHADER_FAIL");
 
         const auto plane = makeDeformablePlane(20, 10);
-        const auto res = makeDeferred(plane.compiled, 1.0); // base dz = +10 mm
+        QVERIFY(plane.geometry);
+        const auto res = makeDeferred(plane.compiled, plane.geometry, 1.0); // base dz = +10 mm
 
         DeformationRenderer defRenderer;
         defRenderer.setOriginalMesh(plane.mesh);
@@ -154,19 +193,22 @@ private slots:
 
         KeyPointManager keys;
         keys.setRenderer(view);
-        keys.setModel(plane.model, defRenderer.displayMesh());
+        keys.setModel(plane.geometry, defRenderer.displayMesh());
 
         PointPicker picker;
         picker.setRenderer(view);
         picker.setKeyPointManager(&keys);
-        picker.setMesh(defRenderer.displayMesh(), plane.model, defRenderer.actor());
+        picker.setMesh(defRenderer.displayMesh(), plane.geometry, defRenderer.actor());
         PickingSettings pickSettings;
         pickSettings.enabled = true;
         pickSettings.clickTolerancePixels = 4;
         QVERIFY(picker.setSettings(pickSettings));
 
         const vtkIdType targetId = 5 * 20 + 10; // interior vertex near center of mesh
-        const auto orig = plane.model->value(targetId);
+        std::array<double, 3> orig{}, physical{};
+        QVERIFY(plane.geometry->positionById(targetId, orig));
+        QVERIFY(core::DeformationResultAccessor::displacementById(*res, targetId, physical));
+        QCOMPARE(physical[2], 10.0);
 
         for (double scale : {1.0, 10.0, 50.0}) {
             defRenderer.setDeformationScale(scale);
@@ -184,7 +226,7 @@ private slots:
             double *bounds = dm->GetBounds();
             QVERIFY(bounds != nullptr);
             QVERIFY(bounds[5] >= 10.0 * scale - 1e-6);
-            const size_t litPixels = countNonBackgroundPixels(window);
+            const size_t litPixels = inspectFrame(window).lit;
             QVERIFY2(litPixels > 50, qPrintable(QString("Scale %1x clipped to blank").arg(scale)));
 
             // Project DEFORMED target vertex to screen coordinates and pick it via vtkHardwareSelector.
@@ -201,7 +243,8 @@ private slots:
                                                   .arg(scale)
                                                   .arg(sx)
                                                   .arg(sy)));
-            QVERIFY(std::abs(picked.displacementMm[2] - 10.0) <= 1e-11);
+            QVERIFY(defRenderer.isGpuDeformationActive());
+            QVERIFY(picked.displacementMm == physical);
             QVERIFY(std::abs(picked.displayPositionMm[2] - expectedZ) <= 1e-11);
 
             // Verify KeyPointManager world position matches exact double coordinate.
@@ -220,6 +263,147 @@ private slots:
         QVERIFY(keys.setKeyPoints({onlyZero}));
         const auto rejected = picker.selectPoint(targetId);
         QVERIFY(!rejected.valid);
+    }
+
+    void deferredFrameFallback_data() {
+        QTest::addColumn<bool>("failDuringRender");
+        QTest::newRow("pre-draw shader failure") << false;
+        QTest::newRow("mid-Render upload failure") << true;
+    }
+
+    void deferredFrameFallback() {
+        QFETCH(bool, failDuringRender);
+        qunsetenv("FOSD_FORCE_GPU_TIER");
+        qunsetenv("FOSD_FORCE_SHADER_FAIL");
+        qunsetenv("FOSD_FORCE_UPLOAD_FAIL_ONCE");
+        ParameterTestIsolation settings;
+        settings.reset();
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto plane = makeDeformablePlane(8, 4);
+        QVERIFY(plane.geometry);
+        const auto path = directory.filePath(QStringLiteral("fallback.stl"));
+        vtkNew<vtkSTLWriter> writer;
+        writer->SetFileName(path.toLocal8Bit().constData());
+        writer->SetInputData(plane.mesh);
+        QVERIFY(writer->Write() == 1);
+
+        // Keep observers alive until after the control and its VTK objects are destroyed.
+        struct MeshUpdates {
+            int count = 0;
+            void record() { ++count; }
+        } meshUpdates;
+        int cpuPublications = 0;
+        core::CalculationResultPtr cpu;
+        vtkNew<vtkRenderWindow> window;
+        window->OffScreenRenderingOn();
+        window->SetSize(320, 240);
+        VisualizationControl control(nullptr, window);
+        QSignalSpy errors(&control, &VisualizationControl::errorOccurred);
+        QVERIFY(control.loadModel(path));
+        control.setExpectedModelRevision(1);
+        control.setAccelerationMode(QStringLiteral("gpu"));
+        control.setDeformationScale(1.0);
+        control.setCameraPreset(CameraPreset::Isometric);
+        QVERIFY(control.setBackground(0.0, 0.0, 0.0));
+        ScalarColorSettings colors;
+        colors.enabled = true;
+        colors.field = ScalarField::Magnitude;
+        colors.mappingMode = ScalarMappingMode::Physical;
+        colors.rangeMode = ColorRangeMode::Automatic;
+        colors.hueStart = 2.0 / 3.0;
+        colors.hueEnd = 0.0;
+        QVERIFY(control.setScalarColorSettings(colors));
+        QVERIFY(control.isGpuDeformationActive());
+        auto *mapper = deformationMapper(window);
+        QVERIFY(mapper);
+
+        // STL loading can reorder vertices. Build a color gradient in the loaded vertex order.
+        const auto geometry = control.originalGeometry();
+        QCOMPARE(geometry->vertexCount(), plane.geometry->vertexCount());
+        auto compiled = std::make_shared<core::CompiledDeformationModel>(*plane.compiled);
+        for (size_t i = 0; i < geometry->vertexCount(); ++i)
+            compiled->entries[i] = {0, 3.0, 4.0, geometry->positionsMm[i][0] / 200.0};
+        const auto deferred = makeDeferred(compiled, geometry, 1.0, 17);
+        QSignalSpy activeChanges(&control, &VisualizationControl::gpuDeformationActiveChanged);
+        QVERIFY(mapper->GetInput() && mapper->GetInput()->GetPoints());
+        auto *points = mapper->GetInput()->GetPoints();
+        const auto observer = points->AddObserver(vtkCommand::ModifiedEvent, &meshUpdates,
+                                                   &MeshUpdates::record);
+        connect(&control, &VisualizationControl::displayedPointsUpdated, &control, [&] {
+            const auto frame = control.displayedResult();
+            if (frame && !frame->gpuDeferredPoints) {
+                ++cpuPublications;
+                if (!cpu)
+                    cpu = frame;
+            }
+        });
+
+        if (failDuringRender) {
+            qputenv("FOSD_FORCE_UPLOAD_FAIL_ONCE", "1");
+            control.applyResult(deferred);
+            QVERIFY(!qEnvironmentVariableIsSet("FOSD_FORCE_UPLOAD_FAIL_ONCE"));
+            QVERIFY(mapper->GetShaderFaulted());
+        } else {
+            qputenv("FOSD_FORCE_SHADER_FAIL", "1");
+            control.setAccelerationMode(QStringLiteral("gpu"));
+            QVERIFY(!control.isGpuDeformationActive());
+            control.applyResult(deferred);
+        }
+        QCOMPARE(activeChanges.count(), 1);
+        QCOMPARE(activeChanges.at(0).at(0).toBool(), false);
+        QVERIFY(!control.isGpuDeformationActive());
+        QCOMPARE(errors.count(), 0);
+        QCOMPARE(cpuPublications, 1);
+        QVERIFY(cpu && cpu == control.displayedResult());
+        QVERIFY(deferred->gpuDeferredPoints && deferred->flatDisplacementsMm.empty());
+        QVERIFY(core::DeformationResultAccessor::hasFullDisplacements(*cpu, geometry->vertexCount()));
+        QCOMPARE(cpu->revision, deferred->revision);
+        const auto stats = control.latestStatistics();
+        QVERIFY(stats && stats == cpu->statistics);
+        QVERIFY(stats->matchesResult(deferred->modelRevision, deferred->configurationRevision,
+                                     deferred->revision, core::StatPrecision::Double));
+        QCOMPARE(stats->minMagnitudeMm, 5.0);
+        QCOMPARE(stats->maxMagnitudeMm, std::sqrt(74.0));
+
+        // A duplicate delivery must not evaluate or publish a second CPU frame.
+        control.applyResult(deferred);
+        QCOMPARE(cpuPublications, 1);
+        points->RemoveObserver(observer);
+        QCOMPARE(meshUpdates.count, 1);
+        const auto *flat = cpu->flatDisplacementsMm.data();
+        for (double scale : {1.0, 25.0}) {
+            if (scale != 1.0)
+                control.setDeformationScale(scale);
+            QVERIFY(control.displayedResult() == cpu);
+            QVERIFY(cpu->flatDisplacementsMm.data() == flat);
+            QVERIFY(control.latestStatistics() == stats);
+            QCOMPARE(control.latestStatistics()->maxMagnitudeMm, std::sqrt(74.0));
+            QCOMPARE(control.scalarColorRange().dataMinimum, stats->minMagnitudeMm);
+            QCOMPARE(control.scalarColorRange().dataMaximum, stats->maxMagnitudeMm);
+            QVERIFY(mapper->GetScalarVisibility() && !mapper->GetScalarColorEnabled());
+            auto *mesh = mapper->GetInput();
+            QVERIFY(mesh);
+            auto *scalars = mesh->GetPointData()->GetScalars();
+            QVERIFY(scalars);
+            QCOMPARE(size_t(mesh->GetNumberOfPoints()), geometry->vertexCount());
+            QCOMPARE(scalars->GetNumberOfTuples(), mesh->GetNumberOfPoints());
+            for (vtkIdType i = 0; i < mesh->GetNumberOfPoints(); ++i) {
+                const auto &original = geometry->positionsMm[i];
+                const double dz = original[0] / 200.0;
+                QCOMPARE(flat[3 * i], 3.0);
+                QCOMPARE(flat[3 * i + 1], 4.0);
+                QCOMPARE(flat[3 * i + 2], dz);
+                for (int axis = 0; axis < 3; ++axis)
+                    QCOMPARE(mesh->GetPoint(i)[axis], original[axis] + scale * flat[3 * i + axis]);
+                QCOMPARE(scalars->GetTuple1(i), std::hypot(3.0, 4.0, dz));
+            }
+            const auto pixels = inspectFrame(window);
+            QVERIFY(pixels.lit > 50);
+            QVERIFY2(pixels.red > 10 && pixels.blue > 10, "Missing one or both ends of the LUT");
+        }
+        QCOMPARE(activeChanges.count(), 1);
+        QCOMPARE(errors.count(), 0);
     }
 
     void configPersistenceAndAccelerationThresholdGating() {

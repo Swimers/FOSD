@@ -1,4 +1,5 @@
 #include "PointPicker.h"
+#include "core/models/DeformationResultAccessor.h"
 #include "visualization/marker/KeyPointManager.h"
 #include <vtkPointPicker.h>
 #include <vtkPointLocator.h>
@@ -36,13 +37,13 @@ void PointPicker::setKeyPointManager(KeyPointManager *manager) {
     m_keyPoints = manager;
 }
 
-void PointPicker::setMesh(vtkPolyData *mesh, core::ModelDataPtr originalModel, vtkActor *actor) {
+void PointPicker::setMesh(vtkPolyData *mesh, core::MeshGeometryPtr originalGeometry, vtkActor *actor) {
     clearSelection();
     m_result.reset();
 
     m_picker->InitializePickList();
     m_displayMesh = mesh;
-    m_originalModel = std::move(originalModel);
+    m_originalGeometry = std::move(originalGeometry);
     m_modelActor = actor;
     
     if (actor)
@@ -79,45 +80,33 @@ bool PointPicker::setSettings(const PickingSettings &settings, QString *error) {
 }
 
 bool PointPicker::selectable(vtkIdType id) const {
-    return m_settings.enabled && m_displayMesh && m_originalModel && id >= 0 &&
-           id < m_displayMesh->GetNumberOfPoints() && m_originalModel->contains(id) &&
-           m_originalModel->value(id).size() == 3 &&
+    return m_settings.enabled && m_displayMesh && m_originalGeometry && id >= 0 &&
+           id < m_displayMesh->GetNumberOfPoints() && m_originalGeometry->contains(id) &&
            m_keyPoints && m_keyPoints->contains(id);
 }
 
 PickedPointInfo PointPicker::selection() const {
+    return pointInfo(m_selectedId);
+}
+
+PickedPointInfo PointPicker::pointInfo(vtkIdType id) const {
     PickedPointInfo info;
-    if (!selectable(m_selectedId))
-        return info;
-    info.pointId = m_selectedId;
-    const auto raw = m_originalModel->value(m_selectedId);
-    for (int axis = 0; axis < 3; ++axis)
-        info.originalPositionMm[axis] = raw[axis];
-    m_displayMesh->GetPoint(m_selectedId, info.displayPositionMm.data());
-    if (m_result) {
-        if (m_result->gpuDeferredPoints && m_result->compiledModel) {
-            const std::vector<double> dofs(m_result->nodeDofs.cbegin(), m_result->nodeDofs.cend());
-            std::array<double, 3> rawPosition{};
-            const auto point = m_result->compiledModel->evaluatePointByIdMm(
-                core::PointId(m_selectedId), dofs.data(), dofs.size(), rawPosition);
-            if (point) {
-                if (m_result->geometrySource == core::GeometrySource::SurfacePositions) {
-                    info.displayPositionMm = rawPosition;
-                    info.displacementMm = {{0.0, 0.0, rawPosition[2] - raw[2]}};
-                } else {
-                    info.displacementMm = rawPosition;
-                    for (int axis = 0; axis < 3; ++axis)
-                        info.displayPositionMm[axis] = raw[axis] + m_deformationScale * rawPosition[axis];
-                }
-                info.valid = true;
-                return info;
-            }
-        }
-        const auto displacement = m_result->displacementMap.value(m_selectedId);
-        if (displacement.size() == 3)
-            for (int axis = 0; axis < 3; ++axis)
-                info.displacementMm[axis] = displacement[axis];
+    if (!selectable(id) || !m_originalGeometry->positionById(id, info.originalPositionMm))
+        return {};
+    info.pointId = id;
+    if (m_result && !core::DeformationResultAccessor::displacementById(
+            *m_result, id, info.displacementMm, m_originalGeometry.get()))
+        return {};
+    if (m_result && m_result->gpuDeferredPoints) {
+        for (int axis = 0; axis < 3; ++axis)
+            info.displayPositionMm[axis] = info.originalPositionMm[axis] +
+                                           m_deformationScale * info.displacementMm[axis];
+    } else {
+        m_displayMesh->GetPoint(id, info.displayPositionMm.data());
     }
+    for (double v : info.displayPositionMm)
+        if (!std::isfinite(v))
+            return {};
     info.valid = true;
     return info;
 }
@@ -203,25 +192,13 @@ PickedPointInfo PointPicker::pick(int x, int y) {
                     pixel.AttributeID < m_displayMesh->GetNumberOfCells()) {
                     vtkNew<vtkIdList> cellPts;
                     m_displayMesh->GetCellPoints(pixel.AttributeID, cellPts);
-                    const std::vector<double> dofs(m_result->nodeDofs.cbegin(),
-                                                   m_result->nodeDofs.cend());
                     double bestDistSq = std::numeric_limits<double>::infinity();
                     for (vtkIdType i = 0; i < cellPts->GetNumberOfIds(); ++i) {
                         const vtkIdType ptId = cellPts->GetId(i);
-                        if (!selectable(ptId))
+                        const auto info = pointInfo(ptId);
+                        if (!info.valid)
                             continue;
-                        const auto raw = m_originalModel->value(ptId);
-                        std::array<double, 3> world{{raw[0], raw[1], raw[2]}};
-                        std::array<double, 3> eval{};
-                        if (m_result->compiledModel->evaluatePointByIdMm(
-                                core::PointId(ptId), dofs.data(), dofs.size(), eval)) {
-                            if (m_result->geometrySource == core::GeometrySource::SurfacePositions) {
-                                world = eval;
-                            } else {
-                                for (int a = 0; a < 3; ++a)
-                                    world[a] = raw[a] + m_deformationScale * eval[a];
-                            }
-                        }
+                        const auto &world = info.displayPositionMm;
                         m_renderer->SetWorldPoint(world[0], world[1], world[2], 1.0);
                         m_renderer->WorldToDisplay();
                         double disp[3];
@@ -267,7 +244,7 @@ void PointPicker::cameraInteractionStarted() {
 QVector<vtkIdType> PointPicker::nearbyPoints(const std::array<double, 3> &position,
                                              double radius) const {
     QVector<vtkIdType> points;
-    if (!m_displayMesh || !m_originalModel || !m_displayMesh->GetNumberOfPoints() ||
+    if (!m_displayMesh || !m_originalGeometry || !m_displayMesh->GetNumberOfPoints() ||
         !std::isfinite(radius) || radius < 0)
         return points;
     for (double value : position)

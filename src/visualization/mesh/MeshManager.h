@@ -1,5 +1,5 @@
 #pragma once
-#include "core/models/ModelData.h"
+#include "core/models/MeshGeometry.h"
 #include <QString>
 #include <vtkSmartPointer.h>
 class vtkPolyData;
@@ -17,12 +17,12 @@ public:
     }
     void clear();   // 
 
-    core::ModelDataPtr originalModel() const;   // 
+    core::MeshGeometryPtr originalGeometry() const;
     qint64 polygonCount() const;
     const vtkPolyData *originalMesh() const; // Borrowed, immutable original mesh.
 private:
     vtkSmartPointer<vtkPolyData> m_originalMesh;
-    core::ModelDataPtr m_originalModel;
+    core::MeshGeometryPtr m_originalGeometry;
 };
 
 } // namespace visualization

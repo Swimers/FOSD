@@ -1,6 +1,7 @@
 #pragma once
 
-#include "core/models/ModelData.h"
+#include "core/models/DeformationWeights.h"
+#include "core/models/MeshGeometry.h"
 #include <vector>
 #include <array>
 #include <QString>
@@ -27,7 +28,7 @@ public:
 
     virtual bool supportsLinearWeightCompilation() const { return false; }
     virtual core::CompiledDeformationModelPtr compileModelWeights(
-        const core::ModelData &, quint64, quint64) const {
+        const core::MeshGeometry &, quint64, quint64) const {
         return nullptr;
     }
 

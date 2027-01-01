@@ -1,4 +1,5 @@
 #include "VisualizationControl.h"
+#include "core/models/DeformationResultAccessor.h"
 #include "config/ParameterStore.h"
 #include "config/stores/IniConfigStore.h"
 
@@ -178,6 +179,13 @@ bool VisualizationControl::setModelColor(const std::array<double, 3> &color) {
         m_deformation->actor()->GetProperty()->SetColor(m_modelColor.data());
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -196,19 +204,20 @@ bool VisualizationControl::loadModel(const QString &path) {
     m_picker->setMesh(nullptr, {});
     m_keyPoints->setModel({}, nullptr);
 
+    m_statsCache->clear();
     m_colorResult.reset();
     m_customField = PointScalarField();
     m_deformation->setOriginalMesh(m_mesh->originalMesh());
     updateAccelerationPolicy();
     m_deformation->actor()->GetProperty()->SetColor(m_modelColor.data());
     m_renderer->AddActor(m_deformation->actor());
-    m_keyPoints->setModel(originalModel(), m_deformation->displayMesh());
+    m_keyPoints->setModel(originalGeometry(), m_deformation->displayMesh());
     m_scene->setModelActor(m_deformation->actor());
-    m_picker->setMesh(m_deformation->displayMesh(), originalModel(), m_deformation->actor());
+    m_picker->setMesh(m_deformation->displayMesh(), originalGeometry(), m_deformation->actor());
     m_expectedModelRevision = 0;
     m_lastResultRevision = 0;
     resetCamera();
-    emit modelLoaded(originalModel());
+    emit geometryLoaded(originalGeometry());
     emit keyPointsChanged();
     emit displayedPointsChanged();
     return true;
@@ -221,6 +230,7 @@ void VisualizationControl::unloadModel() {
     if (m_deformation->actor())
         m_renderer->RemoveActor(m_deformation->actor());
     m_colors->clear(m_deformation->displayMesh(), m_deformation->mapper());
+    m_statsCache->clear();
     m_colorResult.reset();
     m_customField = PointScalarField();
     m_deformation->clear();
@@ -234,8 +244,8 @@ void VisualizationControl::unloadModel() {
         m_renderWindow->Render();
 }
 
-core::ModelDataPtr VisualizationControl::originalModel() const {
-    return m_mesh->originalModel();
+core::MeshGeometryPtr VisualizationControl::originalGeometry() const {
+    return m_mesh->originalGeometry();
 }
 
 qint64 VisualizationControl::modelPolygonCount() const {
@@ -259,10 +269,12 @@ void VisualizationControl::refreshResult() {
 
 void VisualizationControl::setExpectedModelRevision(quint64 revision) {
     if (revision != m_expectedModelRevision) {
+        m_deformation->resetDeformation();
         m_picker->clearSelection();
         m_picker->setResult({});
         m_keyPoints->setResult({});
         m_keyPoints->updatePositions();
+        m_statsCache->clear();
         m_colorResult.reset();
         m_customField = PointScalarField();
         m_colors->clear(m_deformation->displayMesh(), m_deformation->mapper());
@@ -271,8 +283,9 @@ void VisualizationControl::setExpectedModelRevision(quint64 revision) {
     m_lastResultRevision = 0;
 }
 
-void VisualizationControl::applyResult(const core::CalculationResultPtr &result) {
-    if (!result || !originalModel() || !m_expectedModelRevision ||
+void VisualizationControl::applyResult(const core::CalculationResultPtr &rawResult) {
+    auto result = rawResult;
+    if (!result || !originalGeometry() || !m_expectedModelRevision ||
         result->modelRevision != m_expectedModelRevision ||
         result->revision <= m_lastResultRevision)
         return;
@@ -282,30 +295,78 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
             QStringLiteral("OpenGL context is not ready yet"))
         updateAccelerationPolicy();
 
-    const bool deferred = result->gpuDeferredPoints;
-    if (deferred && (!result->compiledModel || result->nodeDofs.isEmpty())) {
-        emit errorOccurred(QStringLiteral("Deferred result lacks compiled deformation data"));
-        return;
-    }
-    const bool direct = result->geometrySource == core::GeometrySource::SurfacePositions;
-    const auto &coordinates = direct ? result->deformedModel : result->displacementMap;
-    if (!deferred && coordinates.size() != originalModel()->size()) {
-        emit errorOccurred(QStringLiteral("Result point count does not match the model"));
-        return;
-    }
-    if (!deferred) {
-        for (auto point = originalModel()->constBegin(); point != originalModel()->constEnd();
-             ++point) {
-            const auto xyz = coordinates.value(point.key());
-            if (xyz.size() != 3 || !std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) ||
-                !std::isfinite(xyz[2])) {
-                emit errorOccurred(direct ? QStringLiteral("Invalid reconstructed model position")
-                                          : QStringLiteral("Invalid model displacement"));
+    auto syncGpuActive = [&] {
+        const bool now = isGpuDeformationActive();
+        if (now != m_lastGpuActive) {
+            m_lastGpuActive = now;
+            emit gpuDeformationActiveChanged(now);
+        }
+    };
+    const auto count = originalGeometry()->vertexCount();
+    if (result->gpuDeferredPoints) {
+        const auto &model = result->compiledModel;
+        const auto &dofs = result->nodeDofs;
+        if (!model || model->vertexCount != count || dofs.isEmpty() ||
+            size_t(dofs.size()) != model->dofCount) {
+            emit errorOccurred(QStringLiteral("Deferred result lacks compatible deformation data"));
+            return;
+        }
+        for (double dof : dofs) {
+            if (!std::isfinite(dof)) {
+                emit errorOccurred(QStringLiteral("Invalid deformation DOF"));
                 return;
             }
         }
+        if (!isGpuDeformationActive()) {
+            syncGpuActive();
+            auto cpu = std::make_shared<core::CalculationResult>(*result);
+            auto stats = std::make_shared<core::DeformationStatistics>();
+            if (!model->evaluateAllMm(dofs.constData(), dofs.size(), cpu->flatDisplacementsMm,
+                                      true, stats.get())) {
+                if (m_colorResult == rawResult || (m_colorResult && m_colorResult->gpuDeferredPoints))
+                    resetDeformation();
+                emit errorOccurred(QStringLiteral("Deferred deformation evaluation failed"));
+                return;
+            }
+            stats->modelRevision = result->modelRevision;
+            stats->configurationRevision = result->configurationRevision;
+            stats->resultRevision = result->revision;
+            stats->precision = core::StatPrecision::Double;
+            cpu->statistics = stats;
+            cpu->gpuDeferredPoints = false;
+            result = cpu;
+        }
     }
+    const auto &stats = result->statistics;
+    if (!result->gpuDeferredPoints) {
+        if (!count || result->flatDisplacementsMm.size() != count * 3) {
+            emit errorOccurred(QStringLiteral("Result point count does not match the model"));
+            return;
+        }
+        if (!stats || !stats->matchesResult(result->modelRevision, result->configurationRevision,
+                                            result->revision, core::StatPrecision::Double)) {
+            for (double v : result->flatDisplacementsMm) {
+                if (!std::isfinite(v)) {
+                    emit errorOccurred(QStringLiteral("Invalid model displacement"));
+                    return;
+                }
+            }
+        }
+    }
+    const auto previousRevision = m_lastResultRevision;
+    auto retryOnCpu = [&] {
+        m_lastResultRevision = previousRevision;
+        syncGpuActive();
+        applyResult(result);
+    };
     m_deformation->applyResult(result);
+    if (result->gpuDeferredPoints && !isGpuDeformationActive()) {
+        retryOnCpu();
+        return;
+    }
+    if (stats && stats->matchesResult(result->modelRevision, result->configurationRevision,
+                                      result->revision))
+        m_statsCache->store(stats);
     m_picker->setDeformationScale(m_deformation->deformationScale());
     m_picker->setResult(result);
     m_keyPoints->setResult(result);
@@ -314,11 +375,16 @@ void VisualizationControl::applyResult(const core::CalculationResultPtr &result)
     m_colorResult = result;
     updateScalarColors();
     m_lastResultRevision = result->revision;
-    emit displayedPointsUpdated();
     if (m_renderer && isGpuDeformationActive())
         m_renderer->ResetCameraClippingRange();
     if (m_renderWindow)
         m_renderWindow->Render();
+    if (result->gpuDeferredPoints && !isGpuDeformationActive() && m_colorResult == result) {
+        retryOnCpu();
+        return;
+    }
+    syncGpuActive();
+    emit displayedPointsUpdated();
 }
 
 void VisualizationControl::setDeformationScale(double scale) {
@@ -341,6 +407,13 @@ void VisualizationControl::setDeformationScale(double scale) {
         m_renderer->ResetCameraClippingRange();
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
 }
 
 QString VisualizationControl::accelerationStatusText() const {
@@ -378,10 +451,10 @@ void VisualizationControl::updateAccelerationPolicy() {
     if (!m_deformation || !m_renderWindow)
         return;
     m_deformation->probeGpuCapabilities(m_renderWindow);
-    const auto model = originalModel();
+    const auto model = originalGeometry();
     const bool capable = m_deformation->gpuCapabilities().tier != GpuAccelerationTier::CpuFallback;
     const bool active = capable && m_accelerationMode != QStringLiteral("cpu") &&
-        (m_accelerationMode == QStringLiteral("gpu") || (model && model->size() >= m_gpuMinVertexThreshold));
+        (m_accelerationMode == QStringLiteral("gpu") || (model && model->pointIds.size() >= m_gpuMinVertexThreshold));
     m_deformation->setGpuPreferred(active);
     const bool now = m_deformation->isGpuDeformationActive();
     if (now != m_lastGpuActive) { m_lastGpuActive = now; emit gpuDeformationActiveChanged(now); }
@@ -394,6 +467,7 @@ void VisualizationControl::resetDeformation() {
     m_keyPoints->setResult({});
     m_keyPoints->updatePositions();
     m_picker->refreshSelection();
+    m_statsCache->clear();
     m_colorResult.reset();
     m_customField = PointScalarField();
     m_colors->clear(m_deformation->displayMesh(), m_deformation->mapper());
@@ -445,6 +519,13 @@ bool VisualizationControl::setScalarColorSettings(const ScalarColorSettings &set
     emit scalarColorSettingsChanged(settings);
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -486,15 +567,15 @@ void VisualizationControl::setScalarValueMode(ScalarValueMode mode) {
 }
 
 bool VisualizationControl::setPointScalarField(const PointScalarField &field) {
-    const auto model = originalModel();
+    const auto model = originalGeometry();
     if (!model || !m_expectedModelRevision || field.modelRevision != m_expectedModelRevision ||
-        field.id.isEmpty() || field.values.size() != model->size()) {
+        field.id.isEmpty() || field.values.size() != model->pointIds.size()) {
         emit errorOccurred(
             QStringLiteral("Point scalar field does not match the current model revision"));
         return false;
     }
-    for (auto point = model->constBegin(); point != model->constEnd(); ++point) {
-        const auto value = field.values.constFind(point.key());
+    for (const auto id : model->pointIds) {
+        const auto value = field.values.constFind(id);
         if (value == field.values.constEnd() || !std::isfinite(value.value())) {
             emit errorOccurred(QStringLiteral("Every model point requires a finite scalar"));
             return false;
@@ -512,9 +593,7 @@ void VisualizationControl::updateScalarColors() {
     if (!mesh || !mapper)
         return;
     const auto settings = m_colors->settings();
-    const bool hasDisplacements = m_colorResult &&
-        (m_colorResult->geometrySource == core::GeometrySource::Displacement ||
-         m_colorResult->gpuDeferredPoints);
+    const bool hasDisplacements = bool(m_colorResult);
     if (!settings.enabled || (settings.field != ScalarField::Custom && !hasDisplacements) ||
         (settings.field == ScalarField::Custom && m_customField.id.isEmpty())) {
         m_colors->clear(mesh, mapper);
@@ -527,7 +606,8 @@ void VisualizationControl::updateScalarColors() {
         deformationMapper;
     const bool ok = gpuDeferred
                         ? m_colors->applyGpuResult(m_colorResult, mesh, deformationMapper,
-                                                   m_renderWindow, m_deformation->gpuCapabilities().tier, &error)
+                                                   m_renderWindow, m_deformation->gpuCapabilities().tier,
+                                                   &error, m_statsCache.get())
                         : settings.field == ScalarField::Custom
                         ? m_colors->applyField(m_customField, mesh, mapper, &error)
                         : m_colors->applyResult(m_colorResult, mesh, mapper, &error);
@@ -546,6 +626,13 @@ bool VisualizationControl::setKeyPoints(const QVector<KeyPointDefinition> &point
     emit displayedPointsChanged();
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -562,6 +649,13 @@ bool VisualizationControl::setDisplayedPoints(const QVector<DisplayedPointDefini
     emit displayedPointsChanged();
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -580,6 +674,13 @@ bool VisualizationControl::setKeyPointShape(KeyPointShape shape) {
     emit keyPointShapeChanged(shape);
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -596,6 +697,13 @@ bool VisualizationControl::setKeyPointAxesSettings(const KeyPointAxesSettings &s
     emit keyPointAxesSettingsChanged(settings);
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -613,6 +721,13 @@ bool VisualizationControl::setDisplayedPointOrientation(vtkIdType id,
     emit displayedPointsUpdated();
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -630,48 +745,22 @@ void VisualizationControl::updateDisplayedPointOrientations(
 
 QVector<PickedPointInfo> VisualizationControl::displayedPointInfos() const {
     QVector<PickedPointInfo> result;
-    const auto model = originalModel();
-    auto *mesh = m_deformation->displayMesh();
+    const auto model = originalGeometry();
     for (const auto &point : m_keyPoints->displayedPoints()) {
         PickedPointInfo info;
         info.pointId = point.pointId;
+        info.displayPositionMm = m_keyPoints->displayPosition(point);
         if (point.source == DisplayedPointSource::External) {
             info.originalPositionMm = point.positionMm;
-            info.displayPositionMm = m_keyPoints->displayPosition(point);
-            if (m_colorResult) {
-                const auto delta = m_colorResult->externalDisplacementMap.constFind(point.pointId);
-                if (delta != m_colorResult->externalDisplacementMap.constEnd() && delta->size() == 3)
-                    for (int axis = 0; axis < 3; ++axis)
-                        info.displacementMm[axis] = (*delta)[axis];
-            }
+            if (m_colorResult)
+                core::DeformationResultAccessor::externalDisplacementById(
+                    *m_colorResult, point.pointId, info.displacementMm);
         } else {
-            const auto raw = model->value(point.pointId);
-            for (int axis = 0; axis < 3; ++axis)
-                info.originalPositionMm[axis] = raw[axis];
-            mesh->GetPoint(point.pointId, info.displayPositionMm.data());
-            if (m_colorResult) {
-                if (m_colorResult->gpuDeferredPoints && m_colorResult->compiledModel) {
-                    const std::vector<double> dofs(m_colorResult->nodeDofs.cbegin(), m_colorResult->nodeDofs.cend());
-                    std::array<double, 3> value{};
-                    if (m_colorResult->compiledModel->evaluatePointByIdMm(core::PointId(point.pointId), dofs.data(), dofs.size(), value)) {
-                        if (m_colorResult->geometrySource == core::GeometrySource::SurfacePositions) {
-                            info.displayPositionMm = value;
-                            info.displacementMm = {{0.0, 0.0, value[2] - raw[2]}};
-                        } else {
-                            info.displacementMm = value;
-                            for (int axis = 0; axis < 3; ++axis)
-                                info.displayPositionMm[axis] = raw[axis] + m_deformation->deformationScale() * value[axis];
-                        }
-                    }
-                    info.valid = true;
-                    result.append(info);
-                    continue;
-                }
-                const auto delta = m_colorResult->displacementMap.value(point.pointId);
-                if (delta.size() == 3)
-                    for (int axis = 0; axis < 3; ++axis)
-                        info.displacementMm[axis] = delta[axis];
-            }
+            if (!model || !model->positionById(point.pointId, info.originalPositionMm))
+                continue;
+            if (m_colorResult && !core::DeformationResultAccessor::displacementById(
+                    *m_colorResult, point.pointId, info.displacementMm, model.get()))
+                continue;
         }
         info.valid = true;
         result.append(info);
@@ -711,6 +800,13 @@ bool VisualizationControl::setKeyPointStyle(const KeyPointStyle &style) {
     }
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -727,6 +823,13 @@ bool VisualizationControl::setSelectionStyle(const KeyPointStyle &style) {
     }
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -824,6 +927,13 @@ bool VisualizationControl::setAxesSettings(const AxesSettings &settings) {
     }
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -839,6 +949,13 @@ bool VisualizationControl::setGridSettings(const GridSettings &settings) {
     }
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -854,6 +971,13 @@ bool VisualizationControl::setBackgroundSettings(const BackgroundSettings &setti
     }
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -869,6 +993,13 @@ bool VisualizationControl::setWorldSettings(const WorldSettings &settings) {
     }
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -885,6 +1016,13 @@ bool VisualizationControl::setCameraSettings(const CameraSettings &settings) {
     m_interactorStyle->setCameraLocked(settings.locked);
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 
@@ -896,6 +1034,13 @@ bool VisualizationControl::setCameraPose(const CameraPose &pose) {
     }
     if (m_renderWindow)
         m_renderWindow->Render();
+    const bool now = isGpuDeformationActive();
+    if (now != m_lastGpuActive) {
+        m_lastGpuActive = now;
+        emit gpuDeformationActiveChanged(now);
+        if (!now && m_colorResult && m_colorResult->gpuDeferredPoints)
+            applyResult(m_colorResult);
+    }
     return true;
 }
 

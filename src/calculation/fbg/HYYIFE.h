@@ -13,7 +13,7 @@ public:
 
     bool supportsLinearWeightCompilation() const override { return true; }
     core::CompiledDeformationModelPtr compileModelWeights(
-        const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const override;
+        const core::MeshGeometry &model, quint64 modelRevision, quint64 configurationRevision) const override;
     QString IFEId() const override;
     NodeDofs calculateDofs(const Strain &strain) const override;
     Displacement calculateDisplacement(const Point3D &point,

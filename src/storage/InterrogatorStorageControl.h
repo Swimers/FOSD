@@ -26,6 +26,7 @@ public slots:
     void flush();
     void writeWavelengthFrame(const fosd::core::FrameSnapshotPtr &frame);
     void writeCalibratedData(const fosd::core::CalibratedDataPtr &data);
+    // Called directly on the calculation thread. Only the DOF payload may be queued.
     void writeResult(const fosd::core::CalculationResultPtr &result);
 
 protected:

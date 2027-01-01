@@ -1,6 +1,8 @@
 #pragma once
 
 #include "calculation/interfaces/IFrameIFE.h"
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -10,19 +12,20 @@ namespace fosd::Calculation::detail {
 // Never publish a partial table, even if only the last point is outside the domain.
 template <class RowFunction>
 core::CompiledDeformationModelPtr compileWeights(
-    const core::ModelData &model, const QString &algorithmId, quint64 modelRevision,
+    const core::MeshGeometry &model, const QString &algorithmId, quint64 modelRevision,
     quint64 configurationRevision, uint32_t dofCount, uint32_t entriesPerRow,
-    RowFunction row, core::GeometrySource source = core::GeometrySource::Displacement) {
+    RowFunction row) {
     constexpr auto maxIndex = std::numeric_limits<uint32_t>::max();
-    if (model.isEmpty() || size_t(model.size()) > maxIndex)
+    if (!model.isValid() || model.isEmpty())
         return nullptr;
+    static std::atomic<uint64_t> s_nextModelUid{1};
     auto table = std::make_shared<core::CompiledDeformationModel>();
     table->algorithmId = algorithmId;
+    table->modelUid = s_nextModelUid.fetch_add(1, std::memory_order_relaxed);
     table->modelRevision = modelRevision;
     table->configurationRevision = configurationRevision;
-    table->geometrySource = source;
     table->dofCount = dofCount;
-    table->vertexCount = uint32_t(model.size());
+    table->vertexCount = uint32_t(model.vertexCount());
     table->pointIds.reserve(table->vertexCount);
     table->spans.reserve(table->vertexCount);
     table->constOffset.reserve(table->vertexCount);
@@ -38,17 +41,21 @@ core::CompiledDeformationModelPtr compileWeights(
         else if (x != 0 || y != 0 || z != 0)
             table->entries.push_back({index, x, y, z});
     };
-    for (auto it = model.cbegin(); it != model.cend(); ++it) {
-        const auto &p = it.value();
-        if (it.key() < 0 || p.size() != 3 || !finite(p[0], p[1], p[2]))
+    for (qsizetype i = 0; i < model.pointIds.size(); ++i) {
+        const auto id = model.pointIds[i];
+        const auto &p = model.positionsMm[i];
+        uint32_t index = 0;
+        // Each ID must resolve back to this row, including for reordered meshes.
+        if (!model.indexOf(id, index) || index != uint32_t(i) || !finite(p[0], p[1], p[2]))
             return nullptr;
         const auto start = uint32_t(table->entries.size());
         Displacement offset{};
         if (!row(Point3D{p[0], p[1], p[2]}, add, offset) || !valid ||
             !finite(offset[0], offset[1], offset[2]) || table->entries.size() > maxIndex)
             return nullptr;
-        table->contiguousPointIds &= it.key() == core::PointId(table->pointIds.size());
-        table->pointIds.push_back(it.key());
+        table->contiguousPointIds &= id == core::PointId(i);
+        table->sortedPointIds &= i == 0 || model.pointIds[i - 1] < id;
+        table->pointIds.push_back(id);
         const uint32_t rowCount = uint32_t(table->entries.size()) - start;
         table->spans.push_back({start, rowCount});
         table->constOffset.push_back(offset);
@@ -57,6 +64,8 @@ core::CompiledDeformationModelPtr compileWeights(
             const auto &e = table->entries[size_t(start) + k];
             rowL1 += std::max({std::abs(e.wx), std::abs(e.wy), std::abs(e.wz)});
         }
+        if (!std::isfinite(rowL1))
+            return nullptr;
         table->maxRowWeightL1 = std::max(table->maxRowWeightL1, rowL1);
         table->maxConstOffset = std::max(
             table->maxConstOffset,
@@ -67,7 +76,7 @@ core::CompiledDeformationModelPtr compileWeights(
 
 // Two equal beam elements, with translation in metres and small rotations in radians.
 inline core::CompiledDeformationModelPtr compileBeamWeights(
-    const core::ModelData &model, const QString &algorithmId, quint64 modelRevision,
+    const core::MeshGeometry &model, const QString &algorithmId, quint64 modelRevision,
     quint64 configurationRevision, uint32_t dofCount, double lengthMm, double neutralZMm) {
     return compileWeights(model, algorithmId, modelRevision, configurationRevision, dofCount, 14,
         [&](const Point3D &p, auto add, Displacement &) {

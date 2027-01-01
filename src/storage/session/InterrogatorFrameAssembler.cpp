@@ -15,14 +15,14 @@ void InterrogatorFrameAssembler::reset(InterrogatorFields fields) {
 bool InterrogatorFrameAssembler::slotComplete(const PendingSlot &slot) const {
     const bool needFrame = m_fields.testFlag(InterrogatorField::Wavelength) ||
                            (m_fields.testFlag(InterrogatorField::Source) && !slot.hasFrame &&
-                            !slot.hasCalibrated && !slot.hasResult);
+                            !slot.hasCalibrated && !slot.data.dofPayload);
     if (needFrame && !slot.hasFrame)
         return false;
     if (m_fields.testFlag(InterrogatorField::Strain) && !slot.hasCalibrated)
         return false;
-    if (m_fields.testFlag(InterrogatorField::NodeDof) && !slot.hasResult)
+    if (m_fields.testFlag(InterrogatorField::NodeDof) && !slot.data.dofPayload)
         return false;
-    return slot.hasFrame || slot.hasCalibrated || slot.hasResult;
+    return slot.hasFrame || slot.hasCalibrated || slot.data.dofPayload;
 }
 
 bool InterrogatorFrameAssembler::isComplete(const InterrogatorRowData &row) const {
@@ -30,7 +30,6 @@ bool InterrogatorFrameAssembler::isComplete(const InterrogatorRowData &row) cons
     slot.data = row;
     slot.hasFrame = bool(row.frame);
     slot.hasCalibrated = bool(row.calibrated);
-    slot.hasResult = bool(row.result);
     return slotComplete(slot);
 }
 
@@ -116,19 +115,15 @@ QVector<InterrogatorRowData> InterrogatorFrameAssembler::addCalibratedData(
     return ready;
 }
 
-QVector<InterrogatorRowData> InterrogatorFrameAssembler::addResult(
-    const core::CalculationResultPtr &result, const QDateTime &sessionStartUtc) {
+QVector<InterrogatorRowData> InterrogatorFrameAssembler::addDofPayload(
+    const InterrogatorDofPayloadPtr &payload, const QDateTime &sessionStartUtc) {
     QVector<InterrogatorRowData> ready;
-    if (!result || !result->sourceFrame || !m_fields.testFlag(InterrogatorField::NodeDof))
-        return ready;
-    if (result->geometrySource == core::GeometrySource::SurfacePositions &&
-        result->nodeDofs.isEmpty())
+    if (!payload || !payload->sourceFrame || !m_fields.testFlag(InterrogatorField::NodeDof))
         return ready;
 
-    const quint64 rev = result->sourceFrame->revision;
-    PendingSlot &slot = ensureSlot(rev, result->sourceFrame, sessionStartUtc, ready);
-    slot.data.result = result;
-    slot.hasResult = true;
+    const quint64 rev = payload->sourceFrame->revision;
+    PendingSlot &slot = ensureSlot(rev, payload->sourceFrame, sessionStartUtc, ready);
+    slot.data.dofPayload = payload;
 
     for (int i = 0; i < m_pending.size(); ++i) {
         if (m_pending[i].revision == rev) {

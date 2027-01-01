@@ -1,6 +1,6 @@
 #pragma once
 #include "config/interfaces/CoreParameters.h"
-#include "core/models/ModelData.h"
+#include "core/models/CalculationResult.h"
 #include <QMetaType>
 #include <QString>
 #include <array>
@@ -108,7 +108,6 @@ struct PickedPointInfo {
 } // namespace visualization
 } // namespace fosd
 
-Q_DECLARE_METATYPE(fosd::core::ModelDataPtr)
 Q_DECLARE_METATYPE(fosd::visualization::ScalarField)
 Q_DECLARE_METATYPE(fosd::visualization::ColorRangeMode)
 Q_DECLARE_METATYPE(fosd::visualization::ScalarMappingMode)

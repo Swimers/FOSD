@@ -1,4 +1,5 @@
 #include "KeyPointManager.h"
+#include "core/models/DeformationResultAccessor.h"
 #include "KeyPointCreator.h"
 #include <vtkActor.h>
 #include <vtkBillboardTextActor3D.h>
@@ -55,14 +56,13 @@ void KeyPointManager::setRenderer(vtkRenderer *renderer) {
     add(m_selectedActors);
 }
 
-void KeyPointManager::setModel(core::ModelDataPtr model, vtkPolyData *displayMesh) {
+void KeyPointManager::setModel(core::MeshGeometryPtr model, vtkPolyData *displayMesh) {
     clear();
     m_model = std::move(model);
     m_displayMesh = displayMesh;
     if (m_model && m_displayMesh) {
-        m_keyDefinitions.reserve(m_model->size());
-        for (auto it = m_model->constBegin(); it != m_model->constEnd(); ++it) {
-            const auto id = vtkIdType(it.key());
+        m_keyDefinitions.reserve(m_model->pointIds.size());
+        for (const auto id : m_model->pointIds) {
             if (validModelPoint(id)) {
                 KeyPointDefinition point;
                 point.pointId = id;
@@ -75,18 +75,10 @@ void KeyPointManager::setModel(core::ModelDataPtr model, vtkPolyData *displayMes
 
 std::array<double, 3> KeyPointManager::position(vtkIdType id) const {
     std::array<double, 3> xyz{{0, 0, 0}};
-    if (m_result && m_result->gpuDeferredPoints && m_result->compiledModel && m_model && m_model->contains(id)) {
-        const auto raw = m_model->value(id);
-        const std::vector<double> dofs(m_result->nodeDofs.cbegin(), m_result->nodeDofs.cend());
-        std::array<double, 3> value{};
-        if (raw.size() == 3 && m_result->compiledModel->evaluatePointByIdMm(
-                core::PointId(id), dofs.data(), dofs.size(), value)) {
-            if (m_result->geometrySource == core::GeometrySource::SurfacePositions)
-                return value;
-            return {{raw[0] + m_deformationScale * value[0], raw[1] + m_deformationScale * value[1],
-                     raw[2] + m_deformationScale * value[2]}};
-        }
-    }
+    if (m_result && m_result->gpuDeferredPoints &&
+        core::DeformationResultAccessor::deformedPositionById(
+            *m_result, id, m_deformationScale, xyz, m_model.get()))
+        return xyz;
     if (m_displayMesh && id >= 0 && id < m_displayMesh->GetNumberOfPoints())
         m_displayMesh->GetPoint(id, xyz.data());
     return xyz;
@@ -124,7 +116,7 @@ bool KeyPointManager::setKeyPoints(const QVector<KeyPointDefinition> &points, QS
 
 bool KeyPointManager::validModelPoint(vtkIdType id) const {
     return m_model && m_displayMesh && id >= 0 && id < m_displayMesh->GetNumberOfPoints() &&
-           m_model->contains(id) && m_model->value(id).size() == 3;
+           m_model->contains(id);
 }
 
 std::array<double, 3> KeyPointManager::position(const DisplayedPointDefinition &point) const {
@@ -132,23 +124,10 @@ std::array<double, 3> KeyPointManager::position(const DisplayedPointDefinition &
         return position(point.pointId);
     if (!m_result)
         return point.positionMm;
-    if (m_result->geometrySource == core::GeometrySource::SurfacePositions) {
-        const auto deformed = m_result->externalDeformedModel.constFind(point.pointId);
-        if (deformed != m_result->externalDeformedModel.constEnd() && deformed->size() == 3 &&
-            std::isfinite((*deformed)[0]) && std::isfinite((*deformed)[1]) &&
-            std::isfinite((*deformed)[2])) {
-            return {{(*deformed)[0], (*deformed)[1], (*deformed)[2]}};
-        }
-        return point.positionMm;
-    }
-    const auto delta = m_result->externalDisplacementMap.constFind(point.pointId);
-    if (delta != m_result->externalDisplacementMap.constEnd() && delta->size() == 3 &&
-        std::isfinite((*delta)[0]) && std::isfinite((*delta)[1]) && std::isfinite((*delta)[2])) {
-        return {{point.positionMm[0] + m_deformationScale * (*delta)[0],
-                 point.positionMm[1] + m_deformationScale * (*delta)[1],
-                 point.positionMm[2] + m_deformationScale * (*delta)[2]}};
-    }
-    return point.positionMm;
+    std::array<double, 3> xyz{};
+    return core::DeformationResultAccessor::externalDeformedPositionById(
+               *m_result, point.pointId, point.positionMm, m_deformationScale, xyz)
+               ? xyz : point.positionMm;
 }
 
 void KeyPointManager::setResult(const core::CalculationResultPtr &result) {

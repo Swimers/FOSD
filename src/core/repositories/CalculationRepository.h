@@ -1,5 +1,5 @@
 #pragma once
-#include "core/models/ModelData.h"
+#include "core/models/CalculationResult.h"
 #include <QReadWriteLock>
 
 namespace fosd {

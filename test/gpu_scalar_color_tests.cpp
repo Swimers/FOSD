@@ -29,11 +29,12 @@ using namespace fosd::visualization;
 namespace {
 struct GridFixture {
     vtkSmartPointer<vtkPolyData> mesh;
-    core::ModelData modelData;
+    core::MeshGeometryPtr geometry;
 };
 
 GridFixture makeGridMesh(int nx, int ny, double xMin, double xMax, double yMin, double yMax, double z0 = 0.0) {
     GridFixture out;
+    auto geometry = std::make_shared<core::MeshGeometry>();
     vtkNew<vtkPoints> pts;
     vtkNew<vtkCellArray> cells;
     for (int j = 0; j < ny; ++j) {
@@ -41,7 +42,8 @@ GridFixture makeGridMesh(int nx, int ny, double xMin, double xMax, double yMin, 
         for (int i = 0; i < nx; ++i) {
             const double x = xMin + (xMax - xMin) * double(i) / double(std::max(1, nx - 1));
             const vtkIdType id = pts->InsertNextPoint(x, y, z0);
-            out.modelData.insert(core::PointId(id), {x, y, z0});
+            geometry->pointIds.push_back(core::PointId(id));
+            geometry->positionsMm.push_back({x, y, z0});
         }
     }
     for (int j = 0; j < ny - 1; ++j) {
@@ -56,6 +58,9 @@ GridFixture makeGridMesh(int nx, int ny, double xMin, double xMax, double yMin, 
             cells->InsertNextCell(3, tri2);
         }
     }
+    if (!geometry->finalizeInPlace())
+        return {};
+    out.geometry = geometry;
     out.mesh = vtkSmartPointer<vtkPolyData>::New();
     out.mesh->SetPoints(pts);
     out.mesh->SetPolys(cells);
@@ -77,8 +82,9 @@ std::shared_ptr<core::CompiledDeformationModel> makeSyntheticModel(size_t n) {
         m->pointIds[i] = core::PointId(i);
         m->spans[i] = {uint32_t(i * 2), 2};
         m->constOffset[i] = {0.0, 0.0, 0.0};
-        const double vx = double(int(i % 17) - 8);
-        const double vy = double(int((i / 17) % 13) - 6) * 0.5;
+        // Asymmetric extrema and a nonzero minimum magnitude distinguish all statistics.
+        const double vx = double(int(i % 17) - 9) + 0.25;
+        const double vy = double(int((i / 17) % 13) - 5) * 0.5;
         const double vz = double(int((i / 7) % 21) - 10) * 1.25;
         m->entries.push_back({0, vx, vy, 0.0});
         m->entries.push_back({1, 0.0, 0.0, vz});
@@ -125,7 +131,9 @@ ImageMetrics compareImages(const std::vector<unsigned char> &a, const std::vecto
 core::CalculationResultPtr buildHyyResult(const GridFixture &grid, const NodeDofs &dofs,
                                           bool deferred, quint64 rev = 1) {
     HYYIFE alg;
-    auto compiled = alg.compileModelWeights(grid.modelData, 1, 1);
+    auto compiled = alg.compileModelWeights(*grid.geometry, 1, 1);
+    if (!compiled)
+        return {};
     auto r = std::make_shared<core::CalculationResult>();
     r->algorithmId = alg.IFEId();
     r->modelRevision = 1;
@@ -133,20 +141,10 @@ core::CalculationResultPtr buildHyyResult(const GridFixture &grid, const NodeDof
     r->revision = rev;
     r->nodeDofs = QVector<double>(dofs.cbegin(), dofs.cend());
     r->compiledModel = compiled;
+    r->meshGeometry = grid.geometry;
     r->gpuDeferredPoints = deferred;
-    if (!deferred) {
-        std::vector<double> flat;
-        compiled->evaluateAllMm(dofs.data(), dofs.size(), flat, false);
-        r->flatDisplacementsMm = flat;
-        for (uint32_t i = 0; i < compiled->vertexCount; ++i) {
-            const double dx = flat[size_t(i) * 3];
-            const double dy = flat[size_t(i) * 3 + 1];
-            const double dz = flat[size_t(i) * 3 + 2];
-            r->displacementMap.insert(core::PointId(i), {dx, dy, dz});
-            const auto orig = grid.modelData.value(core::PointId(i));
-            r->deformedModel.insert(core::PointId(i), {orig[0] + dx, orig[1] + dy, orig[2] + dz});
-        }
-    }
+    if (!deferred && !compiled->evaluateAllMm(dofs.data(), dofs.size(), r->flatDisplacementsMm, false))
+        return {};
     return r;
 }
 } // namespace
@@ -168,8 +166,12 @@ private slots:
         window->AddRenderer(view);
         window->Render();
         const auto caps = GpuCapabilityProbe::probe(window);
-        QVERIFY(caps.tier != GpuAccelerationTier::CpuFallback);
+        QCOMPARE(caps.tier, GpuAccelerationTier::Gl43Compute);
 
+        core::DeformationStatistics cpuStats;
+        QVERIFY(m->reduceStatisticsMm(dofs.constData(), dofs.size(), cpuStats, false));
+        QVERIFY(cpuStats.valid);
+        QCOMPARE(cpuStats.precision, core::StatPrecision::Double);
         GpuScalarReducer reducer;
         const std::vector<std::pair<ScalarField, ScalarValueMode>> cases = {
             {ScalarField::DisplacementX, ScalarValueMode::Signed},
@@ -177,6 +179,7 @@ private slots:
             {ScalarField::DisplacementZ, ScalarValueMode::Signed},
             {ScalarField::Magnitude, ScalarValueMode::Signed},
             {ScalarField::DisplacementX, ScalarValueMode::Absolute},
+            {ScalarField::DisplacementY, ScalarValueMode::Absolute},
             {ScalarField::DisplacementZ, ScalarValueMode::Absolute},
             {ScalarField::Magnitude, ScalarValueMode::Absolute},
         };
@@ -185,9 +188,21 @@ private slots:
             double cpuLo = 0, cpuHi = 0, gpuLo = 0, gpuHi = 0;
             QString err;
             QVERIFY(GpuScalarReducer::reduce(*m, dofs, field, vmode, cpuLo, cpuHi, &err));
-            QVERIFY(reducer.reduce(*m, dofs, field, vmode, window, caps.tier, gpuLo, gpuHi, &err));
-            if (caps.tier == GpuAccelerationTier::Gl43Compute)
-                QVERIFY(reducer.lastReductionUsedGpuCompute());
+            core::DeformationStatisticsPtr gpuStats;
+            QVERIFY2(reducer.reduce(*m, dofs, field, vmode, window, caps.tier,
+                                    gpuLo, gpuHi, &err, &gpuStats), qPrintable(err));
+            QVERIFY(reducer.lastReductionUsedGpuCompute());
+            QVERIFY(gpuStats && gpuStats->valid);
+            QCOMPARE(gpuStats->precision, core::StatPrecision::Float);
+            QCOMPARE(gpuStats->modelRevision, m->modelRevision);
+            QCOMPARE(gpuStats->configurationRevision, m->configurationRevision);
+            for (int axis = 0; axis < 3; ++axis) {
+                QVERIFY(std::abs(gpuStats->minMm[axis] - cpuStats.minMm[axis]) <= 1e-4);
+                QVERIFY(std::abs(gpuStats->maxMm[axis] - cpuStats.maxMm[axis]) <= 1e-4);
+                QVERIFY(std::abs(gpuStats->maxAbsMm[axis] - cpuStats.maxAbsMm[axis]) <= 1e-4);
+            }
+            QVERIFY(std::abs(gpuStats->minMagnitudeMm - cpuStats.minMagnitudeMm) <= 1e-4);
+            QVERIFY(std::abs(gpuStats->maxMagnitudeMm - cpuStats.maxMagnitudeMm) <= 1e-4);
             const double errLo = std::abs(gpuLo - cpuLo);
             const double errHi = std::abs(gpuHi - cpuHi);
             qInfo() << "10k Compute reduction field" << int(field) << "vmode" << int(vmode)
@@ -206,42 +221,15 @@ private slots:
         QCOMPARE(zLo, 0.0);
         QCOMPARE(zHi, 0.0);
 
-        // SurfacePositions generic reducer check with non-zero original Z
-        const auto surfGrid = makeGridMesh(20, 10, 50.0, 850.0, 110.0, 510.0, 5.0);
-        auto surfCompiled = std::make_shared<core::CompiledDeformationModel>();
-        surfCompiled->algorithmId = QStringLiteral("Test.Surface");
-        surfCompiled->modelRevision = 2;
-        surfCompiled->configurationRevision = 2;
-        surfCompiled->geometrySource = core::GeometrySource::SurfacePositions;
-        surfCompiled->dofCount = 2;
-        surfCompiled->vertexCount = uint32_t(surfGrid.modelData.size());
-        for (uint32_t i = 0; i < surfCompiled->vertexCount; ++i) {
-            const auto p = surfGrid.modelData.value(core::PointId(i));
-            const uint32_t base = uint32_t(surfCompiled->entries.size());
-            surfCompiled->pointIds.push_back(core::PointId(i));
-            surfCompiled->constOffset.push_back({{p[0], p[1], 0.0}});
-            surfCompiled->entries.push_back({0, 0.0, 0.0, 1.0});
-            surfCompiled->entries.push_back({1, 0.0, 0.0, (p[0] - 50.0) / 800.0});
-            surfCompiled->spans.push_back({base, 2});
-        }
-        QVector<double> surfDofs{10.0, 25.0};
-        double sCpuLo = 0, sCpuHi = 0, sGpuLo = 0, sGpuHi = 0;
-        QVERIFY(GpuScalarReducer::reduce(*surfCompiled, surfDofs, ScalarField::DisplacementZ,
-                                         ScalarValueMode::Signed, sCpuLo, sCpuHi, &err,
-                                         surfGrid.mesh));
-        QVERIFY(reducer.reduce(*surfCompiled, surfDofs, ScalarField::DisplacementZ,
-                               ScalarValueMode::Signed, window, caps.tier, sGpuLo, sGpuHi, &err,
-                               surfGrid.mesh));
-        if (caps.tier == GpuAccelerationTier::Gl43Compute)
-            QVERIFY(reducer.lastReductionUsedGpuCompute());
-        QVERIFY(std::abs(sGpuLo - sCpuLo) <= 1e-4);
-        QVERIFY(std::abs(sGpuHi - sCpuHi) <= 1e-4);
-
         // GL 3.3 fallback check
         double gl33Lo = 0, gl33Hi = 0;
+        core::DeformationStatisticsPtr fallbackStats;
         QVERIFY(reducer.reduce(*m, dofs, ScalarField::Magnitude, ScalarValueMode::Absolute,
-                               window, GpuAccelerationTier::Gl33Shader, gl33Lo, gl33Hi, &err));
+                               window, GpuAccelerationTier::Gl33Shader, gl33Lo, gl33Hi, &err,
+                               &fallbackStats));
         QVERIFY(!reducer.lastReductionUsedGpuCompute());
+        QVERIFY(fallbackStats && fallbackStats->valid);
+        QCOMPARE(fallbackStats->precision, core::StatPrecision::Double);
         double refLo = 0, refHi = 0;
         QVERIFY(GpuScalarReducer::reduce(*m, dofs, ScalarField::Magnitude, ScalarValueMode::Absolute,
                                          refLo, refHi, &err));
@@ -256,10 +244,12 @@ private slots:
         qunsetenv("FOSD_FORCE_SHADER_FAIL");
 
         const auto grid = makeGridMesh(20, 10, 0.0, 1400.0, -150.0, 150.0, 0.0);
+        QVERIFY(grid.geometry);
         HYYIFE alg;
         const NodeDofs dofs = alg.calculateDofs(Strain(12, 8e-4));
         const auto gpuRes = buildHyyResult(grid, dofs, true, 1);
         const auto cpuRes = buildHyyResult(grid, dofs, false, 1);
+        QVERIFY(cpuRes && gpuRes);
 
         auto renderScene = [&](bool useGpu, const ScalarColorSettings &settings,
                                std::vector<unsigned char> &outImg,
@@ -322,7 +312,6 @@ private slots:
         renderScene(true, uncoloredSettings, gpuUncolored);
         renderScene(false, uncoloredSettings, cpuUncolored);
         // Check if GPU moved at all relative to zero-DOF undeformed mesh!
-        auto zeroRes = buildHyyResult(grid, NodeDofs(20, 0.0), true, 2);
         {
             DeformationRenderer def0; def0.setOriginalMesh(grid.mesh);
             vtkNew<vtkRenderWindow> w0; w0->OffScreenRenderingOn(); w0->SetSize(256, 160);
@@ -408,18 +397,36 @@ private slots:
             defRenderer.setDeformationScale(10.0);
             defRenderer.applyResult(gpuRes);
 
-            ScalarColorMapper colorMapper;
+            core::DeformationStatisticsCache cache;
+            ScalarColorMapper axisMapper;
             ScalarColorSettings s;
             s.enabled = true;
-            s.field = ScalarField::Magnitude;
+            s.field = ScalarField::DisplacementZ;
             s.mappingMode = ScalarMappingMode::Physical;
             s.rangeMode = ColorRangeMode::Automatic;
             QString err;
-            QVERIFY(colorMapper.setSettings(s, &err));
+            QVERIFY(axisMapper.setSettings(s, &err));
             auto *dm = dynamic_cast<DeformationPolyDataMapper *>(defRenderer.mapper());
             QVERIFY(dm);
+            const auto tier = defRenderer.gpuCapabilities().tier;
+            QVERIFY(axisMapper.applyGpuResult(gpuRes, defRenderer.displayMesh(), dm, window,
+                                              tier, &err, &cache));
+            QVERIFY(axisMapper.lastReductionUsedGpuCompute());
+            const auto cached = cache.find(gpuRes->modelRevision, gpuRes->configurationRevision,
+                                           gpuRes->revision);
+            QVERIFY(cached);
+            QCOMPARE(cached->precision, core::StatPrecision::Float);
+
+            // A fresh mapper must obtain the magnitude range without another dispatch.
+            ScalarColorMapper colorMapper;
+            s.field = ScalarField::Magnitude;
+            QVERIFY(colorMapper.setSettings(s, &err));
             QVERIFY(colorMapper.applyGpuResult(gpuRes, defRenderer.displayMesh(), dm, window,
-                                               defRenderer.gpuCapabilities().tier, &err));
+                                               tier, &err, &cache));
+            QVERIFY(!colorMapper.lastReductionUsedGpuCompute());
+            QVERIFY(cache.latest() == cached);
+            QCOMPARE(colorMapper.range().dataMinimum, cached->minMagnitudeMm);
+            QCOMPARE(colorMapper.range().dataMaximum, cached->maxMagnitudeMm);
             QVERIFY(dm->GetScalarColorEnabled());
             colorMapper.clear(defRenderer.displayMesh(), dm);
             QVERIFY(!dm->GetScalarColorEnabled());

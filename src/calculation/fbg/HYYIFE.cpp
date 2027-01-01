@@ -71,7 +71,7 @@ NodeDofs HYYIFE::calculateDofs(const Strain &strain) const {
 }
 
 core::CompiledDeformationModelPtr HYYIFE::compileModelWeights(
-    const core::ModelData &model, quint64 modelRevision, quint64 configurationRevision) const {
+    const core::MeshGeometry &model, quint64 modelRevision, quint64 configurationRevision) const {
     return detail::compileBeamWeights(model, IFEId(), modelRevision, configurationRevision,
                                       uint32_t(m_matrix.size()), 1400., 0.);
 }

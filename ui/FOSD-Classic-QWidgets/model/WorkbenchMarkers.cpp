@@ -205,15 +205,13 @@ bool parseRowMode(const QString &raw, ImportRowMode *mode) {
     return false;
 }
 
-bool findNearestModelVertex(const core::ModelData &model, const std::array<double, 3> &target,
+bool findNearestModelVertex(const core::MeshGeometry &model, const std::array<double, 3> &target,
                             vtkIdType *bestId, double *bestDistanceMm) {
     bool found = false;
     double minDistSq = std::numeric_limits<double>::infinity();
     vtkIdType closest = -1;
-    for (auto it = model.constBegin(); it != model.constEnd(); ++it) {
-        const auto &xyz = it.value();
-        if (xyz.size() != 3)
-            continue;
+    for (qsizetype i = 0; i < model.positionsMm.size(); ++i) {
+        const auto &xyz = model.positionsMm[i];
         const double dx = xyz[0] - target[0];
         const double dy = xyz[1] - target[1];
         const double dz = xyz[2] - target[2];
@@ -221,7 +219,7 @@ bool findNearestModelVertex(const core::ModelData &model, const std::array<doubl
         if (!found || distSq < minDistSq) {
             found = true;
             minDistSq = distSq;
-            closest = vtkIdType(it.key());
+            closest = vtkIdType(model.pointIds[i]);
         }
     }
     if (!found)
@@ -233,13 +231,14 @@ bool findNearestModelVertex(const core::ModelData &model, const std::array<doubl
 
 } // namespace
 bool WorkbenchModel::selectAllKeyPoints() {
-    auto model = originalModel();
+    auto model = originalGeometry();
     if (!model)
         return false;
     QVector<KeyPointDefinition> keys;
-    for (auto it = model->constBegin(); it != model->constEnd(); ++it) {
+    keys.reserve(model->pointIds.size());
+    for (const auto id : model->pointIds) {
         KeyPointDefinition key;
-        key.pointId = it.key();
+        key.pointId = id;
         keys.append(key);
     }
     return setKeyPoints(keys);
@@ -263,20 +262,21 @@ bool WorkbenchModel::removeKeyPoint(vtkIdType id) {
 }
 bool WorkbenchModel::updateKeyPointsInBox(const std::array<double, 3> &first,
                                           const std::array<double, 3> &second, bool add) {
-    const auto model = originalModel();
+    const auto model = originalGeometry();
     if (!model)
         return false;
     for (int axis = 0; axis < 3; ++axis)
         if (!std::isfinite(first[axis]) || !std::isfinite(second[axis]))
             return false;
     QSet<vtkIdType> inside;
-    for (auto it = model->constBegin(); it != model->constEnd(); ++it) {
+    for (qsizetype i = 0; i < model->positionsMm.size(); ++i) {
+        const auto &xyz = model->positionsMm[i];
         bool contained = true;
         for (int axis = 0; axis < 3; ++axis)
-            contained = contained && it.value()[axis] >= std::min(first[axis], second[axis]) &&
-                        it.value()[axis] <= std::max(first[axis], second[axis]);
+            contained = contained && xyz[axis] >= std::min(first[axis], second[axis]) &&
+                        xyz[axis] <= std::max(first[axis], second[axis]);
         if (contained)
-            inside.insert(it.key());
+            inside.insert(model->pointIds[i]);
     }
     QVector<KeyPointDefinition> keys;
     for (const auto &key : keyPoints()) {
@@ -286,10 +286,10 @@ bool WorkbenchModel::updateKeyPointsInBox(const std::array<double, 3> &first,
             inside.remove(key.pointId);
     }
     if (add)
-        for (auto it = model->constBegin(); it != model->constEnd(); ++it)
-            if (inside.contains(it.key())) {
+        for (const auto id : model->pointIds)
+            if (inside.contains(id)) {
                 KeyPointDefinition key;
-                key.pointId = it.key();
+                key.pointId = id;
                 keys.append(key);
             }
     return setKeyPoints(keys);
@@ -404,7 +404,7 @@ bool WorkbenchModel::importDisplayedPointsFromCsv(const QString &filePath,
         return false;
     }
 
-    const auto model = originalModel();
+    const auto model = originalGeometry();
     const auto existingKeys = keyPoints();
     QSet<vtkIdType> existingKeyIds;
     for (const auto &k : existingKeys)
@@ -413,17 +413,17 @@ bool WorkbenchModel::importDisplayedPointsFromCsv(const QString &filePath,
     auto mergedDisplayed = displayedPoints();
     QSet<vtkIdType> usedIds;
     vtkIdType nextAutoExternalId = 5000;
+    const auto advancePast = [&](vtkIdType id) {
+        if (id >= nextAutoExternalId)
+            nextAutoExternalId = id == std::numeric_limits<vtkIdType>::max() ? 5000 : id + 1;
+    };
     if (model) {
-        for (auto it = model->constBegin(); it != model->constEnd(); ++it) {
-            const auto id = vtkIdType(it.key());
-            if (id >= nextAutoExternalId)
-                nextAutoExternalId = id + 1;
-        }
+        for (const auto id : model->pointIds)
+            advancePast(id);
     }
     for (const auto &p : mergedDisplayed) {
         usedIds.insert(p.pointId);
-        if (p.pointId >= nextAutoExternalId)
-            nextAutoExternalId = p.pointId + 1;
+        advancePast(p.pointId);
     }
 
     auto fieldAt = [&columns](const QStringList &fields, CsvColumn col) -> QString {
@@ -604,14 +604,13 @@ bool WorkbenchModel::importDisplayedPointsFromCsv(const QString &filePath,
                                      .arg(qlonglong(extId));
                     return false;
                 }
-                if (extId >= nextAutoExternalId)
-                    nextAutoExternalId = extId + 1;
             } else {
                 while ((model && model->contains(nextAutoExternalId)) ||
                        usedIds.contains(nextAutoExternalId))
-                    ++nextAutoExternalId;
-                extId = nextAutoExternalId++;
+                    advancePast(nextAutoExternalId);
+                extId = nextAutoExternalId;
             }
+            advancePast(extId);
             point.source = DisplayedPointSource::External;
             point.pointId = extId;
             point.positionMm = coords;
@@ -730,11 +729,10 @@ void WorkbenchModel::refreshImuMarkerOrientations() {
 }
 
 void WorkbenchModel::syncCalculationExternalPoints() {
-    core::PointMap external;
+    core::ExternalPointMap external;
     for (const auto &point : m_visualization->displayedPoints()) {
         if (point.source == DisplayedPointSource::External)
-            external.insert(point.pointId,
-                            {point.positionMm[0], point.positionMm[1], point.positionMm[2]});
+            external.insert(point.pointId, point.positionMm);
     }
     if (external == m_syncedExternalPoints)
         return;

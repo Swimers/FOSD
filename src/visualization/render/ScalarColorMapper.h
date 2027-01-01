@@ -40,11 +40,14 @@ public:
                         vtkPolyData *displayMesh, DeformationPolyDataMapper *mapper,
                         vtkRenderWindow *window = nullptr,
                         GpuAccelerationTier tier = GpuAccelerationTier::CpuFallback,
-                        QString *error = nullptr);
+                        QString *error = nullptr,
+                        core::DeformationStatisticsCache *statsCache = nullptr);
     void clear(vtkPolyData *mesh = nullptr, 
                vtkPolyDataMapper *mapper = nullptr);
 
 private:
+    void prepareArrays(vtkIdType count);
+    bool applyArrays(vtkPolyData *mesh, vtkPolyDataMapper *mapper, double minimum, double maximum);
     vtkSmartPointer<vtkDoubleArray> m_scalars;
     vtkSmartPointer<vtkDoubleArray> m_rawScalars;
     vtkSmartPointer<vtkLookupTable> m_lookupTable;

@@ -320,7 +320,8 @@ void ConnectionPresenter::publishRuntimeStatus(const application::WorkbenchState
     QString inputs = empty;
     if (result) {
         if (result->revision != m_metricRevision) {
-            m_metricText = resultMetricText(*result, 4);
+            const auto stats = m_model->ensureResultStatistics(result);
+            m_metricText = resultMetricText(*result, 4, stats);
             m_metricRevision = result->revision;
         }
         if (!result->strains.isEmpty()) {

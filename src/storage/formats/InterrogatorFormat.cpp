@@ -20,6 +20,16 @@ QString transportName(core::TransportKind transport) {
 
 } // namespace
 
+InterrogatorDofPayloadPtr makeInterrogatorDofPayload(const core::CalculationResultPtr &result) {
+    if (!result || !result->sourceFrame)
+        return {};
+    auto payload = std::make_shared<InterrogatorDofPayload>();
+    payload->sourceFrame = result->sourceFrame;
+    payload->algorithmId = result->algorithmId;
+    payload->nodeDofs = result->nodeDofs;
+    return payload;
+}
+
 QString formatInterrogatorSource(const core::FrameSnapshotPtr &frame) {
     if (!frame)
         return QString();
@@ -102,11 +112,7 @@ bool formatInterrogatorRow(const InterrogatorRowLayout &layout, const Interrogat
     if (!out)
         return false;
 
-    const auto srcFrame = data.frame
-                              ? data.frame
-                              : (data.calibrated && data.calibrated->sourceFrame
-                                     ? data.calibrated->sourceFrame
-                                     : (data.result ? data.result->sourceFrame : nullptr));
+    const auto srcFrame = data.sourceFrame();
     if (!srcFrame) {
         if (error)
             *error = QStringLiteral("Interrogator row has no source frame");
@@ -169,16 +175,16 @@ bool formatInterrogatorRow(const InterrogatorRowLayout &layout, const Interrogat
     }
 
     if (layout.fields.testFlag(InterrogatorField::NodeDof)) {
-        if (data.result) {
-            if (data.result->nodeDofs.size() != layout.dofCount) {
+        if (data.dofPayload) {
+            if (data.dofPayload->nodeDofs.size() != layout.dofCount) {
                 if (error)
                     *error = QStringLiteral("DOF count changed from %1 to %2 during recording")
                                  .arg(layout.dofCount)
-                                 .arg(data.result->nodeDofs.size());
+                                 .arg(data.dofPayload->nodeDofs.size());
                 return false;
             }
             for (int i = 0; i < layout.dofCount; ++i) {
-                const double val = data.result->nodeDofs[i];
+                const double val = data.dofPayload->nodeDofs[i];
                 row.values.append(std::isfinite(val) ? QVariant(val) : QVariant());
             }
         } else {

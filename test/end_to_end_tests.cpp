@@ -1,6 +1,7 @@
 #include "ParameterTestIsolation.h"
 #include "calculation/CalculationControl.h"
 #include "calculation/fbg/HYYIFE.h"
+#include "core/models/DeformationResultAccessor.h"
 #include "protocol/parsers/MPWavelengthParser.h"
 #include "protocol/ProtocolControl.h"
 #include <QFile>
@@ -89,12 +90,9 @@ CalculationConfiguration calibration() {
     return config;
 }
 
-core::PointMap modelPoints() {
-    core::PointMap points;
-    points.insert(7, {100, 10, -20});
-    points.insert(7001, {800, -15, 30});
-    points.insert(largePointId, {1350, 25, 10});
-    return points;
+core::MeshGeometry modelPoints() {
+    return core::MeshGeometry::fromPoints(
+        {{7, {100, 10, -20}}, {7001, {800, -15, 30}}, {largePointId, {1350, 25, 10}}});
 }
 
 bool hasState(const QSignalSpy &states, communication::Channel channel,
@@ -262,7 +260,7 @@ void EndToEndTests::communicationToStorage() {
                     InterrogatorField::Strain | InterrogatorField::NodeDof;
     storage.start(config);
     calculation.setConfiguration(calibration());
-    calculation.setRawPointMap(modelPoints());
+    calculation.setModel(modelPoints());
     QTRY_COMPARE(started.count(), 1);
     QTRY_COMPARE(configured.count(), 1);
     QTRY_COMPARE(models.count(), 1);
@@ -359,8 +357,9 @@ void EndToEndTests::communicationToStorage() {
         const auto expectedStrains = selectedStrains(frame);
         QVERIFY(result->strains == QVector<double>(expectedStrains.cbegin(), expectedStrains.cend()));
         QCOMPARE(result->algorithmId, QStringLiteral("HYY.IFE"));
-        QCOMPARE(result->displacementMap.size(), 3);
-        QCOMPARE(result->deformedModel.size(), 3);
+        QVERIFY(core::DeformationResultAccessor::hasFullDisplacements(*result, 3));
+        std::array<double, 3> deformed{};
+        QVERIFY(core::DeformationResultAccessor::deformedPositionById(*result, largePointId, 1.0, deformed));
         snapshots.append(snapshot);
         outputs.append(result);
     }

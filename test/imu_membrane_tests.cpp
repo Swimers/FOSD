@@ -1,5 +1,6 @@
 #include "calculation/CalculationControl.h"
 #include "calculation/imu/ImuMembraneIFE.h"
+#include "core/models/DeformationResultAccessor.h"
 #include <QCoreApplication>
 #include <QDataStream>
 #include <QElapsedTimer>
@@ -195,10 +196,8 @@ private slots:
         qputenv("FOSD_CONFIG_FILE", (tempDir.path() + "/runtime.ini").toUtf8());
 
         CalculationControl control;
-        core::ModelData model;
-        model.insert(0, {0.0, 0.0, 0.0});
-        model.insert(1, {500.0, 500.0, 0.0});
-        model.insert(2, {1000.0, 1000.0, 0.0});
+        const auto model = core::MeshGeometry::fromPoints({
+            {0, {0.0, 0.0, 0.0}}, {1, {500.0, 500.0, 0.0}}, {2, {1000.0, 1000.0, 0.0}}});
 
         QSignalSpy modelSpy(&control, &CalculationControl::modelAccepted);
         control.setModel(model);
@@ -222,13 +221,15 @@ private slots:
 
             const auto result = resSpy.last().at(0).value<core::CalculationResultPtr>();
             QVERIFY(result != nullptr);
-            QCOMPARE(result->geometrySource, core::GeometrySource::Displacement);
-            QCOMPARE(result->displacementMap.size(), 3);
-            QCOMPARE(result->deformedModel.size(), 3);
+            QVERIFY(result->meshGeometry && result->meshGeometry->pointIds == model.pointIds);
+            QVERIFY(core::DeformationResultAccessor::hasFullDisplacements(*result, model.vertexCount()));
             // P21 anchor displacement is zero; far corner contracts in X and rises in Z.
-            QVERIFY(std::abs(result->displacementMap[0][2]) < 1e-6);
-            QVERIFY(result->displacementMap[2][0] < -10.0);
-            QVERIFY(result->displacementMap[2][2] > 50.0);
+            std::array<double, 3> anchor{}, corner{};
+            QVERIFY(core::DeformationResultAccessor::displacementById(*result, 0, anchor));
+            QVERIFY(core::DeformationResultAccessor::displacementById(*result, 2, corner));
+            QVERIFY(std::abs(anchor[2]) < 1e-6);
+            QVERIFY(corner[0] < -10.0);
+            QVERIFY(corner[2] > 50.0);
         }
         qunsetenv("FOSD_CONFIG_FILE");
     }

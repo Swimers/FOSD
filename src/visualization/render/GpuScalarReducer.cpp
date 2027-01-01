@@ -5,7 +5,6 @@
 #include <vector>
 #include <vtkGenericOpenGLRenderWindow.h>
 #include <vtkOpenGLRenderWindow.h>
-#include <vtkPolyData.h>
 #include <vtkWindow.h>
 #include <vtk_glad.h>
 
@@ -16,51 +15,60 @@ layout(local_size_x = 256) in;
 layout(std430, binding = 0) readonly buffer SpanBuffer { uvec2 spans[]; };
 layout(std430, binding = 1) readonly buffer WeightBuffer { vec4 weights[]; };
 layout(std430, binding = 2) readonly buffer OffsetBuffer { vec4 offsets[]; };
-layout(std430, binding = 3) writeonly buffer PartialBuffer { vec2 partial[]; };
+layout(std430, binding = 3) writeonly buffer PartialBuffer { float partial[]; };
 uniform float uDofs[64];
 uniform int uDofCount;
 uniform int uField;
-uniform int uValueMode;
-uniform int uMode;
-uniform int uVertexCount;
-shared float sMin[256];
-shared float sMax[256];
+uniform uint uVertexCount;
+shared vec4 sMin[256];
+shared vec4 sMax[256];
+shared float sAbs[256];
 void main() {
     uint i = gl_GlobalInvocationID.x;
-    float value = 0.0;
-    if (i < uint(uVertexCount)) {
+    uint lane = gl_LocalInvocationID.x;
+    float inf = uintBitsToFloat(0x7f800000u);
+    sMin[lane] = vec4(inf);
+    sMax[lane] = vec4(-inf);
+    sAbs[lane] = inf;
+    if (i < uVertexCount) {
         vec3 acc = offsets[i].xyz;
         uvec2 span = spans[i];
         for (uint k = 0u; k < span.y; ++k) {
             vec4 w = weights[span.x + k];
             uint d = uint(w.x + 0.5);
-            if (d < uint(uDofCount) && d < 64u)
+            if (d < uint(uDofCount))
                 acc += uDofs[d] * w.yzw;
         }
-        vec3 disp = (uMode == 2) ? vec3(0.0, 0.0, acc.z - offsets[i].w) : acc;
-        if (uField == 0) value = disp.x;
-        else if (uField == 1) value = disp.y;
-        else if (uField == 2) value = disp.z;
-        else value = length(disp);
-        if (uValueMode == 1) value = abs(value);
+        vec4 v = vec4(acc, length(acc));
+        // Preserve invalid samples through min/max so the host can retry in double.
+        if (any(isnan(v)) || any(isinf(v)))
+            v = vec4(inf);
+        sMin[lane] = v;
+        sMax[lane] = v;
+        sAbs[lane] = abs(v[uField]);
     }
-    sMin[gl_LocalInvocationID.x] = (i < uint(uVertexCount)) ? value : 3.402823466e+38;
-    sMax[gl_LocalInvocationID.x] = (i < uint(uVertexCount)) ? value : -3.402823466e+38;
     barrier();
     for (uint stride = 128u; stride > 0u; stride >>= 1u) {
-        if (gl_LocalInvocationID.x < stride) {
-            sMin[gl_LocalInvocationID.x] = min(sMin[gl_LocalInvocationID.x], sMin[gl_LocalInvocationID.x + stride]);
-            sMax[gl_LocalInvocationID.x] = max(sMax[gl_LocalInvocationID.x], sMax[gl_LocalInvocationID.x + stride]);
+        if (lane < stride) {
+            sMin[lane] = min(sMin[lane], sMin[lane + stride]);
+            sMax[lane] = max(sMax[lane], sMax[lane + stride]);
+            sAbs[lane] = min(sAbs[lane], sAbs[lane + stride]);
         }
         barrier();
     }
-    if (gl_LocalInvocationID.x == 0u)
-        partial[gl_WorkGroupID.x] = vec2(sMin[0], sMax[0]);
+    if (lane == 0u) {
+        uint base = gl_WorkGroupID.x * 9u;
+        for (uint j = 0u; j < 4u; ++j) {
+            partial[base + j] = sMin[0][j];
+            partial[base + 4u + j] = sMax[0][j];
+        }
+        partial[base + 8u] = sAbs[0];
+    }
 }
 )GLSL";
 
-bool finitePair(double a, double b) {
-    return std::isfinite(a) && std::isfinite(b);
+bool sameEntry(const core::WeightEntry &a, const core::WeightEntry &b) {
+    return a.dofIndex == b.dofIndex && a.wx == b.wx && a.wy == b.wy && a.wz == b.wz;
 }
 
 bool makeContextCurrent(vtkRenderWindow *window) {
@@ -92,6 +100,14 @@ void GpuScalarReducer::releaseBuffers() {
         glDeleteBuffers(4, buffers);
     m_spans = m_weights = m_offsets = m_partial = 0;
     m_vertexCount = 0;
+    m_modelUid = 0;
+    m_entryCount = 0;
+    m_spanCount = 0;
+    m_offsetCount = 0;
+    m_first = {};
+    m_last = {};
+    m_firstOffset = {};
+    m_lastOffset = {};
 }
 
 void GpuScalarReducer::ReleaseGraphicsResources(vtkWindow *window) {
@@ -114,22 +130,29 @@ bool GpuScalarReducer::reduce(const core::CompiledDeformationModel &model,
                               ScalarValueMode valueMode, vtkRenderWindow *window,
                               GpuAccelerationTier tier, double &minimum,
                               double &maximum, QString *error,
-                              vtkPolyData *originalMesh) {
+                              core::DeformationStatisticsPtr *outStats) {
     m_lastUsedCompute = false;
-    if (tier != GpuAccelerationTier::Gl43Compute || !window || field == ScalarField::Custom ||
-        model.vertexCount == 0 || dofs.isEmpty())
-        return reduce(model, dofs, field, valueMode, minimum, maximum, error, originalMesh);
-
-    if (!makeContextCurrent(window))
-        return reduce(model, dofs, field, valueMode, minimum, maximum, error, originalMesh);
-    if (!glDispatchCompute || !glGetBufferSubData || !glBindBufferBase || !glMemoryBarrier)
-        return reduce(model, dofs, field, valueMode, minimum, maximum, error, originalMesh);
-
-    // Clear pre-existing GL errors so we only detect failures from our dispatch.
-    while (glGetError() != GL_NO_ERROR) {}
-
+    if (outStats)
+        outStats->reset();
+    if (error)
+        error->clear();
+    auto fallback = [&] {
+        return reduce(model, dofs, field, valueMode, minimum, maximum, error, outStats);
+    };
+    if (tier != GpuAccelerationTier::Gl43Compute || !window || unsigned(field) > 3 ||
+        !model.vertexCount || dofs.isEmpty() || size_t(dofs.size()) != model.dofCount ||
+        model.dofCount > 64 || model.spans.size() != model.vertexCount ||
+        model.constOffset.size() != model.vertexCount)
+        return fallback();
+    for (double d : dofs)
+        if (!std::isfinite(float(d)))
+            return fallback();
     if (m_window && m_window != window)
         ReleaseGraphicsResources(m_window);
+    if (!makeContextCurrent(window) || !glDispatchCompute || !glGetBufferSubData ||
+        !glBindBufferBase || !glMemoryBarrier)
+        return fallback();
+    while (glGetError() != GL_NO_ERROR) {}
 
     if (!m_program) {
         const GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
@@ -140,7 +163,7 @@ bool GpuScalarReducer::reduce(const core::CompiledDeformationModel &model,
         glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
         if (!ok) {
             glDeleteShader(shader);
-            return reduce(model, dofs, field, valueMode, minimum, maximum, error, originalMesh);
+            return fallback();
         }
         m_program = glCreateProgram();
         glAttachShader(m_program, shader);
@@ -150,13 +173,21 @@ bool GpuScalarReducer::reduce(const core::CompiledDeformationModel &model,
         if (!ok) {
             glDeleteProgram(m_program);
             m_program = 0;
-            return reduce(model, dofs, field, valueMode, minimum, maximum, error, originalMesh);
+            return fallback();
         }
     }
 
     const bool changed = m_window != window || m_modelRevision != model.modelRevision ||
                          m_configurationRevision != model.configurationRevision ||
                          m_algorithmId != model.algorithmId || m_vertexCount != model.vertexCount ||
+                         model.modelUid == 0 || m_modelUid != model.modelUid ||
+                         m_entryCount != model.entries.size() ||
+                         m_spanCount != model.spans.size() ||
+                         m_offsetCount != model.constOffset.size() ||
+                         (!model.entries.empty() && (!sameEntry(m_first, model.entries.front()) ||
+                                                    !sameEntry(m_last, model.entries.back()))) ||
+                         (!model.constOffset.empty() && (m_firstOffset != model.constOffset.front() ||
+                                                         m_lastOffset != model.constOffset.back())) ||
                          !m_spans || !m_weights || !m_offsets || !m_partial;
     if (changed) {
         releaseBuffers();
@@ -165,36 +196,40 @@ bool GpuScalarReducer::reduce(const core::CompiledDeformationModel &model,
         m_configurationRevision = model.configurationRevision;
         m_algorithmId = model.algorithmId;
         m_vertexCount = model.vertexCount;
+        m_modelUid = model.modelUid;
+        m_entryCount = model.entries.size();
+        m_spanCount = model.spans.size();
+        m_offsetCount = model.constOffset.size();
+        if (m_entryCount) {
+            m_first = model.entries.front();
+            m_last = model.entries.back();
+        }
+        if (m_offsetCount) {
+            m_firstOffset = model.constOffset.front();
+            m_lastOffset = model.constOffset.back();
+        }
 
         std::vector<unsigned int> spans;
         spans.reserve(model.spans.size() * 2);
         for (const auto &s : model.spans) {
+            if (s.offset > m_entryCount || s.count > m_entryCount - s.offset)
+                return fallback();
             spans.push_back(s.offset);
             spans.push_back(s.count);
         }
+        for (const auto &entry : model.entries)
+            if (entry.dofIndex >= model.dofCount)
+                return fallback();
         auto packed = model.packGpuWeights();
         if (packed.empty())
             packed.push_back({0.0f, 0.0f, 0.0f, 0.0f});
 
-        const bool hasOrigZ = originalMesh &&
-                              originalMesh->GetNumberOfPoints() == vtkIdType(model.vertexCount);
         std::vector<float> offsets;
-        offsets.reserve(model.vertexCount * 4);
-        for (uint32_t i = 0; i < model.vertexCount; ++i) {
-            const auto &o = model.constOffset[size_t(i)];
-            float origZ = 0.0f;
-            if (hasOrigZ) {
-                double pt[3];
-                originalMesh->GetPoint(vtkIdType(i), pt);
-                origZ = float(pt[2]);
-            }
-            offsets.push_back(float(o[0]));
-            offsets.push_back(float(o[1]));
-            offsets.push_back(float(o[2]));
-            offsets.push_back(origZ);
-        }
+        offsets.reserve(size_t(model.vertexCount) * 4);
+        for (const auto &o : model.constOffset)
+            offsets.insert(offsets.end(), {float(o[0]), float(o[1]), float(o[2]), 0.0f});
 
-        const size_t groups = (model.vertexCount + 255u) / 256u;
+        const size_t groups = (size_t(model.vertexCount) + 255u) / 256u;
         glGenBuffers(1, &m_spans);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_spans);
         glBufferData(GL_SHADER_STORAGE_BUFFER, GLsizeiptr(spans.size() * sizeof(unsigned int)),
@@ -213,11 +248,17 @@ bool GpuScalarReducer::reduce(const core::CompiledDeformationModel &model,
 
         glGenBuffers(1, &m_partial);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_partial);
-        glBufferData(GL_SHADER_STORAGE_BUFFER, GLsizeiptr(groups * sizeof(float) * 2), nullptr,
+        glBufferData(GL_SHADER_STORAGE_BUFFER, GLsizeiptr(groups * sizeof(float) * 9), nullptr,
                      GL_DYNAMIC_READ);
+        if (glGetError() != GL_NO_ERROR) {
+            releaseBuffers();
+            return fallback();
+        }
     }
 
-    const size_t groups = (model.vertexCount + 255u) / 256u;
+    const size_t groups = (size_t(model.vertexCount) + 255u) / 256u;
+    GLint previousProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
     glUseProgram(m_program);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_spans);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, m_weights);
@@ -237,17 +278,19 @@ bool GpuScalarReducer::reduce(const core::CompiledDeformationModel &model,
         if (loc >= 0)
             glUniform1i(loc, value);
     };
-    const int mode = model.geometrySource == core::GeometrySource::SurfacePositions ? 2 : 1;
     setI("uDofCount", dofCount);
     setI("uField", int(field));
-    setI("uValueMode", valueMode == ScalarValueMode::Absolute ? 1 : 0);
-    setI("uMode", mode);
-    setI("uVertexCount", int(model.vertexCount));
+    if (const GLint locCount = glGetUniformLocation(m_program, "uVertexCount"); locCount >= 0) {
+        if (glUniform1ui)
+            glUniform1ui(locCount, GLuint(model.vertexCount));
+        else
+            return fallback();
+    }
 
     glDispatchCompute(GLuint(groups), 1, 1);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
 
-    std::vector<float> partial(groups * 2, 0.0f);
+    std::vector<float> partial(groups * 9, 0.0f);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_partial);
     glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
                        GLsizeiptr(partial.size() * sizeof(float)), partial.data());
@@ -257,21 +300,46 @@ bool GpuScalarReducer::reduce(const core::CompiledDeformationModel &model,
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, 0);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, 0);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-    glUseProgram(0);
+    glUseProgram(GLuint(previousProgram));
 
-    const GLenum glErr = glGetError();
-    if (glErr != GL_NO_ERROR)
-        return reduce(model, dofs, field, valueMode, minimum, maximum, error, originalMesh);
-
-    minimum = std::numeric_limits<double>::infinity();
-    maximum = -std::numeric_limits<double>::infinity();
-    for (size_t i = 0; i < groups; ++i) {
-        minimum = std::min(minimum, double(partial[i * 2]));
-        maximum = std::max(maximum, double(partial[i * 2 + 1]));
+    if (glGetError() != GL_NO_ERROR) {
+        releaseBuffers();
+        return fallback();
     }
-    if (!finitePair(minimum, maximum))
-        return reduce(model, dofs, field, valueMode, minimum, maximum, error, originalMesh);
 
+    const double inf = std::numeric_limits<double>::infinity();
+    auto stats = std::make_shared<core::DeformationStatistics>();
+    stats->precision = core::StatPrecision::Float;
+    stats->modelRevision = model.modelRevision;
+    stats->configurationRevision = model.configurationRevision;
+    stats->minMm.fill(inf);
+    stats->maxMm.fill(-inf);
+    stats->minMagnitudeMm = inf;
+    stats->maxMagnitudeMm = -inf;
+    double exactMinAbs = inf;
+    for (size_t i = 0; i < groups; ++i) {
+        const float *p = partial.data() + i * 9;
+        for (int j = 0; j < 9; ++j)
+            if (!std::isfinite(p[j]))
+                return fallback();
+        for (int axis = 0; axis < 3; ++axis) {
+            stats->minMm[axis] = std::min(stats->minMm[axis], double(p[axis]));
+            stats->maxMm[axis] = std::max(stats->maxMm[axis], double(p[4 + axis]));
+        }
+        stats->minMagnitudeMm = std::min(stats->minMagnitudeMm, double(p[3]));
+        stats->maxMagnitudeMm = std::max(stats->maxMagnitudeMm, double(p[7]));
+        exactMinAbs = std::min(exactMinAbs, double(p[8]));
+    }
+    for (int a = 0; a < 3; ++a)
+        stats->maxAbsMm[a] = std::max(std::abs(stats->minMm[a]), std::abs(stats->maxMm[a]));
+    stats->valid = true;
+    const bool absolute = valueMode == ScalarValueMode::Absolute;
+    if (!stats->rangeForField(int(field), absolute, minimum, maximum))
+        return fallback();
+    if (absolute)
+        minimum = exactMinAbs;
+    if (outStats)
+        *outStats = stats;
     m_lastUsedCompute = true;
     return true;
 }
@@ -280,55 +348,58 @@ bool GpuScalarReducer::reduce(const core::CompiledDeformationModel &model,
                               const QVector<double> &dofs, ScalarField field,
                               ScalarValueMode valueMode, double &minimum,
                               double &maximum, QString *error,
-                              vtkPolyData *originalMesh) {
+                              core::DeformationStatisticsPtr *outStats) {
     if (error)
         error->clear();
-    if (field == ScalarField::Custom || model.vertexCount == 0 || dofs.isEmpty()) {
+    if (outStats)
+        outStats->reset();
+    auto fail = [&] {
         if (error)
-            *error = QStringLiteral("GPU scalar reduction requires a compiled numeric field");
+            *error = QStringLiteral("Compiled deformation reduction failed");
         return false;
-    }
-    std::vector<double> flat;
-    const std::vector<double> values(dofs.cbegin(), dofs.cend());
-    if (!model.evaluateAllMm(values.data(), values.size(), flat)) {
-        if (error)
-            *error = QStringLiteral("Compiled deformation evaluation failed");
-        return false;
-    }
-    const bool isSurface = model.geometrySource == core::GeometrySource::SurfacePositions;
-    const bool hasOrigZ = isSurface && originalMesh &&
-                          originalMesh->GetNumberOfPoints() == vtkIdType(model.vertexCount);
-    minimum = std::numeric_limits<double>::infinity();
-    maximum = -std::numeric_limits<double>::infinity();
-    for (uint32_t i = 0; i < model.vertexCount; ++i) {
-        double x = flat[size_t(i) * 3];
-        double y = flat[size_t(i) * 3 + 1];
-        double z = flat[size_t(i) * 3 + 2];
-        if (isSurface) {
-            double origZ = 0.0;
-            if (hasOrigZ) {
-                double pt[3];
-                originalMesh->GetPoint(vtkIdType(i), pt);
-                origZ = pt[2];
+    };
+    if (unsigned(field) > 3 || !model.vertexCount || dofs.isEmpty() ||
+        size_t(dofs.size()) != model.dofCount || model.spans.size() != model.vertexCount ||
+        model.constOffset.size() != model.vertexCount)
+        return fail();
+
+    auto stats = std::make_shared<core::DeformationStatistics>();
+    const bool absoluteAxis = valueMode == ScalarValueMode::Absolute && field != ScalarField::Magnitude;
+    double exactMinAbs = std::numeric_limits<double>::infinity();
+    if (absoluteAxis) {
+        for (double d : dofs)
+            if (!std::isfinite(d))
+                return fail();
+        core::detail::DisplacementExtrema extrema;
+        for (size_t i = 0; i < model.vertexCount; ++i) {
+            const auto span = model.spans[i];
+            if (span.offset > model.entries.size() || span.count > model.entries.size() - span.offset)
+                return fail();
+            auto mm = model.constOffset[i];
+            for (size_t j = span.offset, end = j + span.count; j < end; ++j) {
+                const auto &w = model.entries[j];
+                if (w.dofIndex >= model.dofCount)
+                    return fail();
+                const double d = dofs[w.dofIndex];
+                mm[0] += w.wx * d;
+                mm[1] += w.wy * d;
+                mm[2] += w.wz * d;
             }
-            x = 0.0;
-            y = 0.0;
-            z = z - origZ;
+            if (!extrema.add(mm.data()))
+                return fail();
+            exactMinAbs = std::min(exactMinAbs, std::abs(mm[size_t(field)]));
         }
-        double value = field == ScalarField::DisplacementX ? x
-                     : field == ScalarField::DisplacementY ? y
-                     : field == ScalarField::DisplacementZ ? z
-                                                           : std::hypot(std::hypot(x, y), z);
-        if (valueMode == ScalarValueMode::Absolute)
-            value = std::abs(value);
-        if (!std::isfinite(value)) {
-            if (error)
-                *error = QStringLiteral("Nonfinite scalar reduction result");
-            return false;
-        }
-        minimum = std::min(minimum, value);
-        maximum = std::max(maximum, value);
+        if (!extrema.finish(*stats, model.modelRevision, model.configurationRevision))
+            return fail();
+    } else if (!model.reduceStatisticsMm(dofs.constData(), dofs.size(), *stats)) {
+        return fail();
     }
-    return std::isfinite(minimum) && std::isfinite(maximum);
+    if (!stats->rangeForField(int(field), absoluteAxis, minimum, maximum))
+        return fail();
+    if (absoluteAxis)
+        minimum = exactMinAbs;
+    if (outStats)
+        *outStats = stats;
+    return true;
 }
 } // namespace fosd::visualization

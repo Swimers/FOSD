@@ -1,4 +1,5 @@
 #include "ParameterTestIsolation.h"
+#include "../ui/FOSD-Classic-QWidgets/common/ResultMetricText.h"
 #include "visualization/VisualizationControl.h"
 #include "visualization/render/ScalarColorMapper.h"
 #include "visualization/render/DeformationRenderer.h"
@@ -35,9 +36,7 @@ core::CalculationResultPtr result() {
     core::CalculationResult r;
     r.revision = 1;
     r.modelRevision = 7;
-    r.displacementMap.insert(0, {-2, 3, 4});
-    r.displacementMap.insert(1, {0, -4, 0});
-    r.displacementMap.insert(2, {2, 0, -4});
+    r.flatDisplacementsMm = {-2, 3, 4, 0, -4, 0, 2, 0, -4};
     return std::make_shared<const core::CalculationResult>(r);
 }
 
@@ -50,6 +49,17 @@ class VisualizationTests final : public QObject {
     ParameterTestIsolation m_parameterIsolation;
 private slots:
     void init() { m_parameterIsolation.reset(); }
+
+    void resultMetricRejectsNonfiniteDisplacementsAfterFinitePeak() {
+        core::CalculationResult frame;
+        frame.flatDisplacementsMm = {3, 4, 0, 1, 1, 1};
+        QCOMPARE(ui::classic::resultMetricText(frame), QStringLiteral("5 mm"));
+        for (int axis = 0; axis < 3; ++axis) {
+            frame.flatDisplacementsMm[3 + axis] = std::numeric_limits<double>::quiet_NaN();
+            QCOMPARE(ui::classic::resultMetricText(frame), QStringLiteral("--"));
+            frame.flatDisplacementsMm[3 + axis] = 1.0;
+        }
+    }
 
     void componentsAndNormalization() {
         ScalarColorMapper coloring;
@@ -66,12 +76,12 @@ private slots:
             QVERIFY2(coloring.applyResult(frame, data, mapper, &error), qPrintable(error));
             double minimum = 1e100, maximum = -1e100;
             for (int i = 0; i < 3; ++i) {
-                minimum = qMin(minimum, frame->displacementMap.value(i)[axis]);
-                maximum = qMax(maximum, frame->displacementMap.value(i)[axis]);
+                minimum = qMin(minimum, frame->flatDisplacementsMm[3 * i + axis]);
+                maximum = qMax(maximum, frame->flatDisplacementsMm[3 * i + axis]);
             }
             for (int i = 0; i < 3; ++i)
                 QCOMPARE(colors(data)->GetValue(i),
-                         (frame->displacementMap.value(i)[axis] - minimum) / (maximum - minimum));
+                         (frame->flatDisplacementsMm[3 * i + axis] - minimum) / (maximum - minimum));
             QCOMPARE(coloring.range().lookupMinimum, 0.0);
             QCOMPARE(coloring.range().lookupMaximum, 1.0);
         }
@@ -83,7 +93,7 @@ private slots:
         QCOMPARE(colors(data)->GetValue(0), std::sqrt(29.0));
         QCOMPARE(colors(data)->GetValue(1), 4.0);
         QCOMPARE(colors(data)->GetValue(2), std::sqrt(20.0));
-        QCOMPARE(frame->displacementMap.value(0)[0], -2.0);
+        QCOMPARE(frame->flatDisplacementsMm[0], -2.0);
         QCOMPARE(data->GetPoint(0)[0], 100.0); // Coloring never deforms geometry.
     }
     void physicalAbsoluteAndManualRange() {
@@ -218,7 +228,11 @@ private slots:
         field.id = "strain.xx";
         field.modelRevision = 6;
         field.values = {{0, 1}, {1, 2}, {2, 3}};
+        const auto errorsBeforeField = errors.count();
         QVERIFY(!control.setPointScalarField(field));
+        QCOMPARE(errors.count(), errorsBeforeField + 1);
+        QCOMPARE(control.scalarColorSettings().field, ScalarField::DisplacementY);
+        QCOMPARE(control.scalarColorRange().dataMinimum, -4.0);
         field.modelRevision = 7;
         QVERIFY(control.setPointScalarField(field));
         QCOMPARE(control.scalarColorSettings().field, ScalarField::Custom);
@@ -226,7 +240,7 @@ private slots:
         control.resetDeformation();
         QCOMPARE(control.scalarColorRange().dataMaximum, 0.0);
         control.unloadModel();
-        QVERIFY(!control.originalModel());
+        QVERIFY(!control.originalGeometry());
         QVERIFY(control.loadModel(file.fileName()));
         control.setExpectedModelRevision(8);
         control.applyResult(result());
@@ -281,9 +295,7 @@ private slots:
             core::CalculationResult r;
             r.revision = revision;
             r.modelRevision = modelRevision;
-            r.displacementMap.insert(0, {-2.0 * scale, 0.0, 0.0});
-            r.displacementMap.insert(1, {0.0, 0.0, 0.0});
-            r.displacementMap.insert(2, {2.0 * scale, 0.0, 0.0});
+            r.flatDisplacementsMm = {-2.0 * scale, 0, 0, 0, 0, 0, 2.0 * scale, 0, 0};
             return std::make_shared<const core::CalculationResult>(r);
         };
 

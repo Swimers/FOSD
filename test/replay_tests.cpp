@@ -1,5 +1,6 @@
 #include "ParameterTestIsolation.h"
 #include "calculation/CalculationControl.h"
+#include "core/models/DeformationResultAccessor.h"
 #include "replay/ReplayControl.h"
 #include "replay/engine/ReplayClock.h"
 #include "replay/readers/CsvReplayReader.h"
@@ -56,11 +57,9 @@ core::FrameSnapshotPtr makeHyyFrame(quint64 rev, const QDateTime &ts, double del
     return snap;
 }
 
-core::ModelData makeTestModel() {
-    core::ModelData model;
-    model.insert(1, {100.0, 200.0, 0.0});
-    model.insert(2, {250.0, 150.0, 0.0});
-    return model;
+core::MeshGeometry makeTestModel() {
+    return core::MeshGeometry::fromPoints(
+        {{1, {100.0, 200.0, 0.0}}, {2, {250.0, 150.0, 0.0}}});
 }
 
 void writeImuCsv(const QString &path, quint8 address, const QList<QPair<qint64, double>> &samples,
@@ -298,6 +297,8 @@ private slots:
         QSignalSpy started(&calc.interrogatorStorage(), &storage::InterrogatorStorageControl::started);
         QSignalSpy stopped(&calc.interrogatorStorage(), &storage::InterrogatorStorageControl::stopped);
         storage::InterrogatorStorageConfig sc;
+        QSignalSpy writes(&calc.interrogatorStorage(), &storage::InterrogatorStorageControl::batchWritten);
+        QSignalSpy errors(&calc.interrogatorStorage(), &storage::InterrogatorStorageControl::errorOccurred);
         sc.path = guardPath;
         sc.format = storage::StorageFormat::Csv;
         sc.fields = storage::InterrogatorField::Source | storage::InterrogatorField::NodeDof;
@@ -308,38 +309,40 @@ private slots:
         QString err;
         QVERIFY2(replay.load(csvPath, &err), qPrintable(err));
 
+        const auto checkReplay = [&](const core::CalculationResultPtr &result, double tolerance) {
+            QVERIFY(result && recorded.first() && recorded.first()->meshGeometry);
+            const auto &mesh = *recorded.first()->meshGeometry;
+            QVERIFY(core::DeformationResultAccessor::hasFullDisplacements(*result, mesh.vertexCount()));
+            for (const auto id : mesh.pointIds) {
+                std::array<double, 3> actual{}, expected{};
+                QVERIFY(core::DeformationResultAccessor::displacementById(*result, id, actual));
+                QVERIFY(core::DeformationResultAccessor::displacementById(*recorded.first(), id, expected));
+                for (int axis = 0; axis < 3; ++axis)
+                    QVERIFY(std::abs(actual[axis] - expected[axis]) < tolerance);
+            }
+        };
+
         // 1. NodeDof path (works offline without calibration).
         replay.setMode(ReplayMode::NodeDof);
         QTRY_COMPARE(resSpy.count(), 1);
-        const auto dofRes = resSpy.takeFirst()[0].value<core::CalculationResultPtr>();
-        QVERIFY(dofRes && dofRes->displacementMap.contains(1));
-        for (int axis = 0; axis < 3; ++axis) {
-            QVERIFY(std::abs(dofRes->displacementMap[1][axis] -
-                             recorded[0]->displacementMap[1][axis]) < 1e-6);
-        }
+        checkReplay(resSpy.takeFirst()[0].value<core::CalculationResultPtr>(), 1e-6);
 
         // 2. Strain path (skips calibration).
         replay.setMode(ReplayMode::Strain);
         QTRY_COMPARE(resSpy.count(), 1);
-        const auto epsRes = resSpy.takeFirst()[0].value<core::CalculationResultPtr>();
-        for (int axis = 0; axis < 3; ++axis) {
-            QVERIFY(std::abs(epsRes->displacementMap[1][axis] -
-                             recorded[0]->displacementMap[1][axis]) < 1e-6);
-        }
+        checkReplay(resSpy.takeFirst()[0].value<core::CalculationResultPtr>(), 1e-6);
 
         // 3. Wavelength path (full pipeline with calibration).
         calc.setConfiguration(makeHyyConfig());
         QTRY_COMPARE(cfgSpy.count(), 1);
         replay.setMode(ReplayMode::Wavelength);
         QTRY_COMPARE(resSpy.count(), 1);
-        const auto wlRes = resSpy.takeFirst()[0].value<core::CalculationResultPtr>();
-        for (int axis = 0; axis < 3; ++axis) {
-            QVERIFY(std::abs(wlRes->displacementMap[1][axis] -
-                             recorded[0]->displacementMap[1][axis]) < 1e-3);
-        }
+        checkReplay(resSpy.takeFirst()[0].value<core::CalculationResultPtr>(), 1e-3);
 
         calc.interrogatorStorage().stop();
         QTRY_COMPARE(stopped.count(), 1);
+        QCOMPARE(writes.count(), 0);
+        QCOMPARE(errors.count(), 0);
         QVERIFY(!QFileInfo::exists(guardPath) || QFileInfo(guardPath).size() == 0);
     }
 

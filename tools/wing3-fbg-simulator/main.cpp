@@ -1,5 +1,6 @@
 #include "calculation/CalculationControl.h"
 #include "calculation/fbg/Wing3FbgIFE.h"
+#include "core/models/DeformationResultAccessor.h"
 #include "protocol/ProtocolControl.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -234,13 +235,13 @@ int selfTest() {
                      });
 
     // Configure 3-channel wing model and calibration.
-    const core::ModelData wingMesh{
+    const auto wingMesh = core::MeshGeometry::fromPoints({
         {1, {0.0, 0.0, 0.0}},
         {2, {800.0, 0.0, 0.0}},
         {3, {1600.0, 0.0, 0.0}},
         {4, {1600.0, 0.0, 32.0}},
         {5, {1600.0, 0.0, -32.0}},
-    };
+    });
     Calculation::CalculationConfiguration cfg;
     cfg.strainCalibration.originalWavelength.assign(DefaultBaselineNm.begin(),
                                                     DefaultBaselineNm.end());
@@ -278,13 +279,20 @@ int selfTest() {
                 "Unexpected algorithmId in result");
     };
 
+    const auto displacementMm = [&](core::PointId id) {
+        std::array<double, 3> value{};
+        require(latestResult && core::DeformationResultAccessor::displacementById(*latestResult, id, value),
+                QStringLiteral("Missing displacement for wing point %1").arg(id));
+        return value;
+    };
+
     // 1a. Unloaded zero baseline frame.
     SimParams zeroParams;
     zeroParams.mode = LoadMode::Zero;
     const auto zeroSample = synthesizeSample(zeroParams, 1, 0.0, 0, 0);
     sendUdpAndWait(encodeMp(1, zeroSample.wavelengthNm));
-    require(std::abs(latestResult->displacementMap[1][2]) < 1e-6 &&
-                std::abs(latestResult->displacementMap[3][2]) < 1e-6,
+    require(std::abs(displacementMm(1)[2]) < 1e-6 &&
+                std::abs(displacementMm(3)[2]) < 1e-6,
             "Zero baseline did not yield zero deflection");
 
     // 1b. Static tip load (50 mm): exact Euler-Bernoulli cantilever deflection & skin axial shift.
@@ -293,11 +301,11 @@ int selfTest() {
     tipParams.tipMm = 50.0;
     const auto tipSample = synthesizeSample(tipParams, 2, 0.0, 0, 0);
     sendUdpAndWait(encodeMp(2, tipSample.wavelengthNm));
-    const double rootZ = latestResult->displacementMap[1][2];
-    const double midZ = latestResult->displacementMap[2][2];
-    const double tipZ = latestResult->displacementMap[3][2];
-    const double topSkinX = latestResult->displacementMap[4][0];
-    const double botSkinX = latestResult->displacementMap[5][0];
+    const double rootZ = displacementMm(1)[2];
+    const double midZ = displacementMm(2)[2];
+    const double tipZ = displacementMm(3)[2];
+    const double topSkinX = displacementMm(4)[0];
+    const double botSkinX = displacementMm(5)[0];
     const double exactMidZ = 50.0 * (5.0 / 16.0);                 // 15.625 mm
     const double exactTipSlope = (3.0 * 0.05) / (2.0 * WingLengthM); // rad
     const double exactTopSkinX = -32.0 * exactTipSlope;           // -1.500000 mm
@@ -320,7 +328,7 @@ int selfTest() {
         const double t = step * 0.05;
         const auto s = synthesizeSample(sineParams, quint32(10 + step), t, 0, quint64(step));
         sendUdpAndWait(encodeMp(quint32(10 + step), s.wavelengthNm));
-        require(std::abs(latestResult->displacementMap[3][2] - s.targetTipMm) < 0.03,
+        require(std::abs(displacementMm(3)[2] - s.targetTipMm) < 0.03,
                 QString("Sine frame %1 tip deflection mismatch").arg(step));
     }
     out << "PASS UDP+MP sinusoidal sweep (10 frames, tip error < 0.03 mm)\n";
@@ -332,7 +340,7 @@ int selfTest() {
     uniformParams.tipMm = 40.0;
     const auto uniformSample = synthesizeSample(uniformParams, 30, 0.0, 0, 0);
     sendUdpAndWait(encodeJcs(uniformSample.wavelengthNm));
-    const double jcsTipZ = latestResult->displacementMap[3][2];
+    const double jcsTipZ = displacementMm(3)[2];
     require(std::abs(jcsTipZ - 40.0) / 40.0 < 0.04, "UDP+JCS uniform lift error exceeded 4%");
     out << "PASS UDP+JCS uniform lift: tipZ=" << jcsTipZ << "mm (exact 40mm, err="
         << (std::abs(jcsTipZ - 40.0) / 40.0 * 100.0) << "%)\n";
@@ -372,7 +380,7 @@ int selfTest() {
             "TCP client write failed");
     require(waitUntil([&] { return resultCount > beforeTcp; }),
             "Timed out waiting for TCP calculation result");
-    const double tcpTipZ = latestResult->displacementMap[3][2];
+    const double tcpTipZ = displacementMm(3)[2];
     require(std::abs(tcpTipZ - 50.0) < 0.02, "TCP+MP tip deflection mismatch");
     tcpSender.disconnectFromHost();
     out << "PASS TCP+MP tip load: tipZ=" << tcpTipZ << "mm (exact 50mm)\n";

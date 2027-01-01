@@ -9,6 +9,7 @@
 #include <QSurfaceFormat>
 #include <QtTest>
 #include "FOSD-Classic-QWidgets/model/WorkbenchModel.h"
+#include "core/models/DeformationResultAccessor.h"
 #include <QFile>
 #include <QImage>
 #include <QJsonArray>
@@ -103,8 +104,8 @@ private slots:
         QVERIFY(selected);
         QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
         QCOMPARE(QFileInfo(model.loadedModelPath()), QFileInfo(root.filePath(QString("data/Model/")+name)));
-        QVERIFY(model.originalModel() && model.originalModel()->size() > 0);
-        qInfo() << name << model.originalModel()->size() << "nodes";
+        QVERIFY(model.originalGeometry() && !model.originalGeometry()->isEmpty());
+        qInfo() << name << model.originalGeometry()->vertexCount() << "nodes";
         if (imu) QVERIFY(model.state().imuModelSupported);
     }
     QVERIFY(model.state().yzxProfileLoaded && !model.state().fbgConfigured);
@@ -199,7 +200,18 @@ private slots:
         QCOMPARE(r->algorithmId,QStringLiteral("YZX.Five.IFE"));
         QCOMPARE(r->strains.size(),30);
         QCOMPARE(r->nodeDofs.size(),46);
-        QCOMPARE(r->displacementMap.size(),model.originalModel()->size());
+        const auto geometry = model.originalGeometry();
+        QVERIFY(geometry && !geometry->isEmpty());
+        if (r->gpuDeferredPoints) {
+            QVERIFY(r->flatDisplacementsMm.empty());
+            QVERIFY(r->compiledModel);
+            QCOMPARE(size_t(r->compiledModel->vertexCount), geometry->vertexCount());
+        } else {
+            QCOMPARE(r->flatDisplacementsMm.size(), 3 * geometry->vertexCount());
+        }
+        std::array<double, 3> displacement{};
+        QVERIFY(core::DeformationResultAccessor::displacementById(
+            *r, geometry->pointIds.last(), displacement, geometry.get()));
         ++solved;
     });
     connect(&model.visualization(),&visualization::VisualizationControl::displayedPointsUpdated,
@@ -1101,7 +1113,7 @@ private slots:
   w.selectedFile=dir.filePath("missing.stl");
   modelPanel->findChild<QPushButton *>("pbtn_ModelLoad")->click();
   QTRY_COMPARE(failedLoad.count(),1);
-  QVERIFY(!view.originalModel()); QVERIFY(!scene->isEnabled());
+  QVERIFY(!view.originalGeometry()); QVERIFY(!scene->isEnabled());
   // The restriction is frontend-only; backend environment APIs stay usable.
   view.showAxes(true); QVERIFY(view.axesSettings().visible); view.showAxes(false);
   const auto model=dir.filePath("model.stl"); QFile file(model); QVERIFY(file.open(QIODevice::WriteOnly));
@@ -1147,13 +1159,21 @@ private slots:
   view.setExpectedModelRevision(7); view.setDeformationScale(2);
   QVERIFY(view.selectPoint(0).valid); QTRY_VERIFY(status->currentMessage().simplified().contains("ID: 0"));
   core::CalculationResult result; result.revision=1; result.modelRevision=7;
-  for(auto id:view.originalModel()->keys())result.displacementMap.insert(id,{1,2,3});
+  result.meshGeometry = view.originalGeometry();
+  auto setUniformDisplacement = [&](std::array<double, 3> mm) {
+      auto &flat = result.flatDisplacementsMm;
+      flat.clear();
+      flat.reserve(3 * result.meshGeometry->vertexCount());
+      for (size_t i = 0; i < result.meshGeometry->vertexCount(); ++i)
+          flat.insert(flat.end(), mm.begin(), mm.end());
+  };
+  setUniformDisplacement({1, 2, 3});
   view.applyResult(std::make_shared<const core::CalculationResult>(result));
   QTRY_VERIFY(status->currentMessage().remove(' ').contains("(102.00,4.00,6.00)"));
   QVERIFY(status->currentMessage().remove(' ').contains("(100.00,0.00,0.00)"));
   const auto aligned=status->currentMessage();
   result.revision=2;
-  for(auto id:view.originalModel()->keys())result.displacementMap[id]={-600.125,0,0};
+  setUniformDisplacement({-600.125, 0, 0});
   view.applyResult(std::make_shared<const core::CalculationResult>(result));
   QTRY_VERIFY(status->currentMessage().contains("-1100.25"));
   QCOMPARE(status->currentMessage().size(),aligned.size());
@@ -1943,7 +1963,7 @@ private slots:
   QVERIFY(!model.state().hasModel && !model.state().solving);
   QVERIFY(!model.state().modelPending);
   QTRY_VERIFY(hint->isVisible());
-  QSignalSpy loadedSpy(&model.visualization(), &visualization::VisualizationControl::modelLoaded);
+  QSignalSpy loadedSpy(&model.visualization(), &visualization::VisualizationControl::geometryLoaded);
   QTest::keyClick(methods, Qt::Key_Down);
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
   QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
@@ -1951,7 +1971,7 @@ private slots:
   QCOMPARE(QFileInfo(model.loadedModelPath()).canonicalFilePath(),
            QFileInfo(wingStl).canonicalFilePath());
   QVERIFY(model.isModelAutoLoaded());
-  QCOMPARE(model.originalModel()->size(), 3);
+  QCOMPARE(model.originalGeometry()->vertexCount(), size_t(3));
   QTRY_VERIFY(!hint->isVisible());
 
   loadedSpy.clear();
@@ -1964,7 +1984,7 @@ private slots:
   QVERIFY(select(2));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::Wing3FbgIfe);
   QCOMPARE(loadedSpy.count(), 0);
-  QCOMPARE(model.originalModel()->size(), 3);
+  QCOMPARE(model.originalGeometry()->vertexCount(), size_t(3));
 
   // 3. Switching Wing3FbgIfe -> ImuBSpline auto-loads imu_flat_reference_800x400mm.stl.
   QVERIFY(select(4));
@@ -1973,7 +1993,7 @@ private slots:
   QTRY_VERIFY(!model.state().modelPending);
   QCOMPARE(QFileInfo(model.loadedModelPath()).canonicalFilePath(),
            QFileInfo(imuStl).canonicalFilePath());
-  QCOMPARE(model.originalModel()->size(), 6);
+  QCOMPARE(model.originalGeometry()->vertexCount(), size_t(6));
 
   // 4. Optional manual override via "替换模型" replaces current model, and switching back
   //    to HyyIfe automatically loads LeftWing2_new.stl again.
@@ -1982,14 +2002,14 @@ private slots:
   QCOMPARE(loadedSpy.count(), 2);
   QTRY_VERIFY(!model.state().modelPending);
   QVERIFY(!model.isModelAutoLoaded());
-  QCOMPARE(model.originalModel()->size(), 9);
+  QCOMPARE(model.originalGeometry()->vertexCount(), size_t(9));
 
   QVERIFY(select(1));
   QCOMPARE(model.state().reconstructionMethod, ReconstructionMethod::HyyIfe);
   QCOMPARE(loadedSpy.count(), 3);
   QTRY_VERIFY(!model.state().modelPending);
   QVERIFY(model.isModelAutoLoaded());
-  QCOMPARE(model.originalModel()->size(), 3);
+  QCOMPARE(model.originalGeometry()->vertexCount(), size_t(3));
 
   // 6. If the target algorithm's mapped model file is missing, unload the mismatched auto model.
   QVERIFY(QFile::remove(imuStl));
@@ -2029,7 +2049,7 @@ private slots:
   QCOMPARE(loadedSpy.count(), 1);
   QVERIFY(model.state().hasModel && !model.state().modelPending);
   QVERIFY(!model.isModelAutoLoaded());
-  QCOMPARE(model.originalModel()->size(), 9);
+  QCOMPARE(model.originalGeometry()->vertexCount(), size_t(9));
   QTRY_VERIFY(!hint->isVisible());
   QVERIFY(!start->isEnabled());
   QVERIFY(!model.setDisplayState(application::DisplayState::Running));
@@ -2039,7 +2059,7 @@ private slots:
   QVERIFY(select(1));
   QTRY_VERIFY(model.state().hasModel && !model.state().modelPending);
   QVERIFY(model.isModelAutoLoaded());
-  QCOMPARE(model.originalModel()->size(), 3);
+  QCOMPARE(model.originalGeometry()->vertexCount(), size_t(3));
   QVERIFY(start->isEnabled());
  }
  void spectrumDynamicRefreshLegendAndTableScroll() {

@@ -12,7 +12,7 @@ public:
 
     void setRenderer(vtkRenderer *renderer);
     // Replacing the model resets all groups; every model vertex initially is a key point.
-    void setModel(core::ModelDataPtr model, vtkPolyData *displayMesh);
+    void setModel(core::MeshGeometryPtr model, vtkPolyData *displayMesh);
 
     // Key points are membership data only. Removing a key also removes its displays/selection.
     bool setKeyPoints(const QVector<KeyPointDefinition> &points, QString *error = nullptr);
@@ -68,7 +68,7 @@ private:
 
     vtkRenderer *m_renderer = nullptr; // Borrowed; Control outlives this manager.
     vtkPolyData *m_displayMesh = nullptr;
-    core::ModelDataPtr m_model;
+    core::MeshGeometryPtr m_model;
     core::CalculationResultPtr m_result;
     double m_deformationScale = 1.0;
     QVector<KeyPointDefinition> m_keyDefinitions;

@@ -96,37 +96,37 @@ bool ScalarColorMapper::applyResult(const core::CalculationResultPtr &result,
         return fail(error, QStringLiteral("No displacement field available"));
     }
 
-    PointScalarField field;
-    field.id = QStringLiteral("displacement");
-    field.unit = QStringLiteral("mm");
-    field.modelRevision = result->modelRevision;
-
-    for (auto point = result->displacementMap.constBegin(); point != result->displacementMap.constEnd(); ++point) {
-        const auto &d = point.value();
-        if (d.size() != 3 || !std::isfinite(d[0]) || !std::isfinite(d[1]) || !std::isfinite(d[2])) {
-            clear(mesh, mapper);
-            return fail(error, QStringLiteral("Invalid displacement at point %1").arg(point.key()));
-        }
-        double value = 0;
-        switch (m_settings.field) {
-            case ScalarField::DisplacementX:
-                value = d[0];
-                break;
-            case ScalarField::DisplacementY:
-                value = d[1];
-                break;
-            case ScalarField::DisplacementZ:
-                value = d[2];
-                break;
-            case ScalarField::Magnitude:
-                value = std::hypot(std::hypot(d[0], d[1]), d[2]);
-                break;
-            case ScalarField::Custom:
-                break;
-        }
-        field.values.insert(field.values.constEnd(), point.key(), value);
+    if (error)
+        error->clear();
+    const auto count = mesh ? mesh->GetNumberOfPoints() : 0;
+    if (!mapper || count <= 0 || result->flatDisplacementsMm.size() != size_t(count) * 3) {
+        clear(mesh, mapper);
+        return fail(error, QStringLiteral("Displacements must cover every model point"));
     }
-    return applyField(field, mesh, mapper, error);
+    const bool trusted = result->statistics && result->statistics->matchesResult(
+        result->modelRevision, result->configurationRevision, result->revision,
+        core::StatPrecision::Double);
+    prepareArrays(count);
+    auto *raw = m_rawScalars->GetPointer(0);
+    auto *mapped = m_scalars->GetPointer(0);
+    double minimum = std::numeric_limits<double>::infinity();
+    double maximum = -minimum;
+    const bool absolute = m_settings.valueMode == ScalarValueMode::Absolute;
+    for (vtkIdType i = 0; i < count; ++i) {
+        const auto *d = result->flatDisplacementsMm.data() + 3 * i;
+        const double v = m_settings.field == ScalarField::Magnitude
+                             ? std::hypot(d[0], d[1], d[2]) : d[int(m_settings.field)];
+        if (!trusted && (!std::isfinite(d[0]) || !std::isfinite(d[1]) ||
+                         !std::isfinite(d[2]) || !std::isfinite(v))) {
+            clear(mesh, mapper);
+            return fail(error, QStringLiteral("Nonfinite displacement scalar"));
+        }
+        raw[i] = v;
+        mapped[i] = absolute ? std::abs(v) : v;
+        minimum = std::min(minimum, mapped[i]);
+        maximum = std::max(maximum, mapped[i]);
+    }
+    return applyArrays(mesh, mapper, minimum, maximum);
 }
 
 bool ScalarColorMapper::applyGpuResult(const core::CalculationResultPtr &result,
@@ -134,7 +134,8 @@ bool ScalarColorMapper::applyGpuResult(const core::CalculationResultPtr &result,
                                        DeformationPolyDataMapper *mapper,
                                        vtkRenderWindow *window,
                                        GpuAccelerationTier tier,
-                                       QString *error) {
+                                       QString *error,
+                                       core::DeformationStatisticsCache *statsCache) {
     if (!result || !result->gpuDeferredPoints || !result->compiledModel || !mapper)
         return fail(error, QStringLiteral("GPU scalar result lacks compiled deformation data"));
     if (!m_settings.enabled || m_settings.field == ScalarField::Custom) {
@@ -149,11 +150,25 @@ bool ScalarColorMapper::applyGpuResult(const core::CalculationResultPtr &result,
     double minimum = m_settings.minimum;
     double maximum = m_settings.maximum;
     if (needReduction) {
-        if (!m_reducer->reduce(*result->compiledModel, result->nodeDofs, m_settings.field,
-                               m_settings.valueMode, window, tier, minimum, maximum, error,
-                               displayMesh)) {
-            clear(displayMesh, mapper);
-            return false;
+        const bool absolute = m_settings.valueMode == ScalarValueMode::Absolute;
+        core::DeformationStatisticsPtr stats;
+        if (statsCache && (!absolute || m_settings.field == ScalarField::Magnitude))
+            stats = statsCache->find(result->modelRevision, result->configurationRevision,
+                                     result->revision);
+        if (!stats || !stats->rangeForField(int(m_settings.field), absolute, minimum, maximum)) {
+            if (!m_reducer->reduce(*result->compiledModel, result->nodeDofs, m_settings.field,
+                                   m_settings.valueMode, window, tier, minimum, maximum, error,
+                                   &stats)) {
+                clear(displayMesh, mapper);
+                return false;
+            }
+            if (statsCache && stats) {
+                auto stamped = std::make_shared<core::DeformationStatistics>(*stats);
+                stamped->modelRevision = result->modelRevision;
+                stamped->configurationRevision = result->configurationRevision;
+                stamped->resultRevision = result->revision;
+                statsCache->store(stamped);
+            }
         }
     }
 
@@ -232,13 +247,10 @@ bool ScalarColorMapper::applyField(const PointScalarField &field,
         return fail(error, QStringLiteral("Scalar field must cover every model point"));
     }
 
-    auto raw = vtkSmartPointer<vtkDoubleArray>::New();
-    raw->SetName(rawName);
-    auto mapped = vtkSmartPointer<vtkDoubleArray>::New();
-    mapped->SetName(mappedName);
     const vtkIdType count = mesh->GetNumberOfPoints();
-    raw->SetNumberOfValues(count);
-    mapped->SetNumberOfValues(count);
+    prepareArrays(count);
+    auto *raw = m_rawScalars.GetPointer();
+    auto *mapped = m_scalars.GetPointer();
 
     double minimum = std::numeric_limits<double>::max(),
            maximum = std::numeric_limits<double>::lowest();
@@ -262,6 +274,27 @@ bool ScalarColorMapper::applyField(const PointScalarField &field,
         minimum = std::min(minimum, transformed);
         maximum = std::max(maximum, transformed);
     }
+    return applyArrays(mesh, mapper, minimum, maximum);
+}
+
+void ScalarColorMapper::prepareArrays(vtkIdType count) {
+    if (!m_rawScalars) {
+        m_rawScalars = vtkSmartPointer<vtkDoubleArray>::New();
+        m_rawScalars->SetName(rawName);
+        m_scalars = vtkSmartPointer<vtkDoubleArray>::New();
+        m_scalars->SetName(mappedName);
+    }
+    m_rawScalars->SetNumberOfValues(count);
+    m_scalars->SetNumberOfValues(count);
+}
+
+bool ScalarColorMapper::applyArrays(vtkPolyData *mesh, vtkPolyDataMapper *mapper,
+                                    double minimum, double maximum) {
+    if (auto *gpu = dynamic_cast<DeformationPolyDataMapper *>(mapper))
+        gpu->SetScalarColorEnabled(false);
+    const auto count = mesh->GetNumberOfPoints();
+    auto *raw = m_rawScalars.GetPointer();
+    auto *mapped = m_scalars.GetPointer();
 
     ScalarColorRange range;
     range.dataMinimum = minimum;
@@ -295,6 +328,8 @@ bool ScalarColorMapper::applyField(const PointScalarField &field,
         }
     }
 
+    raw->Modified();
+    mapped->Modified();
     const bool mapperNeedsReset =
         !mapper->GetScalarVisibility() || mapper->GetLookupTable() != m_lookupTable.GetPointer();
 
@@ -325,8 +360,6 @@ bool ScalarColorMapper::applyField(const PointScalarField &field,
     mapper->UseLookupTableScalarRangeOn();                  // 以 LUT 自身范围为准
     mapper->ScalarVisibilityOn();                           // 启用标量着色
     
-    m_rawScalars = raw;
-    m_scalars = mapped;
     m_range = range;
     mesh->Modified();
     mapper->Modified();

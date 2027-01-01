@@ -46,95 +46,111 @@ void DeformationRenderer::setOriginalMesh(const vtkPolyData *mesh) {
     m_actor->SetMapper(m_mapper);
 }
 
-void DeformationRenderer::applyResult(const core::CalculationResultPtr &input) {
-    core::CalculationResultPtr result = input;
-    if (input && input->gpuDeferredPoints && input->compiledModel && !isGpuDeformationActive()) {
-        std::vector<double> flat;
-        const std::vector<double> dofs(input->nodeDofs.cbegin(), input->nodeDofs.cend());
-        if (input->compiledModel->evaluateAllMm(dofs.data(), dofs.size(), flat)) {
-            auto cpu = std::make_shared<core::CalculationResult>(*input);
-            cpu->flatDisplacementsMm = std::move(flat);
-            cpu->gpuDeferredPoints = false;
-            result = std::make_shared<const core::CalculationResult>(std::move(*cpu));
-        }
-    }
-    m_result = result;
-
-    if (!m_originalMesh)
+void DeformationRenderer::applyResult(const core::CalculationResultPtr &result) {
+    if (!m_originalMesh || !m_displayMesh || !m_mapper)
+        return;
+    const auto count = m_originalMesh->GetNumberOfPoints();
+    auto *points = m_displayMesh->GetPoints();
+    if (count <= 0 || !points || points->GetNumberOfPoints() != count ||
+        points->GetDataType() != VTK_DOUBLE)
         return;
 
-    if (result && result->gpuDeferredPoints && result->compiledModel && isGpuDeformationActive()) {
+    const bool deferred = result && result->gpuDeferredPoints;
+    if (deferred) {
+        const auto &model = result->compiledModel;
+        if (!model || model->vertexCount != size_t(count) ||
+            model->dofCount != size_t(result->nodeDofs.size()) || result->nodeDofs.isEmpty())
+            return;
+        for (double value : result->nodeDofs)
+            if (!std::isfinite(value))
+                return;
+        if (!isGpuDeformationActive() &&
+            (model->spans.size() != size_t(count) || model->constOffset.size() != size_t(count)))
+            return;
+    } else if (result) {
+        if (result->flatDisplacementsMm.size() != size_t(count) * 3)
+            return;
+        if (!result->statistics || !result->statistics->matchesResult(
+                result->modelRevision, result->configurationRevision,
+                result->revision, core::StatPrecision::Double)) {
+            for (double value : result->flatDisplacementsMm)
+                if (!std::isfinite(value))
+                    return;
+        }
+    }
+
+    auto *data = static_cast<double *>(points->GetData()->GetVoidPointer(0));
+    auto restore = [&] {
+        for (vtkIdType i = 0; i < count; ++i)
+            m_originalMesh->GetPoint(i, data + 3 * i);
+        points->Modified();
+        m_displayMesh->Modified();
+        m_cpuPointsModified = false;
+    };
+    if (deferred && isGpuDeformationActive() && result->nodeDofs.size() <= 64) {
         m_mapper->SetCompiledModel(result->compiledModel);
         m_mapper->AttachPointAttributes(m_displayMesh);
+        if (!isGpuDeformationActive())
+            return;
+        if (m_cpuPointsModified)
+            restore();
         m_mapper->SetDofs(result->nodeDofs);
         m_mapper->SetDeformationScale(m_scale);
-        m_mapper->SetGeometryMode(result->geometrySource);
-        const std::vector<double> dofs(result->nodeDofs.cbegin(), result->nodeDofs.cend());
-        const double maxDispMm =
-            result->compiledModel->estimateMaxDisplacementBoundMm(dofs.data(), dofs.size());
-        m_mapper->SetBoundsPadding(maxDispMm * std::max(1.0, std::abs(m_scale)));
+        m_mapper->SetDeformationMode(1);
+        const double bound = result->compiledModel->estimateMaxDisplacementBoundMm(
+            result->nodeDofs.constData(), result->nodeDofs.size());
+        const double pad = bound * std::max(1.0, std::abs(m_scale));
+        m_mapper->SetBoundsPadding(std::isfinite(pad) ? pad : 0.0);
+        m_result = result;
         return;
     }
 
-    const vtkIdType pointCount = m_originalMesh->GetNumberOfPoints();
-    if (m_mapper)
-        m_mapper->SetBoundsPadding(0.0);
-    const bool flat = result && result->flatDisplacementsMm.size() == size_t(pointCount) * 3;
-    if (flat) {
-        auto points = m_displayMesh->GetPoints();
-        if (points && points->GetDataType() == VTK_DOUBLE) {
-            auto *data = static_cast<double *>(points->GetData()->GetVoidPointer(0));
-            for (vtkIdType id = 0; id < pointCount; ++id) {
-                const auto *value = result->flatDisplacementsMm.data() + size_t(id) * 3;
-                double *xyz = data + size_t(id) * 3;
-                if (result->geometrySource == core::GeometrySource::SurfacePositions) {
-                    xyz[0] = value[0]; xyz[1] = value[1]; xyz[2] = value[2];
-                } else {
-                    double original[3]; m_originalMesh->GetPoint(id, original);
-                    xyz[0] = original[0] + m_scale * value[0];
-                    xyz[1] = original[1] + m_scale * value[1];
-                    xyz[2] = original[2] + m_scale * value[2];
-                }
-            }
-            points->GetData()->Modified();
-            m_displayMesh->Modified();
+    if (deferred && isGpuDeformationActive()) {
+        m_mapper->SetGpuEnabled(false);
+        return;
+    }
+    m_mapper->SetDeformationMode(0);
+    m_mapper->SetBoundsPadding(0.0);
+    if (!result) {
+        if (m_cpuPointsModified)
+            restore();
+        m_result.reset();
+        return;
+    }
+    for (vtkIdType i = 0; i < count; ++i) {
+        std::array<double, 3> evaluated{};
+        if (deferred && !result->compiledModel->evaluatePointMm(
+                uint32_t(i), result->nodeDofs.constData(), result->nodeDofs.size(), evaluated)) {
+            restore();
+            m_result.reset();
             return;
         }
-    }
-
-    auto points = vtkSmartPointer<vtkPoints>::New();
-    points->SetDataTypeToDouble();
-    points->SetNumberOfPoints(pointCount);
-
-    for (vtkIdType id = 0; id < pointCount; ++id) {
-        double xyz[3];
-        m_originalMesh->GetPoint(id, xyz);
-        if (result && result->geometrySource == core::GeometrySource::SurfacePositions) {
-            const auto position = result->deformedModel.value(id);
-            if (position.size() == 3)
-                for (int axis = 0; axis < 3; ++axis)
-                    xyz[axis] = position[axis];
-        } else if (result) {
-            const auto delta = result->displacementMap.value(id);
-            if (delta.size() == 3)
-                for (int axis = 0; axis < 3; ++axis)
-                    xyz[axis] += m_scale * delta[axis];
+        const double *delta = deferred ? evaluated.data() : result->flatDisplacementsMm.data() + 3 * i;
+        double *xyz = data + 3 * i;
+        m_originalMesh->GetPoint(i, xyz);
+        for (int axis = 0; axis < 3; ++axis) {
+            xyz[axis] += m_scale * delta[axis];
+            if (!std::isfinite(xyz[axis])) {
+                restore();
+                m_result.reset();
+                return;
+            }
         }
-        points->SetPoint(id, xyz);
     }
-    
-    m_displayMesh->SetPoints(points);
+    points->Modified();
     m_displayMesh->Modified();
+    m_cpuPointsModified = true;
+    m_result = result;
 }
 
 void DeformationRenderer::setDeformationScale(double scale) {
     m_scale = scale;
     if (isGpuDeformationActive() && m_result && m_result->gpuDeferredPoints && m_result->compiledModel) {
         m_mapper->SetDeformationScale(scale);
-        const std::vector<double> dofs(m_result->nodeDofs.cbegin(), m_result->nodeDofs.cend());
-        const double maxDispMm =
-            m_result->compiledModel->estimateMaxDisplacementBoundMm(dofs.data(), dofs.size());
-        m_mapper->SetBoundsPadding(maxDispMm * std::max(1.0, std::abs(m_scale)));
+        const double maxDispMm = m_result->compiledModel->estimateMaxDisplacementBoundMm(
+            m_result->nodeDofs.constData(), m_result->nodeDofs.size());
+        const double pad = maxDispMm * std::max(1.0, std::abs(m_scale));
+        m_mapper->SetBoundsPadding(std::isfinite(pad) ? pad : 0.0);
         return;
     }
     applyResult(m_result);
@@ -169,6 +185,7 @@ void DeformationRenderer::resetDeformation() {
 }
 
 void DeformationRenderer::clear() {
+    m_cpuPointsModified = false;
     m_result.reset();
     m_actor = nullptr;
     m_mapper = nullptr;

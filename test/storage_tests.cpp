@@ -1,4 +1,6 @@
 #include "ParameterTestIsolation.h"
+#include "calculation/CalculationControl.h"
+#include "calculation/fbg/HYYIFE.h"
 #include "storage/ImuStorageControl.h"
 #include "storage/InterrogatorStorageControl.h"
 #include "storage/formats/ImuFormat.h"
@@ -160,7 +162,7 @@ private slots:
         for (int f = 1; f <= frames; ++f) {
             auto snap = makeWavelengthFrame(quint64(f), sensors, t0.addMSecs(f * 10));
             InterrogatorRowData rowData{f * 10, snap, makeCalibrated(snap, sensors),
-                                        makeResult(snap, dofs)};
+                                        makeInterrogatorDofPayload(makeResult(snap, dofs))};
             StorageRecord rec;
             QVERIFY2(formatInterrogatorRow(layout, rowData, &rec, &error), qPrintable(error));
             batch.append(std::move(rec));
@@ -225,7 +227,7 @@ private slots:
         auto f1 = makeWavelengthFrame(1, 4, t0.addMSecs(15));
         QVERIFY(assembler.addWavelengthFrame(f1, t0).isEmpty());
         QVERIFY(assembler.addCalibratedData(makeCalibrated(f1, 4), t0).isEmpty());
-        auto ready = assembler.addResult(makeResult(f1, 6), t0);
+        auto ready = assembler.addDofPayload(makeInterrogatorDofPayload(makeResult(f1, 6)), t0);
         QCOMPARE(ready.size(), 1);
         QVERIFY(assembler.isComplete(ready[0]));
         QCOMPARE(ready[0].timestampMs, qint64(15));
@@ -240,6 +242,98 @@ private slots:
         QString error;
         QVERIFY2(formatInterrogatorRow(layout, ready[0], &rec, &error), qPrintable(error));
         QCOMPARE(rec.values.size(), 1 + 1 + 4 + 4 + 6);
+    }
+
+    void pendingDofsDoNotRetainMeshResult() {
+        InterrogatorFrameAssembler assembler;
+        InterrogatorRowLayout layout;
+        layout.fields = InterrogatorField::Strain | InterrogatorField::NodeDof;
+        layout.strainCount = 2;
+        layout.dofCount = 3;
+        layout.algorithmId = QStringLiteral("HYY.IFE");
+        assembler.reset(layout.fields);
+        const auto start = QDateTime::currentDateTimeUtc();
+        const auto frame = makeWavelengthFrame(7, 2, start.addMSecs(35));
+        auto result = std::make_shared<core::CalculationResult>();
+        result->sourceFrame = frame;
+        result->algorithmId = layout.algorithmId;
+        result->nodeDofs = {0.125, -0.25, 0.5};
+        result->flatDisplacementsMm.resize(3 * 10000, 1.0);
+        const std::weak_ptr<const core::CalculationResult> weak = result;
+        QVERIFY(assembler.addDofPayload(makeInterrogatorDofPayload(result), start).isEmpty());
+        result.reset();
+        QVERIFY(weak.expired());
+
+        const auto rows = assembler.addCalibratedData(makeCalibrated(frame, 2), start);
+        QCOMPARE(rows.size(), 1);
+        const auto &row = rows.first();
+        QVERIFY(assembler.isComplete(row) && row.dofPayload);
+        QCOMPARE(row.dofPayload->sourceFrame, frame);
+        QCOMPARE(row.dofPayload->algorithmId, layout.algorithmId);
+        StorageRecord record;
+        QString error;
+        QVERIFY2(formatInterrogatorRow(layout, row, &record, &error), qPrintable(error));
+        QCOMPARE(record.values.size(), 6);
+        QCOMPARE(record.values[0].toLongLong(), qint64(35));
+        QCOMPARE(record.values[1].toDouble(), 10.7);
+        QCOMPARE(record.values[2].toDouble(), 11.2);
+        QCOMPARE(record.values[3].toDouble(), 0.125);
+        QCOMPARE(record.values[4].toDouble(), -0.25);
+        QCOMPARE(record.values[5].toDouble(), 0.5);
+    }
+
+    void replayDoesNotEmitLiveSignalsOrRecordRows() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        using Worker = Calculation::detail::CalculationWorker;
+        Worker worker({}, std::make_shared<core::CalculationRepository>(),
+                      [] { return std::make_unique<Calculation::HYYIFE>(); }, {});
+        worker.initialize();
+        Calculation::CalculationConfiguration config;
+        config.strainCalibration.originalWavelength.assign(12, 1540.0);
+        config.strainCalibration.calibrationFactor = 1.0;
+        config.strainCalibration.A = 1.0;
+        for (int i = 0; i < 12; ++i) {
+            config.channelCalibration.channelIndices.push_back(i);
+            config.channelCalibration.calibrationFactors.push_back(1.0);
+        }
+        worker.configure(config);
+        worker.setModel(std::make_shared<const core::MeshGeometry>(
+            core::MeshGeometry::fromPoints({{7, {200.0, 0.0, 0.0}}})));
+        QSignalSpy results(&worker, &Worker::resultReady);
+        QSignalSpy live(&worker, &Worker::liveResultReady);
+        QSignalSpy liveStrains(&worker, &Worker::liveCalibratedReady);
+        storage::detail::InterrogatorStorageWorker recorder(createStorageWriter);
+        connect(&worker, &Worker::liveResultReady, &recorder,
+                &storage::detail::InterrogatorStorageWorker::writeResult);
+        connect(&worker, &Worker::liveCalibratedReady, &recorder,
+                &storage::detail::InterrogatorStorageWorker::writeCalibratedData);
+        InterrogatorStorageConfig recording;
+        recording.path = dir.filePath(QStringLiteral("replay.csv"));
+        recording.format = StorageFormat::Csv;
+        recording.fields = InterrogatorField::Strain | InterrogatorField::NodeDof;
+        recorder.start(recording);
+        QVERIFY(recorder.isActive());
+        const auto start = recorder.startUtc();
+        worker.processReplayFrame(makeWavelengthFrame(1, 12, start));
+        worker.processReplayStrain(makeWavelengthFrame(2, 12, start), QVector<double>(12, 1e-4));
+        worker.processReplayDofs(makeWavelengthFrame(3, 12, start), QStringLiteral("HYY.IFE"),
+                                 QVector<double>(20, 1e-3));
+        recorder.stop();
+        QCOMPARE(results.count(), 3);
+        QCOMPARE(live.count(), 0);
+        QCOMPARE(liveStrains.count(), 0);
+        QCOMPARE(recorder.writtenRows(), quint64(0));
+        QVERIFY(!QFileInfo::exists(recording.path) || QFileInfo(recording.path).size() == 0);
+
+        // Positive control for signal wiring and recording.
+        recording.path = dir.filePath(QStringLiteral("live.csv"));
+        recorder.start(recording);
+        worker.processFrame(makeWavelengthFrame(4, 12, recorder.startUtc()));
+        recorder.stop();
+        QCOMPARE(live.count(), 1);
+        QCOMPARE(liveStrains.count(), 1);
+        QCOMPARE(recorder.writtenRows(), quint64(1));
     }
 
     void interrogatorSqliteAndLegacyRejection() {
@@ -264,7 +358,8 @@ private slots:
         QVector<StorageRecord> batch;
         for (int f = 1; f <= 50; ++f) {
             auto snap = makeWavelengthFrame(quint64(f), 30, t0.addMSecs(f * 10));
-            InterrogatorRowData rowData{f * 10, snap, makeCalibrated(snap, 30), makeResult(snap, 12)};
+            InterrogatorRowData rowData{f * 10, snap, makeCalibrated(snap, 30),
+                                        makeInterrogatorDofPayload(makeResult(snap, 12))};
             StorageRecord rec;
             QVERIFY2(formatInterrogatorRow(layout, rowData, &rec, &error), qPrintable(error));
             batch.append(rec);
