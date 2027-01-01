@@ -3,6 +3,10 @@ add_library(fosd_core STATIC
     models/CalibratedData.h
     models/ImuFrame.h
     models/ModelData.h
+    models/MeshGeometry.h
+    models/MeshGeometry.cpp
+    models/DeformationStatistics.h
+    models/DeformationStatistics.cpp
     models/DeformationWeights.h
     models/DeformationWeights.cpp
     repositories/FrameRepository.h

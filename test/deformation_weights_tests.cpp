@@ -5,6 +5,8 @@
 #include "calculation/fbg/YzxFiveIFE.h"
 #include "calculation/imu/ImuBSplineIFE.h"
 #include "calculation/imu/ImuMembraneIFE.h"
+#include "core/models/DeformationStatistics.h"
+#include "core/models/MeshGeometry.h"
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,6 +19,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 using namespace fosd;
@@ -231,6 +234,86 @@ private slots:
             qInfo() << "benchmark" << count << "old_qmap_ms" << oldMs
                     << "compile_ms" << compileMs << "flat_parallel_ms" << flatMs;
         }
+    }
+
+    void meshGeometryQVectorAndStatistics() {
+        static_assert(std::is_same_v<decltype(core::MeshGeometry::positionsMm),
+                                     QVector<std::array<double, 3>>>,
+                      "MeshGeometry::positionsMm must strictly be QVector<std::array<double, 3>>");
+
+        const auto contiguous = core::MeshGeometry::fromPoints(
+            {{0, {1.0, 2.0, 3.0}}, {1, {4.0, 5.0, 6.0}}, {2, {7.0, 8.0, 9.0}}});
+        QVERIFY(contiguous.isValid() && contiguous.contiguousZeroBased);
+        QVERIFY(contiguous.idToIndex.empty());
+        uint32_t idx = 99;
+        QVERIFY(contiguous.indexOf(2, idx));
+        QCOMPARE(idx, 2u);
+        QVERIFY(!contiguous.indexOf(3, idx));
+        QVERIFY(!contiguous.indexOf(-1, idx));
+        QVERIFY(!contiguous.indexOf(std::numeric_limits<core::PointId>::max(), idx));
+        QVERIFY(!contiguous.indexOf(core::PointId(1ULL << 32), idx));
+        std::array<double, 3> pos{};
+        QVERIFY(contiguous.positionById(1, pos));
+        QCOMPARE(pos[0], 4.0);
+        QCOMPARE(pos[2], 6.0);
+
+        const auto sparse = core::MeshGeometry::fromPoints(
+            {{10, {1.0, 0.0, 0.0}}, {std::numeric_limits<core::PointId>::max(), {2.0, 0.0, 0.0}},
+             {5, {3.0, 0.0, 0.0}}});
+        QVERIFY(sparse.isValid() && !sparse.contiguousZeroBased);
+        QCOMPARE(sparse.idToIndex.size(), size_t(3));
+        QVERIFY(sparse.indexOf(std::numeric_limits<core::PointId>::max(), idx));
+        QCOMPARE(idx, 1u);
+        QVERIFY(sparse.indexOf(5, idx));
+        QCOMPARE(idx, 2u);
+        QVERIFY(!sparse.indexOf(6, idx));
+
+        core::MeshGeometry bad;
+        QVERIFY(!bad.finalize({0, 0}, {{0, 0, 0}, {1, 0, 0}}));
+        QVERIFY(!bad.finalize({-1}, {{0, 0, 0}}));
+        QVERIFY(!bad.finalize({0, 1}, {{0, 0, 0}}));
+        QVERIFY(!bad.finalize({0}, {{std::numeric_limits<double>::quiet_NaN(), 0, 0}}));
+
+        core::DeformationStatisticsCache cache;
+        auto sFloat = std::make_shared<core::DeformationStatistics>();
+        sFloat->valid = true;
+        sFloat->modelRevision = 1;
+        sFloat->configurationRevision = 2;
+        sFloat->resultRevision = 5;
+        sFloat->precision = core::StatPrecision::Float;
+        sFloat->minMm = {{-2.0, 1.0, 0.0}};
+        sFloat->maxMm = {{3.0, 4.0, 0.0}};
+        sFloat->maxAbsMm = {{3.0, 4.0, 0.0}};
+        sFloat->minMagnitudeMm = 1.0;
+        sFloat->maxMagnitudeMm = 5.0;
+        cache.store(sFloat);
+        QVERIFY(cache.find(1, 2, 5, core::StatPrecision::Float) != nullptr);
+        QVERIFY(cache.find(1, 2, 5, core::StatPrecision::Double) == nullptr);
+        double lo = 0, hi = 0;
+        QVERIFY(sFloat->rangeForField(0, true, lo, hi));
+        QCOMPARE(lo, 0.0);
+        QCOMPARE(hi, 3.0);
+        QVERIFY(sFloat->rangeForField(1, true, lo, hi));
+        QCOMPARE(lo, 1.0);
+        QCOMPARE(hi, 4.0);
+
+        auto sDouble = std::make_shared<core::DeformationStatistics>(*sFloat);
+        sDouble->precision = core::StatPrecision::Double;
+        cache.store(sDouble);
+        QVERIFY(cache.find(1, 2, 5, core::StatPrecision::Double) != nullptr);
+        // Reject stale result, config, and model revisions.
+        auto sStale = std::make_shared<core::DeformationStatistics>(*sDouble);
+        sStale->resultRevision = 4;
+        cache.store(sStale);
+        QCOMPARE(cache.latest()->resultRevision, quint64(5));
+        sStale->configurationRevision = 1;
+        sStale->resultRevision = 99;
+        cache.store(sStale);
+        QCOMPARE(cache.latest()->configurationRevision, quint64(2));
+        sStale->modelRevision = 0;
+        sStale->configurationRevision = 99;
+        cache.store(sStale);
+        QCOMPARE(cache.latest()->modelRevision, quint64(1));
     }
 };
 
